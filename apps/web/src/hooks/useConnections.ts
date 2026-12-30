@@ -21,6 +21,8 @@ interface UseConnectionsResult {
   page: number;
   pageSize: number;
   totalPages: number;
+  /** Whether you can create a connection now, as the API says; false until the first load. */
+  canCreate: boolean;
   isLoading: boolean;
   error: string | null;
   fetchConnections: (params?: {
@@ -43,6 +45,7 @@ export function useConnections(): UseConnectionsResult {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [totalPages, setTotalPages] = useState(0);
+  const [canCreate, setCanCreate] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,6 +67,7 @@ export function useConnections(): UseConnectionsResult {
         setPage(response.page);
         setPageSize(response.pageSize);
         setTotalPages(response.totalPages);
+        setCanCreate(response.canCreate === true);
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Failed to load connections';
@@ -149,6 +153,7 @@ export function useConnections(): UseConnectionsResult {
     page,
     pageSize,
     totalPages,
+    canCreate,
     isLoading,
     error,
     fetchConnections,

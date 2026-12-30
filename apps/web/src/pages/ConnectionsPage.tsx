@@ -66,6 +66,7 @@ export default function ConnectionsPage() {
     page,
     pageSize,
     isLoading,
+    canCreate,
     error,
     fetchConnections,
     updateConnection,
@@ -321,7 +322,7 @@ export default function ConnectionsPage() {
       <PageHeader
         title="Database Connections"
         subtitle="Manage your database connection configurations"
-        primary={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canWrite }}
+        primary={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canCreate }}
       />
 
       <Stack
@@ -364,8 +365,8 @@ export default function ConnectionsPage() {
         <EmptyState
           Icon={StorageIcon}
           title="No connections found"
-          body="Connect a database or storage account to build semantic models and import data."
-          action={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canWrite }}
+          body={canCreate ? 'Connect a database or storage account to build semantic models and import data.' : 'An administrator can add one or share one with you.'}
+          action={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canCreate }}
         />
       )}
 

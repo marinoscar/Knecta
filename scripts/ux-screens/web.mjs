@@ -3604,7 +3604,7 @@ function respond(method, path) {
     [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
     [/^\/allowlist$/, () => page(allowlist)],
-    [/^\/connections$/, () => page(connections)],
+    [/^\/connections$/, () => ({ ...page(connections), canCreate: true })],
     [/^\/connections\/[^/]+\/query-history$/, () => QUERY_HISTORY_OFF],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
@@ -5301,7 +5301,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, publicLinks: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);

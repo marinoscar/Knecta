@@ -63,7 +63,6 @@ const NO_ITEM: Readonly<Record<string, string>> = {
   'POST /data-agent/chats/:chatId/messages/:messageId/answer-now': 'an answer of an own chat; it ends the work, and starts none',
   'PUT /data-agent/chats/:chatId/messages/:messageId/feedback': 'the rating of an answer of an own chat',
   'DELETE /data-agent/chats/:chatId/messages/:messageId/feedback': 'the rating of an answer of an own chat',
-  'POST /data-agent/chats/:id/share': 'an own chat; public links are ACC.8 (#1382)',
   'GET /data-agent/chats/:id/share': 'the public link of an own chat',
   'DELETE /data-agent/chats/:id/share': 'the public link of an own chat',
   'GET /data-agent/preferences': 'the preferences of the caller: their own words',

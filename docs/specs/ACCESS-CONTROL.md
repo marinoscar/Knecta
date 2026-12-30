@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), and the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)). A person who lost access to an ontology can still make a public link to an old chat until [ACC.8](https://github.com/marinoscar/knecta/issues/1382). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)), and the switches for public links and new connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382), [section 14](#14-switches)). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -201,7 +201,7 @@ Routes that reach no item, or have a check of their own, are listed in the test 
 | All routes under `data-imports` | A data import is not a shared item: its service keeps it to its creator and administrators ([section 6](#data-imports)) |
 | `GET /data-agent/chats`; `PATCH`, `DELETE /data-agent/chats/:id` | The caller's own chats |
 | Under `/data-agent/chats/:chatId/messages/:messageId`: `traces`, `stop`, `answer-now`, `feedback` | An answer of an own chat; they start no new work |
-| `POST`, `GET`, `DELETE /data-agent/chats/:id/share` | The public link of an own chat; public links are ACC.8 |
+| `GET`, `DELETE /data-agent/chats/:id/share` | The public link of an own chat. Making one is `in-service` ([public links](#public-links)) |
 | `GET`, `DELETE /data-agent/preferences`, `DELETE /data-agent/preferences/:id` | The caller's own preferences |
 | `GET /data-agent/answers/export` | Every ontology: `data_agent:diagnostics`, which only administrators have |
 | `GET /data-agent/share/:shareToken` | The public shared chat: the token is the access |
@@ -249,14 +249,14 @@ The settings of a connection are every field but `name` and `description`. A val
 
 | Action | Who |
 |---|---|
-| Create a connection, test unsaved settings | Administrators (ACC.8 adds the switch of [section 14](#14-switches)) |
-| Change the settings of a connection | Its owner who may also create connections: today administrators |
+| Create a connection, test unsaved settings | Administrators. With `access.contributorsCreateConnections` on ([section 14](#14-switches)), also a person with `connections:write` or `connections:test` through a role other than Viewer |
+| Change the settings of a connection | Its owner, while they may also create connections |
 | Change the settings of a data import's connection | Administrators only, with or without the switch |
-| Change `name` or `description`, test, delete, share | The owner |
+| Change `name` or `description`, test, delete, share, switch the query history | The owner, with or without the switch |
 
-Anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`.
+Anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`. One function decides, `mayCreateConnections` (`apps/api/src/connections/connection-creation.guard.ts`). A change of settings reads the switch in the transaction that locks and writes the connection. A switch that cannot be read refuses everyone but an administrator, and nothing is written.
 
-A stored password belongs to the address it was given for. A person who is no administrator and changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password must send the password again, else 400 `CONNECTION_PASSWORD_REQUIRED`. Today only administrators can change settings, so this answer is reachable only once others may create connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382)).
+A stored password belongs to the address it was given for. A person who is no administrator and changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password must send the password again, else 400 `CONNECTION_PASSWORD_REQUIRED`.
 
 What a storage connection with a `pathPrefix` can read is in [CLOUD-STORAGE-CONNECTIONS](CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read).
 
@@ -416,7 +416,32 @@ Built (ACC.7).
 - **The id of the semantic model is not sent in chats** (`GET` of a chat and the stream events). In the owner's diagnostics bundle it is left out without access to that model.
 - **Benchmarks** run with the access of the administrator who started them, read again before each trial. If that person is deleted, deactivated or no longer an administrator, the benchmark ends `failed` and the trials left are skipped with reason `starter_not_administrator`. They still pass `allowDisabled`.
 - **Viewers ask.** `viewer` has `data_agent:write` and `data_agent:delete`, from the seed and, on an existing deployment, from the migration `20261229230000_viewer_can_ask`. Token budgets apply to them ([section 17](#17-upgrade)).
-- **Public links** are not tied to access yet. A person who lost access can still make a public link to an old chat. [ACC.8](https://github.com/marinoscar/knecta/issues/1382) ([section 14](#14-switches)) will also answer 410 for a link whose chat owner lost access.
+
+### Public links
+
+Built (ACC.8). Anyone with a public link reads the chat without signing in. The link works only while the chat's owner may use the ontology.
+
+**Making a link** needs `data_agent:share`, which Contributors and administrators have and Viewers do not. Refusals, in this order:
+
+1. 403 without the permission.
+2. 404 for a chat that is not the person's own.
+3. 403 `PUBLIC_LINKS_DISABLED` while `access.publicChatLinks.enabled` is off.
+4. 403 `ONTOLOGY_ACCESS_REMOVED` without `use` on the ontology of the chat.
+
+**Opening a link** answers 410 with one message, "This shared conversation is no longer available", when:
+
+- the link was revoked or has expired,
+- public links are switched off,
+- the owner of the chat no longer has access to its ontology, or
+- the account of the owner is disabled.
+
+The message does not say which. An unknown token is 404. A refused request does not raise the view count.
+
+- **Nothing is deleted.** When the switch is on again, or the access or the account is back, a link that is not revoked or expired opens again.
+- **The owner always sees and revokes their own link**, also when links are off or the access is gone.
+- **A person whose role becomes Viewer** makes no new links. The links they made stay open while they have access, and they can revoke them.
+- An ontology that is only switched off for the Data Agent does not close its links.
+- The switch, the account and the access are read from the database on each request, so a change counts on every server at once.
 
 ## 10. MCP, home and work in progress
 
@@ -489,20 +514,20 @@ A page of the review of 2,000 items and 1,000 people answers in under 1 s.
 
 ## 14. Switches
 
-System settings block `access`, with defaults for a missing block. Changed on the Access review page; each change is audited with from and to.
+System settings block `access`, with defaults for a missing block. Both are built (ACC.8). They are changed with `PUT` or `PATCH /api/system-settings` until the Access review page has them (ACC.10). Each change is audited with from and to. Both are read from the database each time they decide, never from a cache, so a change counts on every server at once. No MCP tool reaches them. Keys and behaviour of `PUT`: [SETTINGS](SETTINGS.md#access-switches-access-1382).
 
 | Key | Default | Effect |
 |---|---|---|
-| `access.publicChatLinks.enabled` | `false`; the migration of ACC.8 writes `true` for a deployment that already has users | Off: `POST /api/data-agent/chats/:id/share` is 403 `PUBLIC_LINKS_DISABLED`; `GET /api/data-agent/share/:shareToken` answers 410 with the message of a revoked link, for existing links too. Nothing is deleted: turning it on brings back links that are not revoked or expired. Revoking still works |
-| `access.contributorsCreateConnections` | `false` | On: a role with `connections:write` may create and test new connections. Else 403 `CONNECTION_CREATION_RESTRICTED` for anyone but an administrator. Importing a file is not affected |
+| `access.publicChatLinks.enabled` | `false`; the migration `20261230000000_access_switches` writes `true` for a deployment that already has users | Off: no new link, and existing links answer 410 ([public links](#public-links)). Nothing is deleted, and revoking still works |
+| `access.contributorsCreateConnections` | `false` | On: Contributors create connections, test new settings and change the settings of their own connections ([who](#who-may-create-connections-and-change-settings)). **Knecta's server then connects to addresses they choose.** Off: 403 `CONNECTION_CREATION_RESTRICTED` for anyone but an administrator. Importing a file is not affected |
 
-`GET /api/data-agent/features` adds `publicLinks`; `GET /api/connections` adds `canCreate`, so the web does not guess.
+`GET /api/data-agent/features` has `publicLinks.enabled` and `GET /api/connections` has `canCreate`. Each says what the caller can do now, switch and permission together, so the web does not guess.
 
 ## 15. Web app and CLI
 
 The screens and their texts are those of the [approved mocks](../ux/mocks/access-control/README.md), built with the kit (`apps/web/src/ui`), on phones too.
 
-Not built yet. ACC.7 added only the types and the sentence for `ontology_access_removed`. Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
+Not built yet. ACC.8 hides "Share" in a chat and "New connection" on the Connections page from a person who cannot use them. ACC.7 added only the types and the sentence for `ontology_access_removed`. Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
 
 - **One Share dialog** (`components/access/ShareDialog.tsx`) for the three items: person or group search, a level per grant, a row "Everyone else" (asks first), each change saved at once. A "Share" button only for level `owner`.
 - **Lists** show owner ("You" for your own) and access, with a filter All, Mine, Shared with me.
@@ -522,7 +547,7 @@ Not built yet. ACC.7 added only the types and the sentence for `ontology_access_
 | `access.owner_changed` | Target: the item. `fromUserId`, `toUserId`, `removedLevel` (the grant the new owner had, or null) |
 | `group.created`, `group.updated`, `group.members_changed`, `group.deleted` | Target: the group. `group.created`: `memberIds`; `group.updated`: `changed` (field names, never values); `group.members_changed`: `added`, `removed` (ids); `group.deleted`: `name`, `memberCount`, `grantCount`. A request that changes nothing records nothing |
 | `access.review_exported` | Counts only |
-| A switch change (system settings) | Setting, from and to |
+| `system_settings:patch`, `system_settings:replace` | For a switch that changed: `publicChatLinks: { from, to }`, `contributorsCreateConnections: { from, to }` |
 
 Ids and levels only, plus the name of a deleted group: no email, no content.
 
@@ -563,7 +588,7 @@ A fresh installation has no grants, so new items are private.
 - A Contributor who edited, tested or deleted a connection made by someone else can no longer do it.
 - A semantic model or an ontology made by someone else can still be changed, but only its owner or an administrator deletes it.
 - A data import is visible to its creator and administrators only. The connections of existing imports stay usable by everyone, as all existing connections do.
-- Only administrators create connections and change their settings, unless the switch of ACC.8 is on. The connection of a data import is changed by administrators only.
+- Only administrators create connections and change their settings, unless an administrator turns on `access.contributorsCreateConnections`. The connection of a data import is changed by administrators only.
 - A person with "Can use" on a connection no longer sees its host, port, user name, options or test results.
 
 And one thing is added: Viewers can ask questions. Release notes say all of this.
@@ -572,8 +597,15 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 
 - The upgrade gives the Viewer role `data_agent:write` and `data_agent:delete`. They ask on the ontologies shared with them and delete their own chats. After the upgrade, existing ontologies are shared with everyone.
 - This can raise model use. The daily token cap applies to Viewers, and its default is **no limit**. To limit use, set `aiUsage.defaultDailyTokenCap` ([AI usage](AI-USAGE.md#daily-caps)) or a cap per person.
-- The same permission lets a Viewer rate answers and make public links to their own chats.
+- The same permission lets a Viewer rate answers. **A Viewer cannot make public links.** That needs `data_agent:share`, which the upgrade gives to Contributors and administrators.
 - A personal access token or a connected app of a Viewer can ask too, if the app was approved for that scope.
+
+**Release note: public links and new connections have a switch.**
+
+- **Public links stay on after an upgrade.** On a new installation they are off until an administrator turns them on.
+- A link stops opening when the person who made it no longer has access to the ontology or their account is disabled.
+- `access.contributorsCreateConnections` is off after an upgrade too: only administrators create connections until one turns it on. Contributors import files as before.
+- During a rolling upgrade, a server that still runs the earlier release does not know the switches. They hold once every server runs the new one.
 
 ## 18. Status
 
@@ -586,7 +618,7 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 | [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | Built: every route under `/api/semantic-models`, and the connection rule |
 | [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | Built: every route under `/api/ontologies` |
 | [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | Built |
-| [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches | No |
+| [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches, public links | Built: the API. The screen of the switches is ACC.10 |
 | [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | No |
 | [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | No |
 | [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | No |

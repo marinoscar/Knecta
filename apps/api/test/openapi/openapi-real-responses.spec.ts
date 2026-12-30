@@ -1408,6 +1408,41 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  describe('Data Agent switches and public links (ACC.8, #1382)', () => {
+    const links = (enabled: boolean) => db.systemSettings.findUnique.mockResolvedValue(prismaRow('SystemSettings', { value: { access: { publicChatLinks: { enabled } } }, updatedByUser: null }));
+    const share = (values: object = {}) =>
+      db.dataChatShare.findFirst.mockResolvedValue(
+        prismaRow('DataChatShare', { chatId: ID, isActive: true, expiresAt: null, chat: { ontologyId: ID, owner: { id: ID, isActive: true, userRoles: [] } }, ...values }),
+      );
+
+    it('features', async () => {
+      links(true);
+      expect((await matches('get', '/api/data-agent/features', 200)).data.publicLinks).toEqual({ enabled: true });
+    });
+
+    it('make a link, and refused while they are off', async () => {
+      const path = '/api/data-agent/chats/{id}/share';
+      db.dataChat.findFirst.mockResolvedValue(prismaRow('DataChat', { id: ID, ownerId: admin.id }));
+      share();
+      links(true);
+      await matches('post', path, 201, { params: { id: ID }, body: {} });
+      links(false);
+      expect((await matches('post', path, 403, { params: { id: ID }, body: {} })).code).toBe('PUBLIC_LINKS_DISABLED');
+    });
+
+    it('open a link, and one that no longer opens', async () => {
+      const path = '/api/data-agent/share/{shareToken}';
+      const params = { shareToken: 'tok' };
+      links(true);
+      share();
+      db.dataChatShare.update.mockResolvedValue({});
+      db.dataChat.findUnique.mockResolvedValue({ name: 'Ventas', ontology: { name: 'Sales' }, messages: [] });
+      await matches('get', path, 200, { params });
+      share({ isActive: false });
+      await matches('get', path, 410, { params });
+    });
+  });
+
   describe('Data Agent chats', () => {
     const chat = () => prismaRow('DataChat', { id: ID, ownerId: admin.id, ontology: { name: 'Sales', status: 'ready', dataAgentEnabled: true } });
     const message = (values: object) => heldRow('DataChatMessage', { chatId: ID, status: 'complete', ...values });

@@ -448,7 +448,11 @@ describe('Answer review (Integration)', () => {
 
     it('a shared chat does not read or carry it', async () => {
       row = stored({ note: NOTE });
-      context.prismaMock.dataChatShare.findFirst.mockResolvedValue({ id: 's', chatId, isActive: true, expiresAt: null, createdAt: new Date() });
+      context.prismaMock.dataChatShare.findFirst.mockResolvedValue({
+        id: 's', chatId, isActive: true, expiresAt: null, createdAt: new Date(),
+        chat: { ontologyId, owner: { id: 'owner', isActive: true, userRoles: [{ role: { name: 'admin' } }] } },
+      });
+      context.prismaMock.systemSettings.findUnique.mockResolvedValue({ value: { access: { publicChatLinks: { enabled: true } } } });
       context.prismaMock.dataChat.findUnique.mockResolvedValue(
         chatRow({
           // Even a row that carried the relation would not get it into the response

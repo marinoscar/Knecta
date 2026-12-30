@@ -15,12 +15,14 @@ import { ConnectionQueryDto } from './dto/connection-query.dto';
 import { TestConnectionDto } from './dto/test-connection.dto';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { getDriver, supportsDiscovery, ConnectionParams } from './drivers';
-import { connectionSettingsRestricted, mayChangeConnectionSettings } from './connection-creation.guard';
+import { connectionSettingsRestricted, mayChangeConnectionSettings, mayCreateConnections, type ConnectionPerson } from './connection-creation.guard';
 import { assertCredentialStays, changedSettings, importConnections, type ConnectionSetting, type ImportCandidate } from './connection-settings';
 import { connectionFor } from './connection-view';
 import { assertConnectionNotInUse, removeConnection } from './connection-removal';
 import { WarehouseConnectionPool } from './pool/warehouse-connection-pool.service';
 import { CatalogListingCache } from './catalog-cache/catalog-listing-cache.service';
+import { PERMISSIONS } from '../common/constants/roles.constants';
+import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { commitWithinBudget } from '../common/request-budget';
 import { totalPagesOf } from '../common/utils/paging';
 
@@ -34,6 +36,7 @@ export class ConnectionsService {
   private readonly logger = new Logger(ConnectionsService.name);
   private encryptionKey: Buffer;
   private readonly access: AccessService;
+  private readonly settings: SystemSettingsService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -41,8 +44,10 @@ export class ConnectionsService {
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
     @Optional() private readonly catalogCache?: CatalogListingCache,
     @Optional() access?: AccessService,
+    @Optional() settings?: SystemSettingsService,
   ) {
     this.access = access ?? new AccessService(prisma);
+    this.settings = settings ?? new SystemSettingsService(prisma);
     this.encryptionKey = getEncryptionKey();
   }
 
@@ -85,6 +90,11 @@ export class ConnectionsService {
       pageSize,
       totalPages: totalPagesOf(total, pageSize),
     };
+  }
+
+  /** Whether `POST /api/connections` would take a connection from this person now: the permission and the switch. */
+  async canCreate(person: ConnectionPerson): Promise<boolean> {
+    return !!person.permissions?.includes(PERMISSIONS.CONNECTIONS_WRITE) && (await mayCreateConnections(person, this.settings));
   }
 
   /**
@@ -165,9 +175,10 @@ export class ConnectionsService {
    * changed by whoever `mayChangeConnectionSettings` lets, else 403 and nothing
    * is written. The stored settings are read and compared under a lock on the
    * row, so that two requests, on one API server or two, follow each other:
-   * what is checked is what the update is laid over.
+   * what is checked is what the update is laid over. The switch is read in the
+   * same transaction, and one that cannot be read ends it.
    */
-  async update(id: string, dto: UpdateConnectionDto, person: PersonActor) {
+  async update(id: string, dto: UpdateConnectionDto, person: ConnectionPerson) {
     const userId = person.id;
     const connection = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM data_connections WHERE id = ${id}::uuid FOR UPDATE`;
@@ -179,7 +190,7 @@ export class ConnectionsService {
       const changed = changedSettings(existing, dto);
       if (changed.size > 0 && !isAdministrator(person)) {
         const madeByImport = (await this.madeByImports([existing], tx)).has(id);
-        if (!(await mayChangeConnectionSettings(person, { madeByImport }))) throw connectionSettingsRestricted();
+        if (!(await mayChangeConnectionSettings(person, { madeByImport }, this.settings, tx))) throw connectionSettingsRestricted();
         assertCredentialStays(person, existing, dto, changed);
       }
       return tx.dataConnection.update({ where: { id }, data: this.updateData(dto, changed) });

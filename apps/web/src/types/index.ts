@@ -122,6 +122,8 @@ export interface SystemSettings {
   aiUsage?: AiUsageSystemSettings;
   /** How long change history is kept (epic #1146); the API fills defaults. */
   changeHistory?: ChangeHistorySystemSettings;
+  /** The access switches (epic #1372); the API fills defaults. */
+  access?: AccessSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -140,6 +142,14 @@ export interface AiUsageSystemSettings {
   warnAtPercent: number;
   /** Days usage is kept; 0 keeps everything. */
   retentionDays: number;
+}
+
+/** The access switches (ACC.8, #1382). */
+export interface AccessSystemSettings {
+  /** Off: no new public link to a chat, and existing links do not open. */
+  publicChatLinks: { enabled: boolean };
+  /** Contributors create connections and test new settings, not only administrators. */
+  contributorsCreateConnections: boolean;
 }
 
 /** Change history of semantic models and business ontologies (epic #1146). */
@@ -604,6 +614,8 @@ export interface TestConnectionPayload {
 }
 
 export interface ConnectionsResponse {
+  /** Whether you can create a connection now (ACC.8, #1382). Absent: no. */
+  canCreate?: boolean;
   items: DataConnection[];
   total: number;
   page: number;
@@ -1479,6 +1491,8 @@ export interface DataAgentFeatures {
   feedback?: { enabled: boolean };
   /** `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` both on (QU.3, #1054). Absent on an older API: off. */
   usage?: { enabled: boolean };
+  /** Whether you can make a public link to your chats now (ACC.8, #1382): your role allows it and the switch is on. */
+  publicLinks?: { enabled: boolean };
 }
 
 /** Phases of a research run (`phase_start` / `phase_complete` / `token_update`). */
