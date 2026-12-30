@@ -1922,6 +1922,8 @@ model DataChatMessage {
   heartbeatFast Boolean? @map("heartbeat_fast")
   // The owner asked to stop the answer; the process that writes it reads this (#817)
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz
+  // The owner asked for the report of a Deep research answer now; the process that writes it reads this (#1422)
+  answerNowRequestedAt DateTime? @map("answer_now_requested_at") @db.Timestamptz
   /// The model decided for this answer (#1393): `{ id, name, notice? }` (`StoredModelChoice`); null for a benchmark or an older one.
   /// Beside `metadata`, not in it: claims, also those of the version before, match the exact metadata of a pending answer. Never returned
   modelChoice Json? @map("model_choice")
