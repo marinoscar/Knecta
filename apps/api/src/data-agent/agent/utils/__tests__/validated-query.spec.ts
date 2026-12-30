@@ -116,7 +116,7 @@ describe('runValidatedQuery (validate then full)', () => {
     discovery.validateQuery.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
     const repair = jest.fn();
     const out = await runValidatedQuery({ discoveryService: discovery as any, connectionId: 'c', sql: 'SELECT 1', repair });
-    expect(out).toMatchObject({ ok: false, stage: 'execute', error: 'connect ECONNREFUSED' });
+    expect(out).toMatchObject({ ok: false, stage: 'execute', error: 'The database did not judge the statement: the connection failed.' });
     expect(repair).not.toHaveBeenCalled();
   });
 
@@ -132,7 +132,18 @@ describe('runValidatedQuery (validate then full)', () => {
 
     discovery.executeQuery.mockRejectedValueOnce(new Error('canceling statement due to statement timeout'));
     const failed = await runValidatedQuery({ discoveryService: discovery as any, connectionId: 'c', sql: 'SELECT 1', repair: jest.fn() });
-    expect(failed).toMatchObject({ ok: false, stage: 'execute', error: 'canceling statement due to statement timeout' });
+    expect(failed).toMatchObject({ ok: false, stage: 'execute', error: 'The database did not judge the statement: the statement timed out.' });
+  });
+
+  it.each(['validateQuery', 'executeQuery'] as const)('gives the text of a lost connection to the error log only (%s)', async (call) => {
+    const discovery = makeDiscovery();
+    discovery[call].mockRejectedValue(Object.assign(new Error('password authentication failed for user "secret_name"'), { code: '28P01' }));
+    const onFailure = jest.fn();
+    const onExecuted = jest.fn();
+    const out = await runValidatedQuery({ discoveryService: discovery as any, connectionId: 'c', sql: 'SELECT 1', repair: jest.fn(), onFailure, onExecuted });
+
+    expect(JSON.stringify([out, onExecuted.mock.calls])).not.toContain('secret_name');
+    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('secret_name'), code: '28P01' }));
   });
 });
 

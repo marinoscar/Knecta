@@ -313,7 +313,7 @@ export class SampleDataService {
     const access = { ...this.address(), password };
     const known = job.install.connectionId;
     const { id } = known
-      ? await this.connections.update(known, access, job.userId)
+      ? await this.connections.update(known, access, { id: job.userId, roles: [] })
       : await this.connections.create(
           { ...access, name: SAMPLE_NAME, description: 'Adventure Works sample data, read-only. Installed and removed in Administration > Sample data.', dbType: 'postgresql' },
           job.userId,

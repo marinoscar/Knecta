@@ -208,10 +208,9 @@ export function catalogReadFailed(connectionId: string, reason: string): HttpExc
   return reason === 'unity_catalog_required' ? sourceNotDiscoverable(connectionId, reason) : catalogUnavailable(reason);
 }
 
-/** The same for the error of a discovery call; any other error stays what it is. */
-export function catalogCallError(connectionId: string, error: unknown): unknown {
-  if (!(error instanceof NoWarehouseError || error instanceof UnityCatalogRequiredError)) return error;
-  return catalogReadFailed(connectionId, catalogReadReason(error));
+/** The same for the error of a discovery call. An answer of Knecta itself (no such connection, out of time) stays what it is. */
+export function catalogCallError(connectionId: string, error: unknown): HttpException {
+  return error instanceof HttpException ? error : catalogReadFailed(connectionId, catalogReadReason(error));
 }
 
 /**

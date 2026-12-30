@@ -1,5 +1,6 @@
 /** SMQ.2 (#310): a run that fails outside the graph still gets a report. */
 import { Logger } from '@nestjs/common';
+import { INTERNAL_FAILURE } from './runs/run-steps';
 import { startedRun } from './runs/__tests__/helpers/run-store';
 
 describe('the report of a run that ends outside the graph', () => {
@@ -13,12 +14,12 @@ describe('the report of a run that ends outside the graph', () => {
     await done;
     expect(row).toMatchObject({
       status: 'failed',
-      errorMessage: 'provider unavailable',
+      errorMessage: INTERNAL_FAILURE,
       report: {
         version: 1,
         outcome: 'failed',
         datasets: { selected: 2, generated: 0, failed: [] },
-        validation: { fatal: ['provider unavailable'] },
+        validation: { fatal: [INTERNAL_FAILURE] },
         review: { ran: false, skippedReason: 'run_failed' },
       },
     });

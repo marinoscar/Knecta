@@ -54,6 +54,8 @@ Some routes answer `{ "data": ... }` alone, without `meta`. An answer with no re
 
 `code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...; `ERROR` for a status without one) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some.
 
+An unexpected error answers 500 `INTERNAL_ERROR` with the fixed message `An unexpected error occurred`, never the text of the error. Outside production `details` holds the stack.
+
 Request limits are counted over all API processes. When they cannot be checked (the database cannot be reached), a route with a limit, sign-in and `private_key_jwt` client authentication answer 503 `LIMITS_UNAVAILABLE` and do nothing ([security](SECURITY-ARCHITECTURE.md#request-limits-unknown-email-locks-and-one-time-proofs)).
 
 A request whose path, query or body fails schema validation answers 400 `BAD_REQUEST` and names each field:
@@ -1855,6 +1857,13 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 - Setting `password` to an empty string (`""`) clears the stored credential
 - Setting `password` to a non-empty string updates the credential (encrypted)
 
+**Settings.** Every field but `name` and `description` is a setting. A setting sent with its stored value is no change. The check and the write happen under a lock on the connection, so the rules hold with several API servers.
+
+- 400 `CONNECTION_PASSWORD_REQUIRED` - A person who is not an administrator changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password without sending `password` (an empty one clears the stored password)
+- 403 `CONNECTION_CREATION_RESTRICTED` - A person who is not an administrator changes a setting of a connection that a data import made. Its name and description stay open to them
+
+Nothing is changed on either error.
+
 **Response:**
 ```json
 {
@@ -2312,7 +2321,7 @@ One level at a time (`connections:read`):
 | `GET /connections/:id/databases/:database/schemas/:schema/tables` | Tables and views of a schema |
 | `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` | Columns of a table |
 
-400 when the connection type has no discovery, 404 unknown connection. All four also answer 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: unity_catalog_required }`) and 503 `CATALOG_UNAVAILABLE` (`details.reason: no_warehouse`). Both are Databricks only, whose discovery is [switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off): today it gets the 400.
+400 when the connection type has no discovery, 404 unknown connection. On a [storage connection](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read), a database, schema or table name that leads outside what it reads is also 404, here and in `GET /catalog/tables/columns`. A data source that fails is 503 `CATALOG_UNAVAILABLE` with `details.reason` `permission_denied`, `discovery_failed` or `no_warehouse`; the answer holds no text of the data source. Run `POST /connections/:id/test` to see what it says. All four also answer 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: unity_catalog_required }`). `no_warehouse` and `unity_catalog_required` are Databricks only, whose discovery is [switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off): today it gets the 400.
 
 A column has `isKeyEnforced: false` when it is in a primary key the engine does not enforce.
 
@@ -2330,7 +2339,7 @@ Upload a CSV or Excel file and turn it into queryable tables. Spec: [`docs/specs
 | GET | `/data-imports` | `data_imports:read` | Each item with `liveRun`. `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
 | GET | `/data-imports/:id` | `data_imports:read` | With `liveRun`: its live run, as `GET runs/:runId` returns it, or `null`; 404 unknown |
 | GET | `/data-imports/:id/preview` | `data_imports:read` | The parse result stored at upload; `null` while the file is still looked into |
-| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, or `FILE_READ_TOO_SLOW` after 40 seconds |
+| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, `FILE_READ_TOO_SLOW` after 40 seconds, `FILE_UNREADABLE` (not a workbook that can be read) or `SHEET_NOT_FOUND` (the file has no such sheet) |
 | PATCH | `/data-imports/:id` | `data_imports:write` | `{ name?, config? }`: CSV options and columns, or `sheets[]` |
 | DELETE | `/data-imports/:id` | `data_imports:delete` | 204 |
 | GET | `/data-imports/:id/runs` | `data_imports:read` | Runs of an import, paged |
@@ -2747,6 +2756,7 @@ Every model in the list and detail carries `deletion`: `null` unless its status 
 - Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
 - `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `cachedTokens` (prompt tokens read from the provider's cache, or `null`) and `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`. `metrics` has `checks: { passed, inconclusive, failed, notChecked }`, every checked metric whether kept or not, and `ran`, how many of them the warehouse ran or refused; in `evidence.sources[]` a SQL file that was read has `sourceKeys`, the sources whose tables it names (#1350; all absent on older reports).
 - `POST /semantic-models/runs/:runId/stream` (SSE, `semantic_models:generate`) only **shows** a run; it starts nothing, any number of clients may attach and none is needed. It sends `run_start`, `run_progress` `{ status, progress }` (now and on every change), the node events while the API process that runs the run is the one asked, and one final event: `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`, `run_error` `{ message, report, code, details? }` (`code` is `progress.errorCode`) or `run_cancelled` `{ message }`. An ended run gets its final event and the stream closes. A model with a fatal issue, structural or Ossie schema (`validation.fatal` entries `Ossie schema: <pointer> <message>`), ends the run `failed` and **no `ready` model is saved**. A run does not survive a restart of its API process: it ends `failed` with `report.outcome` `interrupted` ([details](specs/SEMANTIC-MODELS.md#background-runs-821)).
+- A failed run without a code of its own (`progress.errorCode` `internal`) has a fixed `errorMessage`, and the same sentence in `report.validation.fatal`, never the text of the error.
 - `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`) answers **202** with the run, `cancelled` at once; its work stops shortly after, no model is saved and it has no report. **409 `RUN_ENDED`** for a run that has already ended, which stays as it is; 404 unknown run.
 
 `pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
@@ -4189,6 +4199,8 @@ A verified query is a question and the SQL that answers it, approved for one ont
   "sourceKey": "erp (optional, for a model with several connections)"
 }
 ```
+**Dry run errors.** The text of a failed dry run (the answer's message and `lastValidationError`) keeps the database's text when the database refused the SQL itself, with addresses replaced by `(address not shown)`. Any other failure (connection, permission, timeout, an unavailable database) gives a fixed sentence: `The database did not judge the statement: ...`.
+
 `question` 3-2000 characters, `sql` 1-20000, `notes` up to 4000 or null, `status` `active` (default) or `disabled`, `sourceKey` 1-200 or null.
 
 **Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `sourceKey`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
@@ -4310,6 +4322,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 - `correctedSqlCheckedAt` is when the dry run accepted the SQL. It is null without SQL, when the engine cannot dry-run the statement, and when a model with several connections cannot tell from the SQL which one it reads (it is then saved after the read-only check only).
 - With several connections the dry run is on the connection of the SQL's tables. SQL across connections gives `SQL_CROSS_SOURCE` and is not saved.
 - An unreachable warehouse gives `SQL_CHECK_FAILED`: the SQL is not saved.
+- The `message` of an SQL error keeps the database's text, with addresses replaced by `(address not shown)`. Any other failure (connection, permission, timeout, an unavailable database) gives a fixed sentence: `The database did not judge the statement: ...`.
 
 **422 `REVIEW_INVALID`:** `details.problems` lists every problem; nothing is saved.
 
@@ -7037,7 +7050,7 @@ Readiness check of the database and Neo4j.
 **Response:** as `GET /health`.
 
 **Error Cases:**
-- 503 Service Unavailable - As for `GET /health`
+- 503 Service Unavailable - As for `GET /health`. The health routes are public: a dependency that is down has a fixed `message` (`The database did not answer`, `The graph database did not answer`), never the text of the error
 - 503 Service Unavailable - The process was told to stop and is finishing its answers (`SHUTDOWN_DRAIN_SECONDS` above 0, #1405): `message` `The server is stopping`, `details` `{ "shutdown": { "status": "down" } }`. `GET /health/live` stays 200 and requests are still served
 
 ---

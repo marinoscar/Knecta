@@ -20,7 +20,7 @@ import { validateAndFixModel } from './agent/validation/structural-validator';
 import { summarizeStoredReport } from './agent/report/run-report';
 import { endLiveRun } from './agent/run-cancellation';
 import { SemanticRunJobs } from './runs/semantic-run-jobs.service';
-import { runProgressView } from './runs/run-steps';
+import { runProgressView, shownFailure } from './runs/run-steps';
 import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
 import { announceModelChange } from './semantic-model-events';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from './deletion/model-deletion-guard';
@@ -990,6 +990,9 @@ export class SemanticModelsService {
    * Map Prisma semantic model run to API response
    */
   private mapRun(run: any) {
+    // #821: also of the runs from before it
+    const progress = runProgressView(run);
+    const { errorMessage, report } = shownFailure(run, progress.errorCode);
     return {
       id: run.id,
       semanticModelId: run.semanticModelId,
@@ -1003,9 +1006,8 @@ export class SemanticModelsService {
       instructions: run.instructions,
       status: run.status,
       plan: run.plan,
-      // #821: also of the runs from before it
-      progress: runProgressView(run),
-      errorMessage: run.errorMessage,
+      progress,
+      errorMessage,
       promptTokens: run.promptTokens ?? null,
       completionTokens: run.completionTokens ?? null,
       totalTokens: run.totalTokens ?? null,
@@ -1013,7 +1015,7 @@ export class SemanticModelsService {
       cachedTokens: run.cachedTokens ?? null,
       llmProvider: run.llmProvider ?? null,
       llmModel: run.llmModel ?? null,
-      report: run.report ?? null,
+      report,
       startedAt: run.startedAt,
       completedAt: run.completedAt,
       createdByUserId: run.createdByUserId,

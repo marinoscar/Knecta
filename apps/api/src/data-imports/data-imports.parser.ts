@@ -13,6 +13,8 @@ import { ColumnTypeGuess } from '../common/utils/cell-values';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
+export const sheetNotFound = (sheetName: string): string => `Sheet '${sheetName}' not found in workbook`;
+
 /** The rows of a sheet or of a range of it, at most `limit`. */
 export interface SheetRange {
   columns: Array<{ name: string; detectedType: string }>;
@@ -252,7 +254,7 @@ export class DataImportsParser {
     limit: number,
   ): SheetRange {
     if (!sheet) {
-      throw new Error(`Sheet '${sheetName}' not found in workbook`);
+      throw new Error(sheetNotFound(sheetName));
     }
 
     // Determine sheet dimensions

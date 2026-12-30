@@ -23,6 +23,9 @@ export class ImportFileReadError extends Error {
   }
 }
 
+/** What the reader process said of a file it could not read; the text can come from the library that reads it. */
+export class ImportFileContentError extends Error {}
+
 /** The tables of a file that a reader process holds in memory. */
 export interface OpenImportFile extends ReadTables {
   /** The rows of a table, in batches for `writeParquetBatches`. */
@@ -213,7 +216,7 @@ class ReaderProcess {
       const waiting = this.waiting;
       this.waiting = undefined;
       if (message.type === 'result') waiting?.resolve(message.result);
-      else waiting?.reject(new Error(message.message));
+      else waiting?.reject(new ImportFileContentError(message.message));
     });
   }
 

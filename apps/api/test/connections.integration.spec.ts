@@ -36,6 +36,8 @@ describe('Connections (Integration)', () => {
     // Nothing uses a connection unless a test says so
     context.prismaMock.semanticModel.findMany.mockResolvedValue([]);
     context.prismaMock.semanticModelRun.count.mockResolvedValue(0);
+    // Nor did a data import make it
+    context.prismaMock.dataImport.findMany.mockResolvedValue([]);
     mockPrismaTransaction();
   });
 
@@ -411,6 +413,43 @@ describe('Connections (Integration)', () => {
         .set(authHeader(contributor.accessToken))
         .send({ name: 'Updated' })
         .expect(404);
+    });
+  });
+
+  describe('the settings of a connection, for a person who is no administrator (#1443)', () => {
+    const id = '123e4567-e89b-12d3-a456-426614174001';
+    const patch = (token: string, body: object) => request(context.app.getHttpServer()).patch(`/api/connections/${id}`).set(authHeader(token)).send(body);
+    async function arrange(over: object) {
+      const contributor = await createMockContributorUser(context);
+      const stored = { ...createMockConnection({ id, createdByUserId: contributor.id, encryptedCredential: 'enc' }), ...over };
+      context.prismaMock.dataConnection.findUnique.mockResolvedValue(stored as any);
+      context.prismaMock.dataConnection.update.mockImplementation((async ({ data }: any) => ({ ...stored, ...data })) as any);
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+      return contributor;
+    }
+
+    it('answers 400 CONNECTION_PASSWORD_REQUIRED to a new address without the password, and writes nothing', async () => {
+      const contributor = await arrange({ host: 'db.example.com' });
+      const refused = await patch(contributor.accessToken, { host: 'new.example.com' }).expect(400);
+      expect(refused.body).toMatchObject({ code: 'CONNECTION_PASSWORD_REQUIRED', message: expect.stringContaining('Enter the password again') });
+      expect(context.prismaMock.dataConnection.update).not.toHaveBeenCalled();
+
+      await patch(contributor.accessToken, { host: 'db.example.com', name: 'Mine' }).expect(200);
+      await patch(contributor.accessToken, { host: 'new.example.com', password: 'mine' }).expect(200);
+      const admin = await createMockAdminUser(context);
+      await patch(admin.accessToken, { host: 'other.example.com' }).expect(200);
+    });
+
+    it('answers 403 to other settings for the connection of a data import; its name and description stay open', async () => {
+      const options = { bucket: 'b', pathPrefix: 'data-imports/i1/tables/r1', region: 'us-east-1' };
+      const contributor = await arrange({ dbType: 's3', options });
+      const refused = await patch(contributor.accessToken, { name: 'x', password: 'p', options: { ...options, region: 'eu-west-1' } }).expect(403);
+      expect(refused.body.code).toBe('CONNECTION_CREATION_RESTRICTED');
+      expect(context.prismaMock.dataConnection.update).not.toHaveBeenCalled();
+
+      await patch(contributor.accessToken, { name: 'Mine', description: 'd', options }).expect(200);
+      const admin = await createMockAdminUser(context);
+      await patch(admin.accessToken, { options: { ...options, region: 'eu-west-1' } }).expect(200);
     });
   });
 

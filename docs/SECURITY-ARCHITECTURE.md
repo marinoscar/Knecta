@@ -97,6 +97,8 @@ The API has no server session, so each sign-in keeps its `state` in a cookie of 
 - The API log says only that a sign-in completed, and with which provider. It never holds the address.
 - `apps/api/test/auth/sso-state.integration.spec.ts` checks for both providers and the test sign-in that no access token, refresh token, authorization code or `state` is in the log.
 
+**A later failure of the callback** (allowlist, disabled account, a server error) redirects with the message of Knecta's own HTTP error, and for any other error with `authentication_failed`, never its text.
+
 **A refused callback** creates no session, token or refresh cookie. It answers 302 to `<APP_URL>/auth/callback?error=<code>` (`apps/api/src/auth/oauth-callback-refusal.ts`), with one of three fixed codes:
 
 | Code | When |
@@ -1250,6 +1252,13 @@ interface AuditEvent {
 
 ---
 
+### Connection settings, storage folders and error texts
+
+- **Settings.** Changing where or how a connection signs in needs its password again, except for an administrator. Only an administrator changes the settings of a connection that a data import made ([rules](specs/DATABASE-CONNECTIONS.md#changing-settings)).
+- **Storage connections.** With a `pathPrefix` the connection reads that folder only. Without one it reads what its login may, other buckets included ([rules](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read)).
+- **A failing data source.** Its text reaches a person only through "Test connection", or as an SQL error about their own statement, with addresses replaced. Schema discovery answers a reason code, and the logs of these failures hold ids, reasons and codes.
+- **Other errors.** An unexpected error answers 500 with a fixed message. The public health routes, the sign-in callbacks, a failed data import and a generation run without an error code give fixed texts.
+
 ## 7. File Storage Security
 
 The storage system implements multiple layers of security to protect uploaded files and prevent unauthorized access.
@@ -2101,7 +2110,8 @@ try {
   const appUrl = this.configService.get<string>('appUrl');
 
   // Sanitize: remove newlines, URL encode, limit length
-  const errorMessage = error instanceof Error
+  // Only a sentence of our own: another error can name a host or a login
+  const errorMessage = error instanceof HttpException
     ? encodeURIComponent(error.message.replace(/[\r\n]/g, ' ').substring(0, 200))
     : 'authentication_failed';
 
