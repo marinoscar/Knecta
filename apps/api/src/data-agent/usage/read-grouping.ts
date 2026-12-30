@@ -13,7 +13,7 @@ import {
   type StatementOutline,
 } from '../../common/sql/sql-analysis';
 import { shapeRead } from './read-shape';
-import { ctesOf, fromItems, isBareColumn, nodesOf } from './sql-nodes';
+import { ctesOf, fromItems, isBareColumn, nodesOf } from '../../common/sql/sql-nodes';
 
 /**
  * How a statement groups its rows (QU.2, #1053), read from its parsed form.
