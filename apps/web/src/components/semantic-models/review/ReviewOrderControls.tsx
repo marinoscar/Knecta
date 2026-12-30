@@ -18,7 +18,7 @@ export function SortSelect({ order, fullWidth = false }: { order: ReviewOrder; f
       label="Order"
       value={order.sort}
       onChange={(e) => order.setSort(e.target.value as ElementSort)}
-      sx={{ width: fullWidth ? '100%' : { xs: '100%', sm: 160 }, '& .MuiInputBase-root': { minHeight: 44 } }}
+      sx={{ width: fullWidth ? '100%' : { xs: '100%', sm: 160 }, '& .MuiInputBase-root .MuiSelect-select.MuiInputBase-input': { minHeight: 44, boxSizing: 'border-box', display: 'flex', alignItems: 'center' } }}
     >
       {SORTS.map((s) => (
         <MenuItem key={s.value} value={s.value} sx={{ minHeight: 44 }}>

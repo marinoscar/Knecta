@@ -11,7 +11,7 @@ import { Alert, Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip,
 import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { MetricCheckList } from './MetricCheckList';
-import { CheckOutcome, CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
+import { CheckOutcome, CodeText, PanelField, PanelStatus, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { dryRunText, dryRunWaitsForQuery, metricChecks, metricDoesNotRun, metricDryRun, metricReasonCode, metricRepaired, metricVerdictSentence, REPAIRED_TEXT } from './metricEvidence';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, reasonSentence } from './reasonSentences';
 import { WhereFrom } from './WhereFrom';
@@ -102,8 +102,8 @@ export function MetricPanel({ modelId, metric, canWrite, busy = false, recheckin
 
   return (
     <Stack spacing={2} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }} aria-busy={rechecking}>
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
-        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+      <Box sx={{ display: 'flex', flexWrap: { xs: 'wrap', sm: 'nowrap' }, gap: 1, alignItems: 'flex-start' }}>
+        <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
           <Typography id={headingId} variant="h6" component="h2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
             {metric.name}
           </Typography>
@@ -111,7 +111,9 @@ export function MetricPanel({ modelId, metric, canWrite, busy = false, recheckin
             {metricScope(metric)}
           </Typography>
         </Box>
-        <ReviewStatusChip reviewStatus={metric.reviewStatus} checkStatus={metric.checkStatus} />
+        <PanelStatus>
+          <ReviewStatusChip reviewStatus={metric.reviewStatus} checkStatus={metric.checkStatus} />
+        </PanelStatus>
         <IconButton aria-label="Close" onClick={onClose} sx={{ width: 44, height: 44, mt: -1, mr: -1 }}>
           <CloseIcon />
         </IconButton>

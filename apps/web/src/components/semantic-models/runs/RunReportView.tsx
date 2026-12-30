@@ -151,12 +151,14 @@ function tiles(report: SemanticModelRunReport, spec: RunReportViewProps['spec'])
   const fatal = report.validation.fatal.length;
   const warnings = report.validation.warnings.length;
   const specVersion = spec?.version ?? null;
-  const invalid = ossie.length > 0 || spec?.valid === false;
+  // A run that saved nothing says nothing about the schema unless its own check found a problem
   const notSaved = report.outcome === 'failed';
-  const ossieValue = invalid ? plural(Math.max(ossie.length, 1), 'problem', 'problems') : notSaved && fatal > 0 ? 'Not checked' : 'Valid';
-  const ossieSub = [specVersion ? `Version ${specVersion}` : null, plural(fatal, 'error', 'errors'), plural(warnings, 'warning', 'warnings')]
-    .filter(Boolean)
-    .join(', ');
+  const invalid = ossie.length > 0 || (!notSaved && spec?.valid === false);
+  const ossieValue = invalid ? plural(Math.max(ossie.length, 1), 'problem', 'problems') : notSaved ? 'Not checked' : 'Valid';
+  const nothingToSay = notSaved && !invalid && fatal === 0 && warnings === 0;
+  const ossieSub = nothingToSay
+    ? 'No model was saved'
+    : [specVersion ? `Version ${specVersion}` : null, plural(fatal, 'error', 'errors'), plural(warnings, 'warning', 'warnings')].filter(Boolean).join(', ');
   return [
     {
       label: 'Datasets',

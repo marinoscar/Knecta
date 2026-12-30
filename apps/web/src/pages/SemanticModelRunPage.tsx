@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
-import { Button } from '@mui/material';
+import { Box, Button } from '@mui/material';
 import { OpenInNew as OpenIcon } from '@mui/icons-material';
 import { fromRunState, getRun, runReportPathOf, type RunWithReport } from '../services/semanticModelRuns';
 import { usePermissions } from '../hooks/usePermissions';
@@ -116,7 +116,11 @@ export default function SemanticModelRunPage() {
           </Button>
         }
       />
-      {hasReport(run) && <RunReportView run={run} modelId={run.semanticModelId} isLatest={false} canWrite={canWrite} />}
+      {hasReport(run) && (
+        <Box sx={{ mt: { xs: 3, sm: 4 } }}>
+          <RunReportView run={run} modelId={run.semanticModelId} isLatest={false} canWrite={canWrite} />
+        </Box>
+      )}
     </PageContainer>
   );
 }

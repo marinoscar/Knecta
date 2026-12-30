@@ -206,7 +206,8 @@ export function DatasetDetail({
                 to={domainsTabPath(modelId, view.domain)}
                 label={`Domain: ${view.domain}`}
                 title="Open the Domains tab on this domain"
-                sx={{ maxWidth: '100%' }}
+                // A finger needs more than the height of a chip
+                sx={{ maxWidth: '100%', position: 'relative', '&::after': { content: '""', position: 'absolute', inset: '-10px 0' } }}
               />
             ) : (
               <Chip size="small" variant="outlined" label={`Domain: ${view.domain}`} sx={{ maxWidth: '100%' }} />

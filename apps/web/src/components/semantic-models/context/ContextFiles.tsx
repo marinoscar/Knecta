@@ -98,7 +98,7 @@ export function ContextFiles({ draft, owner, limits, marksNew, files, disabled, 
         const said = notes.filter((note) => note.severity === severity);
         if (said.length === 0) return null;
         return (
-          <Alert key={severity} severity={severity} role={severity === 'error' ? 'alert' : 'status'} onClose={() => setNotes(notes.filter((note) => note.severity !== severity))} sx={{ overflowWrap: 'anywhere' }}>
+          <Alert key={severity} severity={severity} role={severity === 'error' ? 'alert' : 'status'} onClose={() => setNotes(notes.filter((note) => note.severity !== severity))} sx={{ overflowWrap: 'anywhere', '& .MuiAlert-action': { pt: 0 }, '& .MuiAlert-action .MuiIconButton-root': { width: 44, height: 44 } }}>
             {said.map((note, i) => (
               <Box key={i}>{note.text}</Box>
             ))}

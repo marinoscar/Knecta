@@ -281,13 +281,15 @@ describe('DatasetsReviewTab', () => {
     const panel = await screen.findByRole('complementary');
     const description = within(panel).getByLabelText('Description');
     await user.clear(description);
-    await user.type(description, 'Day the order was placed.');
-    await user.type(within(panel).getByRole('textbox', { name: 'New synonym' }), 'date ordered');
+    // Pasted, not typed: every key stroke renders the whole panel
+    await user.paste('Day the order was placed.');
+    await user.click(within(panel).getByLabelText('New synonym'));
+    await user.paste('date ordered');
     await user.click(within(panel).getByRole('button', { name: 'Add' }));
     await user.click(within(panel).getByLabelText('Remove purchase date'));
     const instructions = within(panel).getByLabelText('Instructions for AI');
     await user.clear(instructions);
-    await user.type(instructions, 'Prefer ship_date for delivery.');
+    await user.paste('Prefer ship_date for delivery.');
     await user.click(within(panel).getByRole('button', { name: 'Save and accept' }));
 
     await waitFor(() => expect(patches).toHaveLength(2));

@@ -639,3 +639,28 @@ describe('MetricsReviewTab: order and source (#1350)', () => {
     expect(await screen.findByText('Seen in 14 queries')).toBeInTheDocument();
   });
 });
+
+describe('the filter in the address (#1351)', () => {
+  it.each([
+    ['status=needs_review', 'Needs review', { status: 'needs_review', check: null }],
+    ['check=failed', 'Rejected by checks', { status: null, check: 'failed' }],
+    ['status=accepted', 'Accepted', { status: 'accepted', check: null }],
+    ['status=nonsense', 'All', { status: null, check: null }],
+  ])('?%s opens %s', async (query, label, expected) => {
+    const asked: URLSearchParams[] = [];
+    server.use(
+      http.get('*/api/semantic-models/:id/elements', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        asked.push(params);
+        return HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 50, totalPages: 0, modelVersion: VERSION } });
+      }),
+    );
+    render(<MetricsReviewTab modelId={MODEL} document={DOCUMENT} modelVersion={VERSION} counts={COUNTS} canWrite onChanged={vi.fn()} onReload={vi.fn()} />, {
+      wrapperOptions: { route: `/semantic-models/model-1/metrics?${query}` },
+    });
+    await waitFor(() => expect(asked.some((p) => p.get('pageSize') === '50')).toBe(true));
+    expect(screen.getAllByRole('button', { pressed: true })[0]).toHaveTextContent(new RegExp(`^${label}`));
+    const list = asked.find((p) => p.get('pageSize') === '50')!;
+    expect({ status: list.get('status'), check: list.get('check') }).toEqual(expected);
+  });
+});

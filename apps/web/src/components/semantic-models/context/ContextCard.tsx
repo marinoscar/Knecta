@@ -254,7 +254,7 @@ export function ContextCard({ modelId, modelName, modelVersion, canWrite, update
             {justNow ? ' ' : ', '}
             {justNow ? <RelativeTime value={ctx.updatedAt} /> : <DateTime value={ctx.updatedAt} format="date" />}
             {' · earlier versions are in '}
-            <Link component={RouterLink} to={historyPath}>
+            <Link component={RouterLink} to={historyPath} sx={{ display: 'inline-block', px: 0.5, mx: -0.5, py: 1.75, my: -1.75 }}>
               History
             </Link>
           </Typography>
