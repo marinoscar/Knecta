@@ -16,6 +16,8 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { ModulesContainer } from '@nestjs/core';
 import type { PrismaClient } from '@prisma/client';
 import request from 'supertest';
+import { toRequestUser } from '../src/auth/interfaces/authenticated-user.interface';
+import { storedMcpAuth } from './helpers/mcp-test-utils';
 import { ResponseSchemas } from './helpers/response-schema.helper';
 import { bootRealApp, seedDatabase, useEnvironment, type BootOptions, type RealApp } from './helpers/auth-pg.helper';
 
@@ -438,7 +440,8 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       expect(summary.state).toBe('ready');
       expect(summary.ontologies.find((o: any) => o.id === id)).toMatchObject({ datasetCount: 0, conceptCount: 2, verifiedAnswerCount: 0, outOfDate: false });
       expect(summary.ontologies.map((o: any) => o.id)).toContain(summary.defaultOntologyId);
-      const kinds = await provider('../src/home/home.service', 'HomeService').computeAttention(() => true);
+      const { user } = await storedMcpAuth(provider('../src/auth/auth.service', 'AuthService'), userId);
+      const kinds = await provider('../src/home/home.service', 'HomeService').computeAttention(toRequestUser(user), () => true);
       expect(kinds.filter((i: any) => i.entityId === id && i.kind !== 'draft_concepts')).toEqual([]);
     });
 
@@ -450,15 +453,16 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
     it('MCP: unknown while it is switched off; its lists, counts and concepts can be read when it is on', async () => {
       const mcp = provider('../src/mcp/mcp-tools.service', 'McpToolsService');
       const id = await closed((await fixture()).id);
-      const listed = async () => (await mcp.listOntologies({ includeAll: true })).result.structuredContent.ontologies.find((o: any) => o.id === id);
+      const auth = await storedMcpAuth(provider('../src/auth/auth.service', 'AuthService'), userId);
+      const listed = async () => (await mcp.listOntologies({ includeAll: true }, auth)).result.structuredContent.ontologies.find((o: any) => o.id === id);
       expect(await listed()).toBeUndefined();
-      await expect(mcp.getOntology({ ontologyId: id })).rejects.toMatchObject({ code: 'not_found' });
+      await expect(mcp.getOntology({ ontologyId: id }, auth)).rejects.toMatchObject({ code: 'not_found' });
 
       await db.ontology.update({ where: { id }, data: { dataAgentEnabled: true } });
       expect(await listed()).toMatchObject({ datasetCount: 0, relationshipCount: 0 });
-      expect((await mcp.getOntology({ ontologyId: id })).result.structuredContent).toMatchObject({ datasets: [], relationships: [], conceptCount: 2, domains: [] });
-      expect((await mcp.listConcepts({ ontologyId: id })).result.structuredContent).toMatchObject({ total: 2 });
-      expect((await mcp.getConcept({ ontologyId: id, name: 'Pedido' })).result.structuredContent).toMatchObject({ name: 'Pedido' });
+      expect((await mcp.getOntology({ ontologyId: id }, auth)).result.structuredContent).toMatchObject({ datasets: [], relationships: [], conceptCount: 2, domains: [] });
+      expect((await mcp.listConcepts({ ontologyId: id }, auth)).result.structuredContent).toMatchObject({ total: 2 });
+      expect((await mcp.getConcept({ ontologyId: id, name: 'Pedido' }, auth)).result.structuredContent).toMatchObject({ name: 'Pedido' });
     });
 
     it('benchmarks: not listed, and a benchmark on it is refused', async () => {

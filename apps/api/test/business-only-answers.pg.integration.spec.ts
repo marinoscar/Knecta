@@ -12,6 +12,7 @@ import { AIMessageChunk } from '@langchain/core/messages';
 import type { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
+import { storedMcpAuth } from './helpers/mcp-test-utils';
 
 const database = process.env.CHANGE_HISTORY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -212,7 +213,8 @@ describeIfDb('Answers on a business-only ontology (PostgreSQL integration, #1232
 
   it('MCP ask_question returns cannot_answer with the reason, and a definition as an answer', async () => {
     const mcp = provider('../src/mcp/mcp-tools.service', 'McpToolsService');
-    const tool = async (question: string) => (await mcp.askQuestion({ ontologyId, question }, { userId })).result.structuredContent;
+    const auth = await storedMcpAuth(provider('../src/auth/auth.service', 'AuthService'), userId);
+    const tool = async (question: string) => (await mcp.askQuestion({ ontologyId, question }, auth)).result.structuredContent;
     expect(await tool(DATA_QUESTION)).toMatchObject({ status: 'cannot_answer', reason: 'no_data_yet', missingConcepts: ['Supplier', 'Supplier · Risk level'] });
     expect(await tool('What was the rainfall?')).toMatchObject({ status: 'cannot_answer', reason: 'no_matching_data', missingConcepts: ['rainfall'] });
     const defined = await tool('What is a Supplier?');
@@ -224,7 +226,8 @@ describeIfDb('Answers on a business-only ontology (PostgreSQL integration, #1232
     const around = (await answered(200, 'get', `/ontologies/${ontologyId}/business/concepts/Supplier/neighbourhood`)).body.data;
     expect(JSON.stringify(around)).toContain('Supplier');
     const mcp = provider('../src/mcp/mcp-tools.service', 'McpToolsService');
-    expect((await mcp.getOntology({ ontologyId })).result.structuredContent).toMatchObject({ datasets: [], conceptCount: 3 });
+    const auth = await storedMcpAuth(provider('../src/auth/auth.service', 'AuthService'), userId);
+    expect((await mcp.getOntology({ ontologyId }, auth)).result.structuredContent).toMatchObject({ datasets: [], conceptCount: 3 });
   });
 
   it('home offers it for asking, with questions about its terms', async () => {
