@@ -54,7 +54,7 @@ export interface SourceCheck {
   status: 'checked' | 'inconclusive' | 'skipped';
   checked: number;
   missing: { dataset: string; source: string; pointer: string }[];
-  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' }[];
+  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' | 'query_not_read' | 'connection_access_required' }[];
   reason?: 'discovery_unavailable' | 'no_datasets';
 }
 

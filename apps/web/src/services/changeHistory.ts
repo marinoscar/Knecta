@@ -266,6 +266,8 @@ export interface RestoreImpact {
   concepts: { ontologyId: string; name: string; effect: 'mapping_affected' | 'not_connected' }[];
   ontologiesOutOfDate: OntologyOutOfDate[];
   warnings: RestoreWarning[];
+  /** How many of each the person has no access to: they are not in the lists above. */
+  hidden?: { verifiedQueries: number; concepts: number; ontologiesOutOfDate: number };
 }
 
 export interface RestoreChange {
