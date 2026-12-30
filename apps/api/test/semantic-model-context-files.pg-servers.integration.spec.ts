@@ -292,6 +292,17 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
       expect((await context(b, id)).parts).toEqual([]);
     });
 
+    it('a section of a SQL file uploaded on A is opened on B as kind sql, though stored as a file', async () => {
+      const modelId = await makeModel();
+      const { fileId } = await added(a, ana, files(modelId), 'vistas.sql', 'CREATE VIEW pedidos_abiertos AS SELECT id FROM pedidos_a;');
+      expect(await db.semanticModelContextPart.findUniqueOrThrow({ where: { id: fileId }, select: { kind: true, isSql: true } })).toEqual({ kind: 'file', isSql: true });
+      // Made by the first read that needs them
+      await context(b, modelId);
+      const stored = await db.semanticModelContextSection.findFirstOrThrow({ where: { partId: fileId } });
+      const res = await api(b, ana, 'get', `/semantic-models/${modelId}/context/sections/${stored.id}`).expect(200);
+      expect(res.body.data).toMatchObject({ partId: fileId, kind: 'sql', fileName: 'vistas.sql' });
+    });
+
     it('two people at the limit of 50 on A and B at once: one file is taken, the other is 409', async () => {
       hold(a);
       hold(b);
@@ -378,6 +389,17 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
         expect(await db.semanticModelRun.count({ where: { name } })).toBe(1);
         expect(await db.semanticModelDraft.count({ where: { id: draft } })).toBe(0);
       }
+    });
+
+    // A run reads the query history of each of its connections once (#1349): one run is one read
+    it('two regenerations of one model started at once make one run', async () => {
+      const modelId = await makeModel();
+      const start = (server: Server) => api(server, ana, 'post', `/semantic-models/${modelId}/runs`).send({ scope: 'datasets', datasets: ['pedidos'] });
+      const answers = await Promise.all([start(a), start(b)]);
+      expect(answers.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(answers.find((r) => r.status === 409)!.body.code).toBe('RUN_IN_PROGRESS');
+      expect(await db.semanticModelRun.count({ where: { semanticModelId: modelId } })).toBe(1);
+      await db.semanticModelRun.updateMany({ where: { semanticModelId: modelId }, data: { status: 'cancelled' } });
     });
 
     it('an 11th draft is refused, also when the last two places are asked for on both servers at once', async () => {
