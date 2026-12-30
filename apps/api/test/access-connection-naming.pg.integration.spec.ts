@@ -96,14 +96,14 @@ describeAccessPg('Naming a connection for a semantic model, under access control
   const draftOf = (person: Person, body: Record<string, unknown> = {}) => post(person, 'semantic-models/drafts', body);
 
   const WAYS: Way[] = [
-    { way: 'a generation run: selection', allowed: 201, send: (p, t) => post(p, 'semantic-models/runs', { name: `Corrida-${randomUUID()}`, selection: [table(t)] }) },
+    { way: 'a generation run: selection', allowed: 409, send: (p, t) => post(p, 'semantic-models/runs', { name: `Corrida-${randomUUID()}`, selection: [table(t)] }) },
     {
       way: 'a generation run: the older connectionId body',
-      allowed: 201,
+      allowed: 409,
       send: (p, t) => post(p, 'semantic-models/runs', { name: `Corrida-${randomUUID()}`, connectionId: t.connectionId, databaseName: t.database, selectedSchemas: ['public'], selectedTables: ['public.pedidos'] }),
     },
-    { way: 'a generation run: a draft', allowed: 201, send: async (p, t) => post(p, 'semantic-models/runs', { draftId: (await draftNaming(p, t)).id }) },
-    { way: 'a regeneration: new tables', allowed: 201, send: (p, t, m) => post(p, `semantic-models/${m}/runs`, { scope: 'new_tables', tables: [table(t)] }) },
+    { way: 'a generation run: a draft', allowed: 409, send: async (p, t) => post(p, 'semantic-models/runs', { draftId: (await draftNaming(p, t)).id }) },
+    { way: 'a regeneration: new tables', allowed: 409, send: (p, t, m) => post(p, `semantic-models/${m}/runs`, { scope: 'new_tables', tables: [table(t)] }) },
     { way: 'a new dataset: datasetSource', allowed: 201, send: (p, t, m) => post(p, elements(m), { kind: 'dataset', fragment: dataset(), datasetSource: t }, IF_MATCH) },
     { way: 'checking a dataset: datasetSource', allowed: 200, send: (p, t, m) => post(p, `${elements(m)}/check`, { kind: 'dataset', fragment: dataset(), datasetSource: t }) },
     {
@@ -189,6 +189,7 @@ describeAccessPg('Naming a connection for a semantic model, under access control
     const owner = await app.person('Renata Olmedo');
     const { model, own } = await modelOf(owner);
     const editor = await app.person('Emiliano Zárate');
+    await app.prisma.accessGrant.create({ data: { semanticModelId: model, subject: 'user', level: 'edit', userId: editor.id } });
     const res = await post(editor, `${elements(model)}/from-table`, { table: 'public.pedidos', connectionId: own, database: app.warehouse });
     expect([res.status, res.body.message]).toEqual([404, connectionNotFound(own)]);
   });
