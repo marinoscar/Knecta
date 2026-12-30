@@ -5,7 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { firstSentence } from '../../semantic-models/domains/domain-document';
 import {
   DOMAIN_SUGGEST_RATE_LIMIT,
@@ -82,7 +82,7 @@ function displayNameOf(doc: ConceptDocument): string | null {
 @Injectable()
 export class DomainSuggestionService {
   private readonly logger = new Logger(DomainSuggestionService.name);
-  readonly suggestLimiter = new InMemoryRateLimiter(DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS);
+  readonly suggestLimiter = new RateLimiter('business.domain-suggestions', DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -92,8 +92,8 @@ export class DomainSuggestionService {
   ) {}
 
   /** Counts one suggestion for the user; 429 (`details.retryAfterSeconds`) over the limit. */
-  checkRateLimit(userId: string): void {
-    hitDomainSuggestRateLimit(this.suggestLimiter, userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    await hitDomainSuggestRateLimit(this.suggestLimiter, userId);
   }
 
   /**

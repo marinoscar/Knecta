@@ -36,6 +36,7 @@ import { BusinessProjectionService } from './business/business-projection.servic
 import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-error-code';
 import { toBuildView, type BuildReport, type BuildStepKey } from './build/build-steps';
 import type { EmbeddingOutcome } from './build/embedding-outcome';
+import { bumpGraphVersion } from './graph-version';
 import { assertNotDeleting } from './deletion/deletion-guard';
 import { assertHasNoSemanticModel, assertHasSemanticModel } from './no-semantic-model';
 import { toDeletionView } from './deletion/deletion-steps';
@@ -309,9 +310,11 @@ export class OntologiesService {
         this.logger.error(`Background build of ontology ${id} failed (${errorClass(error)})`);
         // Only a row still `creating`: a build that failed after the graph
         // was built (the audit write, say) keeps its `ready` graph.
-        const failed = await recorder.writeAlone((tx) =>
-          tx.ontology.updateMany({ where: { id, status: 'creating' }, data: { status: 'failed', errorMessage: reason } }),
-        );
+        // The build may have written part of a graph before it threw
+        const failed = await recorder.writeAlone(async (tx) => {
+          await bumpGraphVersion(tx, id);
+          return tx.ontology.updateMany({ where: { id, status: 'creating' }, data: { status: 'failed', errorMessage: reason } });
+        });
         // Does nothing when the build has ended.
         await recorder.finish(failed?.count ? 'failed' : 'partial');
       }
@@ -335,6 +338,10 @@ export class OntologiesService {
     try {
       return await work();
     } catch (error) {
+      // Whatever ended it, the graph may have changed; also a last batch of a build that lost its claim
+      await bumpGraphVersion(this.prisma, id).catch((e) =>
+        this.logger.warn(`Could not raise the graph version of ontology ${id} (${errorClass(e)})`),
+      );
       if (error instanceof BuildClaimLostError) {
         this.logger.warn(`Build of ontology ${id} stopped: this process no longer holds it`);
         this.joinPathResolver.invalidate(id);
@@ -649,12 +656,15 @@ export class OntologiesService {
             sourceModelVersion: modelVersion,
           };
     if (data.status === 'ready' && (await recorder.isHeld())) await this.keepBuiltVersion(id, semanticModelId, modelVersion);
-    const update = (tx: Prisma.TransactionClient) =>
-      tx.ontology.update({
+    const update = async (tx: Prisma.TransactionClient) => {
+      // With the outcome, successful or not: every server then loads the graph again (SRV.1)
+      await bumpGraphVersion(tx, id);
+      return tx.ontology.update({
         where: { id },
         data,
         include: { semanticModel: { select: { name: true, status: true } } },
       });
+    };
     // `finish` makes it `partial` when a step failed or never ran.
     const ontology = (await recorder.finish(data.status === 'ready' ? 'completed' : 'failed', report, update)) ?? (await recorder.writeAlone(update));
     return { ...ontology, build: recorder.snapshot() };
@@ -902,9 +912,14 @@ export class OntologiesService {
       onlyMissing: true,
       seedConcepts: this.checkConcepts(recorder, id, userId, report),
     });
-    // The grounding catalog knows which nodes have a vector.
+    // The grounding catalog knows which nodes have a vector: every server loads it again (SRV.1).
+    const raise = async (tx: Prisma.TransactionClient) => {
+      await bumpGraphVersion(tx, id);
+      return true;
+    };
+    const raised = await recorder.finish('completed', report.concepts || report.verifiedQueries || report.relationships ? report : undefined, raise);
+    if (!raised) await recorder.writeAlone(raise);
     this.groundingService?.invalidate(id);
-    await recorder.finish('completed', report.concepts || report.verifiedQueries || report.relationships ? report : undefined);
     await this.auditRetry(id, userId, from, recorder.snapshot());
   }
 

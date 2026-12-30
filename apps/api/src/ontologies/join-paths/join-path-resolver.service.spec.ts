@@ -4,6 +4,8 @@ import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { NeoOntologyService } from '../neo-ontology.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import { unchangedGraphs } from './fake-graph-versions.fixture';
 
 const mockRecord = (data: Record<string, any>) => ({ get: (key: string) => data[key] });
 
@@ -26,7 +28,11 @@ describe('JoinPathResolverService', () => {
     run = jest.fn();
     neoGraph = { readTransaction: jest.fn(async (work: any) => work({ run })) };
     const module: TestingModule = await Test.createTestingModule({
-      providers: [JoinPathResolverService, { provide: NeoGraphService, useValue: neoGraph }],
+      providers: [
+        JoinPathResolverService,
+        { provide: NeoGraphService, useValue: neoGraph },
+        { provide: PrismaService, useValue: unchangedGraphs },
+      ],
     }).compile();
     service = module.get(JoinPathResolverService);
   });
@@ -234,6 +240,7 @@ describe('JoinPathResolverService cross-check with findJoinPaths', () => {
         JoinPathResolverService,
         NeoOntologyService,
         { provide: NeoGraphService, useValue: neoGraph },
+        { provide: PrismaService, useValue: unchangedGraphs },
         { provide: EmbeddingService, useValue: {} },
         { provide: NeoVectorService, useValue: {} },
       ],
@@ -262,10 +269,15 @@ describe('JoinPathResolverService: held-back relationships (#1345)', () => {
   const records = topologyRecords({ orders: [rel('orders_customer', 'customers', true)], customers: [] });
   let run: jest.Mock;
   let findMany: jest.Mock;
-  const serviceWith = (prisma?: unknown) =>
-    new JoinPathResolverService({ readTransaction: async (work: any) => work({ run }) } as never, prisma as never);
+  let graphVersion: number;
+  const serviceWith = (prisma: object) =>
+    new JoinPathResolverService(
+      { readTransaction: async (work: any) => work({ run }) } as never,
+      { ontology: { findUnique: async () => ({ graphVersion }) }, ...prisma } as never,
+    );
 
   beforeEach(() => {
+    graphVersion = 0;
     run = jest.fn(async () => ({ records }));
     findMany = jest.fn(async () => []);
   });
@@ -293,7 +305,23 @@ describe('JoinPathResolverService: held-back relationships (#1345)', () => {
     });
   });
 
-  it('keeps it out without a database to ask', async () => {
-    expect((await serviceWith().getTopology('ont-1')).edges).toEqual([]);
+  it('reads the review state on every use of one graph version, and the mark again at the next one', async () => {
+    const service = serviceWith({ semanticModelElement: { findMany } });
+    await service.getTopology('ont-1');
+    await service.resolve('ont-1', ['orders', 'customers'], { graphVersion: 0 });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledTimes(2);
+
+    // A rebuild on another server wrote the edge without the mark
+    graphVersion = 1;
+    run.mockResolvedValue({ records: topologyRecords({ orders: [rel('orders_customer', 'customers')], customers: [] }) });
+    expect((await service.getTopology('ont-1')).edges.map((e) => e.relationshipName)).toEqual(['orders_customer']);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('never joins on it when the review state cannot be read', async () => {
+    findMany.mockRejectedValue(new Error('down'));
+    await expect(serviceWith({ semanticModelElement: { findMany } }).getTopology('ont-1')).rejects.toThrow('down');
   });
 });

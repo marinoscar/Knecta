@@ -304,12 +304,12 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('rate limits to 10 per user per minute with 429 and retryAfterSeconds', async () => {
       const { service } = await setup();
-      for (let i = 0; i < 10; i++) service.checkSuggestRateLimit(USER);
-      const r = await failure(Promise.resolve().then(() => service.checkSuggestRateLimit(USER)));
+      for (let i = 0; i < 10; i++) await service.checkSuggestRateLimit(USER);
+      const r = await failure(service.checkSuggestRateLimit(USER));
       expect(r.status).toBe(429);
       expect(r.body.details.retryAfterSeconds).toBeGreaterThan(0);
       // another user is not limited
-      expect(() => service.checkSuggestRateLimit('another-user')).not.toThrow();
+      await expect(service.checkSuggestRateLimit('another-user')).resolves.toBeUndefined();
     });
   });
 });

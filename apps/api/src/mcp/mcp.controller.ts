@@ -13,6 +13,7 @@ import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { FastifyRequest, FastifyReply } from 'fastify';
 import type { ServerResponse } from 'http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { countAnswerResponse } from '../data-agent/answer-responses';
 import { McpAuthGuard } from './mcp-auth.guard';
 import { McpAuthContext } from './mcp-auth.types';
 import { McpServerService } from './mcp-server.service';
@@ -22,7 +23,7 @@ const SESSION_HEADER = 'mcp-session-id';
 
 interface JsonRpcLike {
   method?: unknown;
-  params?: { protocolVersion?: unknown; clientInfo?: unknown };
+  params?: { protocolVersion?: unknown; clientInfo?: unknown; name?: unknown };
 }
 
 /**
@@ -62,6 +63,8 @@ export class McpController {
 
     const messages = this.messagesOf(req.body);
     const initialize = messages.find((m) => m?.method === 'initialize');
+    // A stopping process waits until an answer is sent (#1405)
+    if (messages.some((m) => m?.method === 'tools/call' && m.params?.name === 'ask_question')) countAnswerResponse(raw);
 
     try {
       if (initialize) {

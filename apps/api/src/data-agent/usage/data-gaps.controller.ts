@@ -6,7 +6,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload } from '../../openapi/response-schema';
 import { ANSWERS_EXPORT_CONTENT_TYPES } from '../answers/answers-export';
@@ -58,8 +58,8 @@ const ApiGapsFilters = () =>
 @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })
 @Controller('ontologies/:id/data-gaps')
 export class DataGapsController {
-  readonly listLimiter = new InMemoryRateLimiter(USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly exportLimiter = new InMemoryRateLimiter(USAGE_EXPORT_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly listLimiter = new RateLimiter('data-gaps.list', USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly exportLimiter = new RateLimiter('data-gaps.export', USAGE_EXPORT_RATE_LIMIT, RATE_WINDOW_MS);
 
   constructor(private readonly service: DataGapsListService) {}
 
@@ -83,7 +83,7 @@ export class DataGapsController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.listLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.listLimiter, userId, res, TOO_MANY);
     return this.service.list(id, query);
   }
 
@@ -117,7 +117,7 @@ export class DataGapsController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.exportLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.exportLimiter, userId, res, TOO_MANY);
     const file = await this.service.export(id, userId, query);
     return setDiagnosticsFileHeaders(res, file)
       .header('X-Data-Gaps-Count', String(file.count))

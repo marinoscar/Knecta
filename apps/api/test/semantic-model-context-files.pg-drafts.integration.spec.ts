@@ -128,10 +128,9 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
   });
 
   beforeEach(async () => {
-    const { InMemoryRateLimiter } = require('../src/oauth/rate-limiter');
-    service.uploads = new InMemoryRateLimiter(60, 60_000);
+    await service.uploadLimiter.reset();
     documents.workerFile = workerFile;
-    real.module.get(require('../src/semantic-models/model-drafts/draft-document-tables.service').DraftDocumentTablesService, { strict: false }).limiter = new InMemoryRateLimiter(30, 60_000);
+    await real.module.get(require('../src/semantic-models/model-drafts/draft-document-tables.service').DraftDocumentTablesService, { strict: false }).limiter.reset();
     // A run that started stays at its first step: no model and no warehouse here
     const { AgentService } = require('../src/semantic-models/agent/agent.service');
     graph = jest.spyOn(real.module.get(AgentService, { strict: false }) as any, 'createAgentGraph').mockReturnValue(new Promise(() => undefined));

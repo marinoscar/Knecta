@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PasswordHasher } from './password-hasher';
-import { LockSettings, LockState, isLocked, nextFailureState } from './lockout';
+import { LockSettings, LockState, isLocked, countFailure } from './lockout';
 
 /** The provider name of a password identity in `user_identities`. */
 export const LOCAL_PROVIDER = 'local';
@@ -36,6 +36,9 @@ export interface CredentialForVerification extends LockState {
 }
 
 type Tx = Prisma.TransactionClient | PrismaService;
+
+/** Time to wait for a connection, and for the transaction that counts a failed sign-in. */
+const FAILURE_TRANSACTION = { maxWait: 5_000, timeout: 5_000 };
 
 /**
  * The only reader and writer of `user_credentials` (epic #381 section 3.4;
@@ -180,21 +183,28 @@ export class CredentialService {
     return true;
   }
 
-  /** Counts a failed sign-in; locks at the threshold. */
+  /**
+   * Counts a failed sign-in; locks at the threshold. The row is locked from the
+   * read of the count to its write, so failures that arrive together on any
+   * API process are all counted, as those of an unknown email are.
+   */
   async recordFailure(
-    credential: LockState & { userId: string },
+    credential: { userId: string },
     settings: LockSettings,
     now: Date = new Date(),
   ): Promise<{ lockedNow: boolean; lockedUntil: Date | null; failedAttempts: number }> {
-    const next = nextFailureState(credential, settings, now);
-    await this.prisma.userCredential.update({
-      where: { userId: credential.userId },
-      data: {
-        failedAttempts: next.state.failedAttempts,
-        lockedUntil: next.state.lockedUntil,
-        lastFailedAt: next.state.lastFailedAt,
-      },
-    });
+    const where = { userId: credential.userId };
+    const next = await this.prisma.$transaction(async (tx) => {
+      // An update that changes nothing: it locks the row and reads what is stored.
+      const row = await tx.userCredential.update({
+        where,
+        data: { failedAttempts: { increment: 0 } },
+        select: { failedAttempts: true, lockedUntil: true, lastFailedAt: true },
+      });
+      const counted = countFailure(row, settings, now);
+      await tx.userCredential.update({ where, data: counted.state });
+      return counted;
+    }, FAILURE_TRANSACTION);
     return {
       lockedNow: next.lockedNow,
       lockedUntil: next.state.lockedUntil,

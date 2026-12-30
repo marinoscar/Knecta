@@ -386,6 +386,17 @@ describe('BusinessSlicesService (BO.7) on a small fixture', () => {
       expect(graph.readTransaction).toHaveBeenCalledTimes(3);
     });
 
+    it('is read again after another server rebuilt the graph or wrote the projection (SRV.1)', async () => {
+      let graphVersion = 0;
+      prisma.ontology.findUnique.mockImplementation(async () => ({ id: ONTOLOGY, graphVersion }));
+      await service.summary(ONTOLOGY);
+      await service.summary(ONTOLOGY);
+      expect(graph.readTransaction).toHaveBeenCalledTimes(1);
+      graphVersion = 1;
+      await service.summary(ONTOLOGY);
+      expect(graph.readTransaction).toHaveBeenCalledTimes(2);
+    });
+
     it('does not cache while a refresh runs', async () => {
       projection.isRefreshing.mockReturnValue(true);
       await service.summary(ONTOLOGY);

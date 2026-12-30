@@ -114,7 +114,7 @@ export class ElementAuthoringController {
     @CurrentUser() user: RequestUser,
   ) {
     assertMayNameConnection(user, namesConnection(body));
-    this.queryChecks.checkRateLimit(user.id);
+    await this.queryChecks.checkRateLimit(user.id);
     return this.authoring.createFromQuery(id, body, parseModelVersion(ifMatch), user.id);
   }
 

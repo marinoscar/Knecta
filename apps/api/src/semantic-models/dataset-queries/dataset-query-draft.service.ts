@@ -18,7 +18,7 @@ import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
 import { modelWindowTokens } from '../../llm/model-windows';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -157,8 +157,8 @@ interface DraftCatalog {
 @Injectable()
 export class DatasetQueryDraftService {
   private readonly logger = new Logger(DatasetQueryDraftService.name);
-  /** Per user; in memory, one API process (as the drafts limiter). */
-  readonly limiter = new InMemoryRateLimiter(QUERY_DRAFT_RATE_LIMIT, QUERY_DRAFT_RATE_WINDOW_MS);
+  /** Per user, counted over all API processes. */
+  readonly limiter = new RateLimiter('semantic-model.query-draft', QUERY_DRAFT_RATE_LIMIT, QUERY_DRAFT_RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -172,8 +172,8 @@ export class DatasetQueryDraftService {
   ) {}
 
   /** Counts one draft request for the user; 429 `RATE_LIMITED` over the limit. */
-  checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {

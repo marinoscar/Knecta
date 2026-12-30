@@ -24,7 +24,13 @@ function fakePrisma() {
         else credentials.set(where.userId, { failedAttempts: 0, lockedUntil: null, lastFailedAt: null, ...create });
         return credentials.get(where.userId);
       }),
-      update: jest.fn(async ({ where, data }: any) => Object.assign(credentials.get(where.userId), data)),
+      update: jest.fn(async ({ where, data }: any) => {
+        const row = credentials.get(where.userId);
+        // `{ increment }` as Prisma applies it: the failed-attempt count locks the row that way (#1406).
+        const values = Object.entries(data).map(([key, value]: [string, any]) =>
+          [key, value?.increment === undefined ? value : row[key] + value.increment]);
+        return Object.assign(row, Object.fromEntries(values));
+      }),
       updateMany: jest.fn(async ({ where, data }: any) => {
         const row = credentials.get(where.userId);
         if (!row) return { count: 0 };

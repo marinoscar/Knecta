@@ -239,7 +239,7 @@ describe('Semantic model domains (Integration, SMQ.19)', () => {
       const user = await createMockContributorUser(context);
       await request(server()).post(`${base}/suggest`).set(authHeader(user.accessToken)).send({ nope: 1 }).expect(400);
       const service = context.app.get(SemanticModelDomainsService);
-      for (let i = 0; i < 10; i++) service.checkSuggestRateLimit(user.id);
+      for (let i = 0; i < 10; i++) await service.checkSuggestRateLimit(user.id);
       const res = await request(server()).post(`${base}/suggest`).set(authHeader(user.accessToken)).send({}).expect(429);
       expect(res.body.details?.retryAfterSeconds ?? res.body.error?.details?.retryAfterSeconds).toBeGreaterThan(0);
     });

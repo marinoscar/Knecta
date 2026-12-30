@@ -157,7 +157,7 @@ describeIfDb('Restoring a whole semantic model (PostgreSQL integration, #1168)',
     await client.query(WAREHOUSE);
     // The limit has a test of its own; the others together make more requests than it allows
     const service = provider('../src/semantic-models/history/model-restore.service', 'ModelRestoreService') as any;
-    jest.spyOn(service.limiter, 'hit').mockReturnValue({ allowed: true, retryAfterSeconds: 0 });
+    jest.spyOn(service.limiter, 'hit').mockResolvedValue({ allowed: true, retryAfterSeconds: 0 });
   });
 
   afterEach(() => jest.restoreAllMocks());

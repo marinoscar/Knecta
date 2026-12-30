@@ -4,7 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import type { ColumnInfo } from '../../connections/drivers/driver.interface';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { checkMetric } from '../agent/metrics/metric-checks';
 import { isCrossSourceProof, proveBetween } from '../agent/relationships/cross-source/prove-between';
@@ -75,7 +75,7 @@ type CatalogTable =
 @Injectable()
 export class ElementCheckService {
   private readonly logger = new Logger(ElementCheckService.name);
-  private readonly limiter = new InMemoryRateLimiter(CHECKS_PER_MINUTE, 60_000);
+  private readonly limiter = new RateLimiter('semantic-model.element-check', CHECKS_PER_MINUTE, 60_000);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -92,7 +92,7 @@ export class ElementCheckService {
   }
 
   async check(semanticModelId: string, body: CheckElementBody, expectedVersion: number | undefined, userId: string): Promise<ElementCheckResult> {
-    this.checkRateLimit(userId);
+    await this.checkRateLimit(userId);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
       select: { id: true, status: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
@@ -201,8 +201,8 @@ export class ElementCheckService {
     return formulaEngineOfDataset(documentDatasets(document).find((d) => d.name === stored?.dataset), sources);
   }
 
-  private checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  private async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
       { code: 'TOO_MANY_REQUESTS', message: 'Too many checks; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },

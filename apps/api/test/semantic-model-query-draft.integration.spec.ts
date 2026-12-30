@@ -54,11 +54,11 @@ describe('Dataset query draft (HTTP, QDS.5)', () => {
     await closeTestApp(context);
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(DatasetQueryDraftService).limiter.reset();
+    await context.app.get(DatasetQueryDraftService).limiter.reset();
     settings = {};
     answer = { sql: SQL, explanation: 'One row each.', write_requested: false };
     fake = fakeSuggestLlm(() => answer);

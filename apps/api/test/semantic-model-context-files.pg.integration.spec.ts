@@ -129,9 +129,8 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
   });
 
   // Uploads are limited per person and minute: every test starts anew
-  beforeEach(() => {
-    const { InMemoryRateLimiter } = require('../src/oauth/rate-limiter');
-    service.uploads = new InMemoryRateLimiter(60, 60_000);
+  beforeEach(async () => {
+    await service.uploadLimiter.reset();
     documents.workerFile = workerFile;
   });
 

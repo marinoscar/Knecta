@@ -68,6 +68,8 @@ export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDes
     this.jobs = jobs ?? new JobRunner(host);
     const noun = () => this.noun;
     const mine = () => this.mine;
+    const sweepEveryMs = () => this.sweepEveryMs;
+    const drains = () => this.drains;
     this.jobs.register<Found<W>>({
       name: this.type,
       // A field of the subclass, set after this constructor
@@ -76,6 +78,12 @@ export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDes
       },
       get mine() {
         return mine();
+      },
+      get sweepEveryMs() {
+        return sweepEveryMs();
+      },
+      get drains() {
+        return drains();
       },
       findAbandoned: () => this.findLeftBehind(),
       onAbandoned: 'interrupt',
@@ -97,8 +105,20 @@ export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDes
   protected get mine(): MyJobsReader | undefined {
     return undefined;
   }
+  /** How often a sign of life is given; the shared interval without it. */
+  protected get heartbeatMs(): number | undefined {
+    return undefined;
+  }
+  /** A sweep of its own, more often than the shared one. */
+  protected get sweepEveryMs(): number | undefined {
+    return undefined;
+  }
+  /** Waited for, not given back, when the process drains before it stops (#1405). */
+  protected get drains(): boolean {
+    return false;
+  }
   /** The live rows that nobody works on, for this reason. */
-  protected abstract leftBehind(code: LeftBehindCode): W;
+  protected abstract leftBehind(code: LeftBehindCode): W | Promise<W>;
   /** The live row that this process holds by `token`. */
   protected abstract heldBy(token: string): W;
   protected abstract find(where: W, take: number): Promise<{ id: string }[] | undefined>;
@@ -117,7 +137,7 @@ export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDes
         this.logger.warn(`Could not write the heartbeat of ${this.noun} row ${id} (${errorKind(error)})`),
       );
     // The row's own status tells its worker to stop, not this sign of life
-    this.jobs.hold(this.type, new JobClaim({ id, token }, { hold: async () => (await beat(), true) }));
+    this.jobs.hold(this.type, new JobClaim({ id, token }, { hold: async () => (await beat(), true), everyMs: this.heartbeatMs }));
   }
 
   /** The work on a row is over, whatever its outcome. */
@@ -144,7 +164,7 @@ export abstract class LiveRows<W> implements OnApplicationBootstrap, OnModuleDes
 
   private async *findLeftBehind(): AsyncGenerator<Found<W>> {
     for (const code of LEFT_BEHIND_CODES) {
-      const where = this.leftBehind(code);
+      const where = await this.leftBehind(code);
       for (const { id } of (await this.find(where, SWEEP_BATCH)) ?? []) yield { id, code, where };
     }
   }

@@ -553,11 +553,11 @@ describe('datasets from a query, adversarially (#670)', () => {
       const t = await withQueryDataset();
       const queryChecks: DatasetQueryCheckService = (t.authoring as any).queryChecks;
       // As the controllers of the test and of the create do, once per request
-      for (let i = 0; i < 5; i++) queryChecks.checkRateLimit(USER);
+      for (let i = 0; i < 5; i++) await queryChecks.checkRateLimit(USER);
       const changed = { ...t.dataset(CO), source: `${SQL} OR 1 = 1` };
       for (let i = 0; i < 15; i++) await t.put(CO, changed, true);
       expect(await refusal(t.put(CO, changed, true))).toMatchObject({ status: 429, code: 'RATE_LIMITED' });
-      expect(() => queryChecks.checkRateLimit(USER)).toThrow(HttpException);
+      await expect(queryChecks.checkRateLimit(USER)).rejects.toThrow(HttpException);
     });
   });
 

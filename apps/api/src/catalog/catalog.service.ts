@@ -12,7 +12,7 @@ import type { ColumnInfo, TableInfo, TableSearch } from '../connections/drivers/
 import { classifyWarehouseError, isWarehouseTimeout, NoWarehouseError, UnityCatalogRequiredError } from '../connections/drivers/warehouse-error';
 import { assertCanListTables } from '../connections/source-discoverable';
 import { DiscoveryService } from '../discovery/discovery.service';
-import { InMemoryRateLimiter } from '../oauth/rate-limiter';
+import { RateLimiter } from '../oauth/rate-limiter';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CatalogReadReason,
@@ -216,7 +216,7 @@ interface ConnectionSearch {
 @Injectable()
 export class CatalogService {
   private readonly logger = new Logger(CatalogService.name);
-  readonly limiter = new InMemoryRateLimiter(CATALOG_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly limiter = new RateLimiter('catalog', CATALOG_RATE_LIMIT, RATE_WINDOW_MS);
 
   /** Milliseconds: a search, whose connections are read side by side (and the counts of a tree level), and a single listing. */
   readonly timeLimits = { perConnection: 15_000, single: 30_000 };
@@ -228,8 +228,8 @@ export class CatalogService {
   ) {}
 
   /** Counts one catalog request of the user; 429 (details.retryAfterSeconds) over 120 per minute. */
-  checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {

@@ -33,10 +33,10 @@ describe('Business search API (Integration)', () => {
     await closeTestApp(context);
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
-    context.module.get(BusinessSearchService).limiter.reset();
+    await context.module.get(BusinessSearchService).limiter.reset();
     jest.spyOn(context.module.get(EmbeddingService), 'getEnabledProviders').mockReturnValue([]);
     // KPI candidates are read from the graph: no Metric nodes here.
     const tx = { run: jest.fn().mockResolvedValue({ records: [] }) };
