@@ -1,7 +1,7 @@
 import { HttpException, HttpStatus, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { requestBudgetSignal } from '../../common/request-budget';
 import { pacer, runYielding } from '../../common/utils/yield-to-event-loop';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { ContextPartWrite } from './context-parts';
@@ -37,7 +37,7 @@ export interface ContextImpact extends Touched {
  */
 @Injectable()
 export class ContextImpactService {
-  readonly limiter = new InMemoryRateLimiter(CONTEXT_IMPACT_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly limiter = new RateLimiter('semantic-model.context-impact', CONTEXT_IMPACT_RATE_LIMIT, RATE_WINDOW_MS);
   private readonly sources: SemanticModelSourcesService;
 
   constructor(
@@ -50,7 +50,7 @@ export class ContextImpactService {
   }
 
   async impact(modelId: string, parts: ContextPartWrite[], userId: string): Promise<ContextImpact> {
-    this.checkRateLimit(userId);
+    await this.checkRateLimit(userId);
     const { current, next, unchanged } = await this.context.preview(modelId, parts, userId);
     const before = current.map((part): ComparedPart => ({ ...part, pageStarts: part.pageStarts as number[] | null }));
     // A file that was uploaded and waits to be saved is an added part: it is not in `before`
@@ -88,8 +88,8 @@ export class ContextImpactService {
     return { changes: answer, ...touchable.all(answer), unchanged };
   }
 
-  private checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  private async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
       { code: 'TOO_MANY_REQUESTS', message: 'Too many requests; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },

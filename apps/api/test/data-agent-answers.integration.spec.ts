@@ -108,7 +108,7 @@ describe('Data Agent Answers (Integration)', () => {
     requestLog.length = 0;
     // The limiters live on the controller instance: start each test empty
     const controller = context.app.get(AnswersController);
-    for (const limiter of [controller.listLimiter, controller.summaryLimiter, controller.insightsLimiter, controller.viewLimiter]) limiter.reset();
+    for (const limiter of [controller.listLimiter, controller.summaryLimiter, controller.insightsLimiter, controller.viewLimiter]) await limiter.reset();
 
     ontologyId = randomUUID();
     chatId = randomUUID();

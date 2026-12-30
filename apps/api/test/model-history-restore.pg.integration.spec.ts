@@ -130,7 +130,7 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
     await client.query(WAREHOUSE);
     // The limit has a test of its own; the others together make more requests than it allows
     const service = provider('../src/semantic-models/history/element-restore.service', 'ElementRestoreService') as any;
-    jest.spyOn(service.limiter, 'hit').mockReturnValue({ allowed: true, retryAfterSeconds: 0 });
+    jest.spyOn(service.limiter, 'hit').mockResolvedValue({ allowed: true, retryAfterSeconds: 0 });
   });
 
   afterEach(() => jest.restoreAllMocks());

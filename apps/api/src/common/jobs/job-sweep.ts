@@ -29,6 +29,10 @@ export interface JobType<F extends { id: string } = { id: string }> {
   swept?(recovered: F[]): Promise<void> | void;
   /** The code of a job whose work threw. Without it, `internal`. */
   errorCode?(error: unknown): string;
+  /** A round of its own for this type, more often than the shared one. */
+  sweepEveryMs?: number;
+  /** When the process drains before it stops (#1405), its jobs are not given back at the signal but waited for. */
+  drains?: boolean;
   /** Lists a person's own jobs in `GET /api/jobs/mine`. Without it, the type is not listed. */
   mine?: MyJobsReader;
 }
@@ -37,6 +41,7 @@ interface SweptType {
   type: JobType<any>;
   sweeping: boolean;
   closed: boolean;
+  timer?: NodeJS.Timeout;
 }
 
 /**
@@ -61,16 +66,26 @@ export class JobSweep {
   /** The first call starts it. Nobody waits for the first round. */
   start(): void {
     if (this.timer) return;
-    const round = () => this.types.forEach((_, name) => void this.sweep(name));
+    const round = () => this.types.forEach(({ type }, name) => type.sweepEveryMs ?? void this.sweep(name));
     this.timer = setInterval(round, ABANDONED_CHECK_INTERVAL_MS);
     this.timer.unref();
     round();
+    for (const [name, entry] of this.types) {
+      const every = entry.type.sweepEveryMs;
+      if (!every || entry.closed) continue;
+      entry.timer = setInterval(() => void this.sweep(name), every);
+      entry.timer.unref();
+      void this.sweep(name);
+    }
   }
 
   /** The process stops working on this type. */
   close(name: string): void {
     const entry = this.types.get(name);
-    if (entry) entry.closed = true;
+    if (entry) {
+      entry.closed = true;
+      clearInterval(entry.timer);
+    }
     if ([...this.types.values()].every(({ closed }) => closed)) clearInterval(this.timer);
   }
 

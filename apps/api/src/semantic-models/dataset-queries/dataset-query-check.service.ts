@@ -75,8 +75,8 @@ export class DatasetQueryCheckService {
   constructor(private readonly tester: DatasetQueryTestService) {}
 
   /** Counts one request against the limit of the query test (20 per user per minute). */
-  checkRateLimit(userId: string): void {
-    this.tester.checkRateLimit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    await this.tester.checkRateLimit(userId);
   }
 
   /** 403 `QUERY_DATASETS_DISABLED` while datasets from a query are switched off. */

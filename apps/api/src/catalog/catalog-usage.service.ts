@@ -5,7 +5,7 @@ import type { QueryHistoryAccess, QueryHistoryStatement } from '../connections/d
 import { HISTORY_KEPT_MS, lastDays, QueryHistoryService, type ConnectionHistorySettings } from '../connections/query-history/query-history.service';
 import { Remembered } from '../connections/query-history/remembered';
 import { DiscoveryService } from '../discovery/discovery.service';
-import { InMemoryRateLimiter } from '../oauth/rate-limiter';
+import { RateLimiter } from '../oauth/rate-limiter';
 import { readRelationTokens, type NamePart } from '../semantic-models/sources/relation-tokens';
 import { statementTokens } from '../semantic-models/sources/statement-tokens';
 
@@ -71,7 +71,7 @@ export function tablesOfStatement({ text, database, schema }: Pick<QueryHistoryS
 @Injectable()
 export class CatalogUsageService {
   private readonly logger = new Logger(CatalogUsageService.name);
-  readonly limiter = new InMemoryRateLimiter(CATALOG_USAGE_RATE_LIMIT, 60_000);
+  readonly limiter = new RateLimiter('catalog.usage', CATALOG_USAGE_RATE_LIMIT, 60_000);
   private readonly answers = new Remembered<CatalogUsage>(HISTORY_KEPT_MS, undefined, 50);
 
   constructor(
@@ -79,8 +79,8 @@ export class CatalogUsageService {
     private readonly discovery: DiscoveryService,
   ) {}
 
-  checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
       { code: 'TOO_MANY_REQUESTS', message: 'Too many requests for table usage; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },

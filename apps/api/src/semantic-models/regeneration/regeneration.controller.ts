@@ -102,7 +102,7 @@ export class SemanticModelRegenerationController {
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY or MODEL_SOURCE_MISSING' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds): 20 per user per minute' })
   async drift(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
-    this.service.checkDriftRateLimit(user.id);
+    await this.service.checkDriftRateLimit(user.id);
     return this.service.drift(id);
   }
 }

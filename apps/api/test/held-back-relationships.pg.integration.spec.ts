@@ -90,7 +90,13 @@ maybe('held-back relationships on PostgreSQL and Neo4j (#1345)', () => {
     expect(marks).toEqual({ orders_customers: true, orders_stores: null });
 
     const resolver = new JoinPathResolverService(graph, prisma as never);
-    const names = async () => (await resolver.getTopology(ontologyId)).edges.map((e) => e.relationshipName).sort();
+    // Another server, which has the graph in memory from before the decisions
+    const other = new JoinPathResolverService(graph, prisma as never);
+    const names = async () => {
+      const [here, there] = await Promise.all([resolver, other].map(async (r) => (await r.getTopology(ontologyId)).edges.map((e) => e.relationshipName).sort()));
+      expect(there).toEqual(here);
+      return here;
+    };
     expect(await names()).toEqual(['orders_stores']);
     expect((await resolver.resolve(ontologyId, ['orders', 'customers'])).status).toBe('not_connected');
 
@@ -104,5 +110,7 @@ maybe('held-back relationships on PostgreSQL and Neo4j (#1345)', () => {
 
     await prisma.semanticModelElement.updateMany({ where, data: { reviewStatus: 'rejected' } });
     expect(await names()).toEqual(['orders_stores']);
+    // No decision needed another version of the graph
+    expect((await prisma.ontology.findUniqueOrThrow({ where: { id: ontologyId } })).graphVersion).toBe(0);
   });
 });

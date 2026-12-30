@@ -3,6 +3,7 @@ import { GroundingService, connectedGroups, lineageDatasets, valueMatchDatasets 
 import { recordingEmbeddings } from '../../../test/helpers/recording-embeddings';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { JoinPathResolverService } from '../join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../join-paths/fake-graph-versions.fixture';
 import type { OntologyTopology } from '../join-paths/join-path-resolver';
 import type { GroundingCatalogDataset, OntologyMetric } from '../neo-ontology.service';
 
@@ -112,7 +113,7 @@ describe('GroundingService', () => {
     neoVector = { searchScoped: jest.fn() };
     setVectorHits({});
     embedding = { getProvider: jest.fn().mockReturnValue({ generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2]) }) };
-    resolver = new JoinPathResolverService({} as any);
+    resolver = new JoinPathResolverService({} as any, unchangedGraphs);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 } } }) };
     service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings, undefined, undefined, emptyBusinessReader());
@@ -481,7 +482,7 @@ describe('GroundingService with the value index (DA2.14)', () => {
       ),
     };
     const embedding = { getProvider: () => ({ generateEmbedding: jest.fn().mockResolvedValue([0.1]) }) };
-    const resolver = new JoinPathResolverService({} as any);
+    const resolver = new JoinPathResolverService({} as any, unchangedGraphs);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) };
     valueIndex = {
@@ -627,7 +628,7 @@ describe('GroundingService decisions (DIAG2.1, #543)', () => {
       ),
     };
     const generateEmbedding = jest.fn().mockResolvedValue([0.1]);
-    const resolver = new JoinPathResolverService({} as any);
+    const resolver = new JoinPathResolverService({} as any, unchangedGraphs);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     const valueIndex: any = {
       getSettings: jest.fn().mockResolvedValue({ enabled: true }),

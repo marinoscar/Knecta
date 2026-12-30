@@ -57,7 +57,7 @@ export class CatalogController {
   @ApiData(CatalogConnectionItemSchema.array(), { description: '[{ id, name, dbType, kind: warehouse|files, databaseName, capabilities: { discovery }, lastTestedAt, tableCountEstimate? }]' })
   @ApiResponse(TOO_MANY)
   async connections(@Query() query: CatalogConnectionsQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
+    await this.service.checkRateLimit(userId);
     return this.service.listConnections(query as any);
   }
 
@@ -83,7 +83,7 @@ export class CatalogController {
   @ApiResponse(TOO_MANY)
   @ApiResponse(UNAVAILABLE)
   async tree(@Param('id', ParseUUIDPipe) id: string, @Query() query: CatalogTreeQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
+    await this.service.checkRateLimit(userId);
     return this.service.tree(id, query as any);
   }
 
@@ -113,7 +113,7 @@ export class CatalogController {
   @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(TOO_MANY)
   async tables(@Query() query: CatalogTablesQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
+    await this.service.checkRateLimit(userId);
     return this.service.listTables(query as any);
   }
 
@@ -134,7 +134,7 @@ export class CatalogController {
   @ApiResponse({ status: 422, description: 'SELECTION_TOO_LARGE (details.total, null when not known, and details.max) or SOURCE_NOT_DISCOVERABLE' })
   @ApiResponse(TOO_MANY)
   async resolve(@Body() body: ResolveTablesDto, @Query() query: ResolveTablesQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
+    await this.service.checkRateLimit(userId);
     return this.service.resolveTables(body.filter as any, query as any);
   }
 
@@ -153,7 +153,7 @@ export class CatalogController {
   @ApiResponse(TOO_MANY)
   @ApiResponse(UNAVAILABLE)
   async columns(@Query() query: CatalogColumnsQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
+    await this.service.checkRateLimit(userId);
     return this.service.listColumns(query as any);
   }
 
@@ -172,7 +172,7 @@ export class CatalogController {
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse(TOO_MANY)
   async usage(@Query() query: CatalogUsageQueryDto, @CurrentUser('id') userId: string) {
-    this.usageService.checkRateLimit(userId);
+    await this.usageService.checkRateLimit(userId);
     return this.usageService.usage(query.connectionId, query.days);
   }
 }

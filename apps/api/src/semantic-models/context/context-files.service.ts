@@ -14,7 +14,7 @@ import { ago } from '../../common/jobs/job-timing';
 import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { errorKind } from '../../common/utils/error-kind';
 import { ProcessTurns } from '../../common/utils/process-turns';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { assertModelNotDeleting, isSemanticModelDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
@@ -105,7 +105,7 @@ const unreadable = (file: ContextFileFacts, readCode: DocumentReadCode, pages: n
 export class ContextFilesService {
   private readonly logger = new Logger(ContextFilesService.name);
   private readonly jobs: JobRunner;
-  private readonly uploads = new InMemoryRateLimiter(CONTEXT_UPLOADS_PER_MINUTE, 60_000);
+  private readonly uploadLimiter = new RateLimiter('semantic-model.context-files', CONTEXT_UPLOADS_PER_MINUTE, 60_000);
 
   private readonly drafts: DraftContextService;
 
@@ -163,7 +163,7 @@ export class ContextFilesService {
    * `staged` is for a model only.
    */
   async upload(owner: ContextOwner, req: FastifyRequest, userId: string, { staged }: { staged: boolean }): Promise<ContextFileStarted> {
-    this.assertRate(userId);
+    await this.checkRateLimit(userId);
     await this.assertOwner(owner, userId);
     await this.assertRoom(this.prisma, owner, userId);
     const { maxPdfMb, maxPages } = await contextLimits(this.settings);
@@ -459,8 +459,8 @@ export class ContextFilesService {
     return part;
   }
 
-  private assertRate(userId: string): void {
-    const hit = this.uploads.hit(userId);
+  private async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.uploadLimiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
       { code: 'RATE_LIMITED', message: 'Too many files at once; try again in a moment', details: { retryAfterSeconds: hit.retryAfterSeconds } },

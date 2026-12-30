@@ -1343,6 +1343,9 @@ model Ontology {
   // CH.2: the model version (`semantic_models.model_version`) of that build;
   // null = built before change history
   sourceModelVersion Int?          @map("source_model_version")
+  // SRV.1: raised by an increment whenever the graph in Neo4j may have changed.
+  // A server uses its copy of the graph in memory only at this version.
+  graphVersion      Int            @default(0) @map("graph_version")
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -1875,6 +1878,8 @@ model DataChatMessage {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   // Sign of life of the process that writes the answer (#819)
   heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz
+  // True when the writer gives signs of life often, so a short limit applies; null for a version that does not (#1405)
+  heartbeatFast Boolean? @map("heartbeat_fast")
   // The owner asked to stop the answer; the process that writes it reads this (#817)
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz
 
@@ -2803,4 +2808,36 @@ model ChangeBlob {
 
   @@unique([semanticModelId, sha256])
   @@map("change_blobs")
+}
+
+// Shared limits (#1406, `src/common/shared-limits/`): counted here so that they
+// hold across API processes. Keys, emails and proofs are keyed hashes.
+
+model RateLimitWindow {
+  limiter   String   @db.VarChar(64)
+  keyHash   String   @map("key_hash") @db.VarChar(64)
+  hits      Int
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@id([limiter, keyHash])
+  @@index([expiresAt])
+  @@map("rate_limit_windows")
+}
+
+model UnknownLoginAttempt {
+  emailHash      String    @id @map("email_hash") @db.VarChar(64)
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastFailedAt   DateTime? @map("last_failed_at") @db.Timestamptz(3)
+
+  @@index([lastFailedAt])
+  @@map("unknown_login_attempts")
+}
+
+model ClientAssertionProof {
+  proofHash String   @id @map("proof_hash") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("client_assertion_proofs")
 }

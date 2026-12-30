@@ -579,20 +579,13 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
 
   describe('the rate limit', () => {
     it('allows 20 requests per user and minute, then answers 429', async () => {
-      for (let i = 0; i < QUERY_DRAFT_RATE_LIMIT; i += 1) service.checkRateLimit(USER_ID);
-      const err: any = (() => {
-        try {
-          service.checkRateLimit(USER_ID);
-          return null;
-        } catch (e) {
-          return e;
-        }
-      })();
+      for (let i = 0; i < QUERY_DRAFT_RATE_LIMIT; i += 1) await service.checkRateLimit(USER_ID);
+      const err: any = await service.checkRateLimit(USER_ID).then(() => null, (e: unknown) => e);
       expect(QUERY_DRAFT_RATE_LIMIT).toBe(20);
       expect(err.getStatus()).toBe(429);
       expect(err.getResponse()).toMatchObject({ code: 'RATE_LIMITED', details: { retryAfterSeconds: expect.any(Number) } });
       // Another user is not affected
-      expect(() => service.checkRateLimit('u-2')).not.toThrow();
+      await expect(service.checkRateLimit('u-2')).resolves.toBeUndefined();
     });
   });
 

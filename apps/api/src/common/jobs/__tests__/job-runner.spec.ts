@@ -255,3 +255,29 @@ describe('JobRunner', () => {
     expect(jobType.recover).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('JobRunner.beginDrain (#1405)', () => {
+  it('gives back the jobs of every type but those that drain, which shutdown ends later', async () => {
+    const released: string[] = [];
+    const jobs = new JobRunner();
+    for (const [name, drains] of [['answers', true], ['imports', false]] as const) {
+      jobs.register({
+        name,
+        noun: name,
+        drains,
+        findAbandoned: async () => [],
+        onAbandoned: 'interrupt',
+        recover: async () => false,
+        release: async (claims) => void released.push(...claims.map(({ id }) => id)),
+      });
+      jobs.hold(name, new JobClaim({ id: `${name}-1`, token: 't' }, { hold: async () => true }));
+    }
+
+    await jobs.beginDrain();
+    expect(released).toEqual(['imports-1']);
+    expect([...jobs.held('answers').keys()]).toEqual(['answers-1']);
+
+    await jobs.shutdown();
+    expect(released).toEqual(['imports-1', 'answers-1']);
+  });
+});

@@ -18,6 +18,7 @@ import { NeoGraphService } from '../../src/neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../src/neo-graph/neo-vector.service';
 import { NeoOntologyService } from '../../src/ontologies/neo-ontology.service';
 import { JoinPathResolverService } from '../../src/ontologies/join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../../src/ontologies/join-paths/fake-graph-versions.fixture';
 import { GroundingService } from '../../src/ontologies/grounding/grounding.service';
 import { tokenize } from '../../src/ontologies/grounding/lexical';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
@@ -62,7 +63,7 @@ maybe('grounding against a live Neo4j', () => {
     vector = new NeoVectorService(graph);
     neo = new NeoOntologyService(graph, embedding, vector);
     (neo as any).indexesEnsured = true; // leave the database schema alone
-    grounding = new GroundingService(neo, vector, embedding, new JoinPathResolverService(graph));
+    grounding = new GroundingService(neo, vector, embedding, new JoinPathResolverService(graph, unchangedGraphs));
 
     const model = buildOsiModel();
     await neo.createGraph(A, model);

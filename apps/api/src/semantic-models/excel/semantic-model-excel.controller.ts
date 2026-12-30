@@ -75,7 +75,7 @@ export class SemanticModelExcelController {
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: the tables of a chosen connection cannot be listed' })
   @ApiResponse({ status: 429, description: 'More than 10 checks of new models in one minute' })
   async checkNewModel(@Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
-    this.newModels.assertMayCheck(userId);
+    await this.newModels.assertMayCheck(userId);
     const { file, fields } = await readParts(req);
     const parsed = excelNewCheckSchema.safeParse(fields);
     if (!parsed.success) throw new ZodValidationException(parsed.error);
@@ -197,7 +197,7 @@ export class SemanticModelExcelController {
   @ApiResponse({ status: 413, description: 'The file is larger than 10 MB' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
   async check(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
-    this.importer.assertMayCheck(userId);
+    await this.importer.assertMayCheck(userId);
     const { file, mode } = await readWorkbookUpload(req);
     return this.importer.check(id, file, mode, userId);
   }

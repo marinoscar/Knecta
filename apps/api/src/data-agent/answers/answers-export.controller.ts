@@ -87,7 +87,7 @@ export class AnswersExportController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.limiter, userId, res);
+    await countDiagnosticsDownload(this.limiter, userId, res);
     return this.send(res, await this.service.export(id, userId, query));
   }
 
@@ -109,7 +109,7 @@ export class AnswersExportController {
   @ApiResponse({ status: 404, description: 'Answers is switched off' })
   @ApiResponse({ status: 429, description: 'Too many downloads (TOO_MANY_REQUESTS); Retry-After says when to try again' })
   async exportAll(@Query() query: AllAnswersExportQueryDto, @CurrentUser('id') userId: string, @Res() res: FastifyReply) {
-    countDiagnosticsDownload(this.limiter, userId, res);
+    await countDiagnosticsDownload(this.limiter, userId, res);
     return this.send(res, await this.service.export(null, userId, query));
   }
 

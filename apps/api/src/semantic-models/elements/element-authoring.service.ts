@@ -496,7 +496,7 @@ export class ElementAuthoringService {
   private async fieldsLeavingResult(semanticModelId: string, document: Obj, element: DocElement, fragment: Obj, userId: string): Promise<string[]> {
     if (sameDatasetQuery(element.fragment, fragment)) return [];
     // The zero-row run is a statement on the warehouse: it counts as a query test (20 per user per minute)
-    this.queries().checkRateLimit(userId);
+    await this.queries().checkRateLimit(userId);
     const changes = await this.queries().fieldChanges(semanticModelId, element.fragment, fragment);
     if (changes.status !== 'found') {
       throw changes.status === 'inconclusive' ? connectionUnavailable(changes.reasonCode) : queryRefused(changes.reasonCode, changes.problems);

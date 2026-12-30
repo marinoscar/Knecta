@@ -1149,7 +1149,7 @@ A read that does not finish in time has the reason `timeout`. A read that fails 
 - A read that has not ended after 60 s gives its slot back, and its result is ignored.
 - `refresh=true` (tree and search) does not use an entry in memory, and answers `readAt`.
 - `notBefore` (tree, search and resolve; the `readAt` of a refresh) does not use an entry whose read began before it, nor joins such a read while it runs. So a refresh on one server holds on every other one ([API.md](../API.md#after-a-refresh)). Without it, another server can answer from a listing up to 5 minutes old.
-- Only `/api/catalog` reads through the cache.
+- `/api/catalog` reads through the cache, and so does the matching of context sections to table names (`semantic-models/context/schema-tables.service.ts`). Nothing else does.
 
 **Known limits**
 

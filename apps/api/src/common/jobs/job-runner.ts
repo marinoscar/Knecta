@@ -115,6 +115,21 @@ export class JobRunner implements OnApplicationBootstrap, OnModuleDestroy {
     await Promise.all([...this.types.keys()].map((type) => this.close(type)));
   }
 
+  /**
+   * The start of a drain (#1405): gives back the jobs of every type that is not
+   * waited for, and starts no sweep of any type any more. `shutdown` ends the
+   * rest when the drain is over. Never throws.
+   */
+  async beginDrain(): Promise<void> {
+    await Promise.all(
+      [...this.types].map(([name, { type }]) => {
+        if (!type.drains) return this.close(name);
+        this.sweeper.close(name);
+        return undefined;
+      }),
+    );
+  }
+
   /** `shutdown` for one type. Called again, it stops what a last request started since. */
   async close(name: string): Promise<void> {
     const entry = this.of(name);

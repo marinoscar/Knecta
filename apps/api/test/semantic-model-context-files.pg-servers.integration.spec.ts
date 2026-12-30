@@ -181,9 +181,8 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
   });
 
   beforeEach(async () => {
-    const { InMemoryRateLimiter } = require('../src/oauth/rate-limiter');
+    await a.files.uploadLimiter.reset();
     for (const server of [a, b]) {
-      server.files.uploads = new InMemoryRateLimiter(60, 60_000);
       server.documents.workerFile = server.workerFile;
       // A run that started stays at its first step: no model and no warehouse here
       const { AgentService } = require('../src/semantic-models/agent/agent.service');
@@ -358,6 +357,27 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
       expect(await until(async () => (await api(a, admin, 'get', `/semantic-models/${id}`)).status, (status) => status === 404)).toBe(404);
       expect(await db.semanticModelContextPart.count({ where: { id: fileId } })).toBe(0);
     });
+  });
+
+  it('the limits of requests are counted over both servers (#1401)', async () => {
+    const unknown = randomUUID();
+    const alternate = async (times: number, send: (server: Server) => PromiseLike<{ status: number }>) => {
+      const statuses: number[] = [];
+      for (let i = 0; i < times; i++) statuses.push((await send(i % 2 ? b : a)).status);
+      return statuses;
+    };
+    const cases: Array<[string, number, (server: Server) => PromiseLike<{ status: number }>]> = [
+      ['semantic-model.context-files', 60, (server) => api(server, ana, 'post', files(unknown))],
+      ['semantic-model.context-impact', 30, (server) => api(server, ana, 'post', `/semantic-models/${unknown}/context/impact`).send({ parts: [] })],
+      ['semantic-model.draft-document-tables', 30, (server) => api(server, ana, 'get', `${DRAFTS}/${unknown}/tables-in-documents`)],
+      ['catalog.usage', 10, (server) => api(server, admin, 'get', '/catalog/usage').query({ connectionId: unknown })],
+    ];
+    for (const [limiter, limit, send] of cases) {
+      await db.rateLimitWindow.deleteMany({ where: { limiter } });
+      expect([limiter, await alternate(limit, send)]).toEqual([limiter, Array(limit).fill(404)]);
+      expect([limiter, await alternate(2, send)]).toEqual([limiter, [429, 429]]);
+      expect(await db.rateLimitWindow.findMany({ where: { limiter }, select: { hits: true } })).toEqual([{ hits: limit + 2 }]);
+    }
   });
 
   describe('drafts', () => {

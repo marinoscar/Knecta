@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Readable } from 'stream';
 import { RunnableLambda } from '@langchain/core/runnables';
+import { NestFactory } from '@nestjs/core';
 import { EmbeddingService } from '../../src/embedding/embedding.service';
 import { LlmService } from '../../src/llm/llm.service';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
@@ -25,6 +26,9 @@ import { PublicPackService } from '../../src/benchmarks/public-packs/public-pack
 import { BIRD_MINIDEV_PACK } from '../../src/benchmarks/public-packs/adapters/bird-minidev';
 import { S3StorageProvider } from '../../src/storage/providers/s3/s3-storage.provider';
 import { JobRunner } from '../../src/common/jobs/job-runner';
+import { GraphFence } from '../../src/ontologies/build/graph-fence';
+import { GroundingService } from '../../src/ontologies/grounding/grounding.service';
+import { JoinPathResolverService } from '../../src/ontologies/join-paths/join-path-resolver.service';
 import {
   bulkPromptFields,
   grounded,
@@ -270,6 +274,48 @@ globalThis.fetch = (async (input: any, init?: any) => {
   });
 }) as typeof fetch;
 
+// ─── The graph and its copies in memory (`graph-version`, SRV.1) ────────────
+
+// A build that fails after its graph was written
+gated(NeoOntologyService.prototype, 'checkCounts', 'graph.check');
+// A write of the business projection: its layer is read, the lock not yet taken
+gated(GraphFence.prototype, 'serialize', 'projection.write');
+
+const loads = { catalog: 0, topology: 0 };
+const loadCatalog = (GroundingService.prototype as any).loadCatalog;
+(GroundingService.prototype as any).loadCatalog = function (this: unknown, ...args: unknown[]) {
+  loads.catalog++;
+  return loadCatalog.apply(this, args);
+};
+const loadTopology = (JoinPathResolverService.prototype as any).loadTopology;
+(JoinPathResolverService.prototype as any).loadTopology = async function (
+  this: unknown,
+  ...args: unknown[]
+) {
+  loads.topology++;
+  const topology = await loadTopology.apply(this, args);
+  // Read, and not yet returned
+  await gate('topology.loaded');
+  return topology;
+};
+
+let app: { get: (type: any, options: { strict: boolean }) => any };
+const create = NestFactory.create.bind(NestFactory);
+(NestFactory as any).create = async (...args: Parameters<typeof create>) =>
+  (app = await create(...args));
+
+const calls: Record<string, (...args: any[]) => unknown> = {
+  loads: () => loads,
+  join: (ontologyId: string, datasets: string[]) =>
+    app.get(JoinPathResolverService, { strict: false }).resolve(ontologyId, datasets),
+  pack: async (ontologyId: string, question: string) => {
+    const pack = await app
+      .get(GroundingService, { strict: false })
+      .buildContextPack(ontologyId, question);
+    return { datasets: pack.datasets.map((d: any) => d.name), joins: pack.joins };
+  },
+};
+
 // ─── Commands ───────────────────────────────────────────────────────────────
 
 let runner: JobRunner | undefined;
@@ -279,8 +325,15 @@ JobRunner.prototype.onApplicationBootstrap = function (this: JobRunner) {
   return bootstrap.call(this);
 };
 
-process.on('message', async (message: { id: number; cmd: string; gate?: string }) => {
+process.on('message', async (message: { id: number; cmd: string; gate?: string; args?: any[] }) => {
   const { id, cmd } = message;
+  if (calls[cmd]) {
+    const result = await Promise.resolve(calls[cmd](...(message.args ?? []))).catch((error) => ({
+      error: String(error?.message ?? error),
+    }));
+    process.send!({ reply: id, result });
+    return;
+  }
   const name = message.gate!;
   if (cmd === 'hold') armed.set(name, 'hold');
   if (cmd === 'fail') armed.set(name, 'fail');
@@ -290,6 +343,10 @@ process.on('message', async (message: { id: number; cmd: string; gate?: string }
       .get(name)
       ?.splice(0)
       .forEach((open) => open());
+  if (cmd === 'busy') {
+    const until = Date.now() + Number(name);
+    while (Date.now() < until);
+  }
   if (cmd === 'sweep') {
     // Twice, a moment apart: the first can find the round of the start-up still running
     const types = [...(runner as any).types.keys()] as string[];

@@ -1268,10 +1268,13 @@ Knecta is built to run as several identical API processes on one database (`AGEN
 | Turns of the file reader (`DocumentProcess`: two files at a time, one per person) | Not shared: it protects the memory of its own process. How the reading goes is in `semantic_model_context_file_jobs`, which any server answers and any server can cancel | Not applicable |
 | The uploaded bytes, in a temporary file until they are read | Not shared. When the process stops, another server ends the job: the file is `unreadable` with `READER_STOPPED` and is uploaded again | Until the job is found without a sign of life |
 | Settings | Read from the database for each request or run. One is kept: the most rows a table of a query over several connections may have | 30 seconds for that one, at once for the others |
-| Requests per person and minute (`InMemoryRateLimiter`) | Not shared: with n servers a person can make up to n times as many. [#1401](https://github.com/marinoscar/knecta/issues/1401) moves it to a shared store | Not applicable |
+| Tables that people query, and whether and how much of the query history can be read (`CatalogUsageService`, `QueryHistoryService`) | The key holds the update times of the connection and of its history settings, which are read from the database for each request with the switches | A change of the connection or its settings: at once. New queries: 15 minutes |
+| Whether new warehouse sessions are marked as Knecta's (`SessionTagSwitch`) | It expires | 30 seconds |
 
 Kept in the database, so the same on every server:
 
+- **Requests per person and minute** (uploads of context files, context impact, tables named in documents, table usage and the catalog): `RateLimiter`, counted in PostgreSQL over all servers ([#1401](https://github.com/marinoscar/knecta/issues/1401)).
+- **Relationships held back from answers.** The mark is in the graph, so it changes with a build, which raises `graph_version`. That a person accepted one, or a later check proved it, is read from the review state for every use, so it raises nothing.
 - **Context, drafts, uploads and their jobs.** Saving, joining and the limit of 50 files are decided under the lock of the model or draft. The limit counts the saved files and those still read that will join by themselves, of anybody; at an upload also the person's own files that wait to be saved, never those of others. A `PUT` and a file that joins count again. A file that finds the context full keeps its text and waits for its person (job code `context_file_limit`).
 - **Sections.** Their matches carry the model version they were made at (`matched_at_model_version`). A server that reads an older one matches again, and an older match never replaces a newer one.
 - **Evidence.** Replaced per source in one transaction, and deleted with its run or model.

@@ -7,6 +7,7 @@
 import * as yaml from 'js-yaml';
 import { GroundingService } from './grounding.service';
 import { JoinPathResolverService } from '../join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../join-paths/fake-graph-versions.fixture';
 import type { OntologyTopology } from '../join-paths/join-path-resolver';
 import type { GroundingCatalogDataset } from '../neo-ontology.service';
 import {
@@ -172,7 +173,7 @@ describe('business terms (BO.13)', () => {
       };
       neoVector = { searchScoped: jest.fn().mockResolvedValue([]) };
       const embedding: any = { getProvider: () => ({ generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2]) }) };
-      resolver = new JoinPathResolverService({} as any);
+      resolver = new JoinPathResolverService({} as any, unchangedGraphs);
       jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
       // Nothing stored under dataAgent: every setting is its default
       const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };

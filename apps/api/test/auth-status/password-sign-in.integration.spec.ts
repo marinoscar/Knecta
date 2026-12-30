@@ -68,8 +68,8 @@ describe('Password sign-in switch (integration, #477)', () => {
     resetPrismaMock();
     setupBaseMocks();
     context.module.get(PasswordSignInService).invalidate();
-    context.module.get(LoginRateLimiter).reset();
-    context.module.get(UnknownLoginAttempts).clear();
+    await context.module.get(LoginRateLimiter).reset();
+    await context.module.get(UnknownLoginAttempts).clear();
 
     // One system settings row, kept in memory.
     const row = () => ({

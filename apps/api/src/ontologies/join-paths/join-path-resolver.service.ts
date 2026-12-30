@@ -1,6 +1,7 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
+import { readGraphVersion } from '../graph-version';
 import {
   DirectionLabels,
   JoinResolution,
@@ -30,32 +31,40 @@ function parseColumns(value: unknown): string[] {
 
 /**
  * Deterministic join path resolution over an ontology's declared relationships
- * (DA2.5). Loads the dataset topology from Neo4j once per ontology, caches it
- * in memory (bounded, LRU), and runs the pure algorithm in
+ * (DA2.5). Loads the dataset topology from Neo4j once per ontology and graph
+ * version, caches it in memory (bounded, LRU), and runs the pure algorithm in
  * `join-path-resolver.ts`. No LLM.
  *
- * The cache must be invalidated whenever an ontology's graph changes:
- * `OntologiesService.delete` and the ontology rebuild call `invalidate`.
+ * A cached topology is used only while `ontologies.graph_version` is the one
+ * read before its load (SRV.1), so a rebuild on any server is seen on the next
+ * read. `invalidate` only frees memory at once on the server that did the work.
  */
 @Injectable()
 export class JoinPathResolverService {
   private readonly logger = new Logger(JoinPathResolverService.name);
   /** Insertion order is recency order: the first key is the least recently used. */
-  private readonly cache = new Map<string, Promise<StoredTopology>>();
+  private readonly cache = new Map<string, { version: number; topology: Promise<StoredTopology> }>();
 
   constructor(
     private readonly neoGraphService: NeoGraphService,
-    @Optional() private readonly prisma?: PrismaService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /** `ontologies.graph_version` now, for a caller that reads several things at one version. */
+  readGraphVersion(ontologyId: string): Promise<number | null> {
+    return readGraphVersion(this.prisma, ontologyId);
+  }
 
   /**
    * Dataset names and the RELATES_TO edges an answer may join on. An edge held
    * back because its check was inconclusive (#1345) is left out until a person
    * accepts the relationship, or a later check proves it; that is read each
-   * time, so the decision counts at once and needs no rebuild.
+   * time, so the decision counts at once on every server, with no rebuild and
+   * no new graph version. `graphVersion` is the one the caller read before;
+   * without it, it is read here.
    */
-  async getTopology(ontologyId: string): Promise<OntologyTopology> {
-    const { heldBack, ...topology } = await this.storedTopology(ontologyId);
+  async getTopology(ontologyId: string, graphVersion?: number | null): Promise<OntologyTopology> {
+    const { heldBack, ...topology } = await this.storedTopology(ontologyId, graphVersion);
     if (!heldBack) return topology;
     const released = await this.released(ontologyId, heldBack.map((e) => e.relationshipName));
     return { ...topology, edges: [...topology.edges, ...heldBack.filter((e) => released.has(e.relationshipName))] };
@@ -63,7 +72,6 @@ export class JoinPathResolverService {
 
   /** The names among these that a person accepted, or that a check proved, since the graph was built. */
   private async released(ontologyId: string, names: string[]): Promise<Set<string>> {
-    if (!this.prisma) return new Set();
     const rows = await this.prisma.semanticModelElement.findMany({
       where: {
         kind: 'relationship',
@@ -77,28 +85,35 @@ export class JoinPathResolverService {
     return new Set(rows.map((r) => r.key));
   }
 
-  /** The graph's own topology, cached. */
-  private async storedTopology(ontologyId: string): Promise<StoredTopology> {
+  /** The graph's own topology, cached under the graph version. */
+  private async storedTopology(ontologyId: string, graphVersion?: number | null): Promise<StoredTopology> {
+    const version = graphVersion === undefined ? await this.readGraphVersion(ontologyId) : graphVersion;
     const cached = this.cache.get(ontologyId);
-    if (cached) {
+    if (cached && cached.version === version) {
       this.cache.delete(ontologyId);
       this.cache.set(ontologyId, cached);
-      return cached;
+      return cached.topology;
     }
 
     const pending = this.loadTopology(ontologyId);
-    this.cache.set(ontologyId, pending);
+    // Not kept without the ontology, nor over a copy of a newer version
+    if (version === null) {
+      this.cache.delete(ontologyId);
+      return pending;
+    }
+    if (cached && cached.version > version) return pending;
+    this.cache.set(ontologyId, { version, topology: pending });
     this.evict();
 
     try {
       const topology = await pending;
       // An empty topology usually means the graph is not built yet: do not keep it.
-      if (topology.datasets.length === 0 && this.cache.get(ontologyId) === pending) {
+      if (topology.datasets.length === 0 && this.cache.get(ontologyId)?.topology === pending) {
         this.cache.delete(ontologyId);
       }
       return topology;
     } catch (error) {
-      if (this.cache.get(ontologyId) === pending) this.cache.delete(ontologyId);
+      if (this.cache.get(ontologyId)?.topology === pending) this.cache.delete(ontologyId);
       throw error;
     }
   }
@@ -119,9 +134,9 @@ export class JoinPathResolverService {
   async resolve(
     ontologyId: string,
     requiredDatasets: string[],
-    options?: ResolveOptions,
+    options?: ResolveOptions & { graphVersion?: number | null },
   ): Promise<JoinResolution> {
-    const topology = await this.getTopology(ontologyId);
+    const topology = await this.getTopology(ontologyId, options?.graphVersion);
     return resolveJoinTree(options?.sources ? options.sources.markTopology(topology) : topology, requiredDatasets, options);
   }
 
