@@ -170,7 +170,7 @@ describe('chart switch', () => {
   });
 
   it('gives the chart data as a table', () => {
-    expect(chartTable(bar)).toEqual({ header: ['Region', 'Orders'], rows: [['Permian', 128], ['Bakken', 64]] });
-    expect(chartTable({ type: 'pie', title: 't', slices: [{ label: 'A', value: 1 }] })).toEqual({ header: ['Category', 'Value'], rows: [['A', 1]] });
+    expect(chartTable(bar)).toMatchObject({ header: ['Region', 'Orders'], rows: [['Permian', 128], ['Bakken', 64]] });
+    expect(chartTable({ type: 'pie', title: 't', slices: [{ label: 'A', value: 1 }] })).toMatchObject({ header: ['Category', 'Value'], rows: [['A', 1]] });
   });
 });

@@ -1311,6 +1311,8 @@ export interface OntologyGraphSearchResponse {
 export interface ChartSeries {
   label: string;
   data: number[];
+  /** How this series is written (NF.3); set only when it differs from the chart's `valueFormat`. */
+  format?: NumberFormat;
 }
 
 export interface ChartSlice {
@@ -1336,6 +1338,10 @@ export interface ChartSpec {
   layout?: 'vertical' | 'horizontal' | null;
   /** Chart types the same spec can be drawn as in the browser (DA4.21); absent on older messages. */
   alternatives?: Array<'bar' | 'line' | 'pie' | 'scatter'>;
+  /** How the numbers of `series`, `slices` and a scatter's `y` are written (NF.3); absent on older messages. */
+  valueFormat?: NumberFormat;
+  /** A scatter's `x` only (NF.3). */
+  xFormat?: NumberFormat;
 }
 
 /** What a number of a result column means (NF.1); the API's `common/format/number-format.ts`. */

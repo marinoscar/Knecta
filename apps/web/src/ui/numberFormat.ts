@@ -91,6 +91,71 @@ export function formatNumberValue(value: number | string, format: NumberFormat, 
   return format.kind === 'unit' && format.unit ? `${number} ${format.unit}` : number;
 }
 
+// ─── Chart axis labels (NF.3) ───
+
+/** From here up (in the number shown) a tick is written short: `12.48M`. */
+const COMPACT_FROM = 10_000;
+const MOST_TICK_DECIMALS = 4;
+
+function axisFormatter(locale: string | undefined, decimals: number, compact: boolean, currency?: string): Intl.NumberFormat {
+  const key = `axis|${locale ?? ''}|${decimals}|${compact}|${currency ?? ''}`;
+  let found = formatters.get(key);
+  if (!found) {
+    found = new Intl.NumberFormat(locale, {
+      ...(compact ? { notation: 'compact' as const } : {}),
+      ...(currency ? { style: 'currency', currency, currencyDisplay: 'narrowSymbol' } : {}),
+      minimumFractionDigits: 0,
+      maximumFractionDigits: decimals,
+    });
+    formatters.set(key, found);
+  }
+  return found;
+}
+
+/**
+ * A value as an axis tick shows it: short from 10,000 up, below that the
+ * column's format without forced zeros. A currency symbol and `%` stay, a unit
+ * is left out, a year or code is never shortened. `fractionDigits` overrides
+ * the most digits after the point.
+ */
+export function compactNumber(value: number | string, format: NumberFormat, locale?: string, fractionDigits?: number): string {
+  const n = Number(value);
+  if (format.kind === 'year' || format.kind === 'code' || !Number.isFinite(n)) return formatNumberValue(value, format, locale);
+
+  const shown = format.kind === 'percent' && format.percentScale === 'fraction' ? n * 100 : n;
+  const compact = Math.abs(shown) >= COMPACT_FROM;
+  const own = () => {
+    if (compact) return 2;
+    if (format.kind === 'count') return 0;
+    return clamp(format.decimals ?? (format.kind === 'amount' ? 2 : format.kind === 'percent' ? 1 : autoDecimals([shown])));
+  };
+  const decimals = fractionDigits ?? own();
+  const write = (currency?: string) => axisFormatter(locale, decimals, compact, currency).format(unsigned(shown, decimals));
+  let text: string;
+  try {
+    text = write(format.kind === 'amount' ? format.currency : undefined);
+  } catch {
+    text = write();
+  }
+  return format.kind === 'percent' ? `${text}%` : text;
+}
+
+/**
+ * The labeller of one axis, given its ticks: `compactNumber`, with more digits
+ * (up to 4) when two ticks would read the same, and the full value when even
+ * that does not tell them apart.
+ */
+export function tickLabeller(ticks: number[], format: NumberFormat, locale?: string): (value: number) => string {
+  const distinct = (label: (v: number) => string) => new Set(ticks.map(label)).size === new Set(ticks).size;
+  const usual = (v: number) => compactNumber(v, format, locale);
+  if (format.kind === 'year' || format.kind === 'code' || distinct(usual)) return usual;
+  for (let digits = 1; digits <= MOST_TICK_DECIMALS; digits++) {
+    const label = (v: number) => compactNumber(v, format, locale, digits);
+    if (distinct(label)) return label;
+  }
+  return (v) => formatNumberValue(v, format, locale);
+}
+
 // ─── Result cells ───
 
 /** The number in a cell; `1,234` counts. Null for anything else. */
