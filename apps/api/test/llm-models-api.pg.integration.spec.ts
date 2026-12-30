@@ -11,7 +11,9 @@
 import { Logger } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'crypto';
 import type { Client } from 'pg';
+import { AccessService } from '../src/access/access.service';
 import { LlmModelsService } from '../src/llm/llm-models.service';
+import { ModelAccessService } from '../src/llm/model-access.service';
 import { LlmProviderService } from '../src/llm/llm-provider.service';
 import { LlmService } from '../src/llm/llm.service';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -49,7 +51,7 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
     const providers = new LlmProviderService(prisma, config);
     const settings = { getSettings: async () => ({ agentConfigs: { dataAgent } }) } as any;
     const llm = new LlmService(config, providers);
-    return { prisma, providers, llm, models: new LlmModelsService(prisma, providers, llm, settings) };
+    return { prisma, providers, llm, access: new ModelAccessService(prisma, new AccessService(prisma)), models: new LlmModelsService(prisma, providers, llm, settings) };
   }
 
   const provider = (name: string, body: object = {}, on = a) =>
@@ -336,7 +338,7 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
 
       expect(await a.models.setDefault(upgraded.id, userId)).toMatchObject({ isDefault: true, needsTest: true });
       expect(await a.models.update(id, upgraded.id, { name: 'Kept', enabled: true }, userId)).toMatchObject({ enabled: true, isDefault: true });
-      expect(await a.models.available(false)).toEqual([{ id: upgraded.id, name: 'Kept', description: null, provider: { id, name: 'One' }, isDefault: true }]);
+      expect(await a.access.usableModels({ id: userId, roles: ['viewer'] })).toEqual([{ id: upgraded.id, name: 'Kept', description: null, provider: { id, name: 'One' }, isDefault: true }]);
       expect((await b.models.create(id, { model: 'gpt-4.1', name: 'Second', test: true } as any, userId)).enabled).toBe(false);
       expect(await broken(db)).toBeNull();
     });

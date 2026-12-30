@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { environmentFacts } from './environment-providers';
 import { LlmProviderService } from './llm-provider.service';
-import { createProviderModel, lockProviders, settleDefault } from './provider-models';
+import { lockProviders, settleDefault, upgradeProvider } from './provider-models';
 
 type UpgradeOutcome = 'created' | 'unreadable' | 'done_elsewhere';
 
@@ -12,7 +12,8 @@ type UpgradeOutcome = 'created' | 'unreadable' | 'done_elsewhere';
  * migration marked those providers (`models_upgrade_pending`), and SQL cannot
  * read their encrypted configuration. Runs at application bootstrap, before
  * requests are served. The marker goes in the transaction that makes the
- * model, so a second run or a second process makes none.
+ * model and shares it with everyone, so a second run or a second process does
+ * neither.
  *
  * Never fails the start. A provider whose configuration cannot be read stays
  * marked and is tried again at the next start or when it is saved.
@@ -71,9 +72,7 @@ export class ModelUpgradeService implements OnApplicationBootstrap {
       const provider = await tx.llmProvider.findFirst({ where: { id, modelsUpgradePending: true } });
       if (!provider) return 'done_elsewhere';
       const config = this.providers.readConfig(provider.encryptedConfig);
-      const plan = config && (await createProviderModel(tx, provider, config, null));
-      if (!plan) return 'unreadable';
-      await tx.llmProvider.update({ where: { id }, data: { modelsUpgradePending: false } });
+      if (!config || !(await upgradeProvider(tx, provider, config, null))) return 'unreadable';
       await settleDefault(tx, environmentFacts(this.config));
       return 'created';
     });

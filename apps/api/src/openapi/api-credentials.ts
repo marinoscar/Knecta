@@ -13,7 +13,7 @@ export const REQUIRED_PERMISSIONS = 'x-required-permissions';
 export const REQUIRED_ACCESS = 'x-required-access';
 
 interface RequiredAccess {
-  type: 'connection' | 'semantic_model' | 'ontology';
+  type: 'connection' | 'semantic_model' | 'ontology' | 'ai_model';
   level: 'use' | 'edit' | 'owner';
 }
 
@@ -42,7 +42,7 @@ export const ApiRequiredAccess = ({ type, level }: RequiredAccess) =>
 
 /** One line for a person. With `use` there is no lower level to be refused with 403. */
 const accessLine = ({ type, level }: RequiredAccess): string =>
-  `**Required access:** level \`${level}\` on the ${type.replace('_', ' ')}. Without any access: 404, as for an unknown id.` +
+  `**Required access:** level \`${level}\` on the ${type === 'ai_model' ? 'LLM model' : type.replace('_', ' ')}. Without any access: 404, as for an unknown id.` +
   (level === 'use' ? '' : ' With a lower level: 403 `ACCESS_LEVEL_REQUIRED` (`details.required`, `details.level`).');
 
 /** A general response text that never replaces the route's own text for that status. */

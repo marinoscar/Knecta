@@ -77,22 +77,6 @@ export class LlmModelsService {
     return models.map((model) => this.view(model, config));
   }
 
-  /** What a person may choose. Until access per person exists, only those who manage providers get more than the default. */
-  async available(managesProviders: boolean) {
-    const models = await this.prisma.llmModel.findMany({
-      where: { enabled: true, provider: { enabled: true }, ...(managesProviders ? {} : { isDefault: true }) },
-      orderBy: [{ provider: { createdAt: 'asc' } }, { providerId: 'asc' }, ...MODEL_ORDER],
-      select: { id: true, name: true, description: true, isDefault: true, provider: { select: { id: true, name: true } } },
-    });
-    return models.map(({ id, name, description, provider, isDefault }) => ({
-      id,
-      name,
-      description,
-      provider: { id: provider.id, name: provider.name },
-      isDefault,
-    }));
-  }
-
   async create(providerId: string, dto: CreateLlmModelDto, userId: string) {
     const steps = withoutEmptySteps(dto.steps);
     const { provider, config } = await this.provider(this.prisma, providerId);

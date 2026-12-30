@@ -14,6 +14,9 @@ import { pgSettings } from './helpers/auth-pg.helper';
 
 const DB = 'knecta_access_service';
 const TYPES: AccessItemType[] = ['connection', 'semantic_model', 'ontology'];
+/** An LLM model has no owner; the default one is open to all (#1392). */
+const ALL_TYPES: AccessItemType[] = [...TYPES, 'ai_model'];
+const PROVIDER = randomUUID();
 
 /** A repeatable sequence, so that a failure can be run again. */
 const seeded = (seed: number) => () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
@@ -23,9 +26,11 @@ describeAccessPg('AccessService on PostgreSQL (#1377)', () => {
   let access: AccessService;
   let queries: string[] = [];
 
-  const model = (type: AccessItemType): any => ({ connection: prisma.dataConnection, semantic_model: prisma.semanticModel, ontology: prisma.ontology })[type];
-  const itemData = (type: AccessItemType, name: string, ownerUserId: string | null) =>
-    type === 'connection'
+  const model = (type: AccessItemType): any => ({ connection: prisma.dataConnection, semantic_model: prisma.semanticModel, ontology: prisma.ontology, ai_model: prisma.llmModel })[type];
+  const itemData = (type: AccessItemType, name: string, ownerUserId: string | null, isDefault = false) =>
+    type === 'ai_model'
+      ? { id: randomUUID(), name, model: randomUUID(), providerId: PROVIDER, enabled: true, isDefault }
+      : type === 'connection'
       ? { id: randomUUID(), name, ownerUserId, dbType: 'postgresql' as const, host: 'h', port: 1 }
       : { id: randomUUID(), name, ownerUserId, status: 'ready' as const };
   const item = async (type: AccessItemType, ownerUserId: string | null = null): Promise<string> =>
@@ -51,6 +56,7 @@ describeAccessPg('AccessService on PostgreSQL (#1377)', () => {
     });
     prisma.$on('query', (event) => queries.push(event.query));
     access = new AccessService(prisma as unknown as PrismaService);
+    await prisma.llmProvider.create({ data: { id: PROVIDER, type: 'openai', name: 'P', encryptedConfig: 'x' } });
   }, 180_000);
 
   afterAll(async () => {
@@ -141,6 +147,7 @@ describeAccessPg('AccessService on PostgreSQL (#1377)', () => {
       id: string;
       name: string;
       owner: string | null;
+      isDefault: boolean;
       everyone: 'use' | 'edit' | null;
       users: Map<string, 'use' | 'edit'>;
       groups: Map<string, 'use' | 'edit'>;
@@ -162,18 +169,21 @@ describeAccessPg('AccessService on PostgreSQL (#1377)', () => {
         groups.push(id);
         members.forEach((m) => memberships.set(m.id, [...(memberships.get(m.id) ?? []), id]));
       }
-      for (const type of TYPES) {
-        const level = () => (type === 'connection' || some(0.6) ? ('use' as const) : ('edit' as const));
+      for (const type of ALL_TYPES) {
+        const isModel = type === 'ai_model';
+        const level = () => (type === 'connection' || isModel || some(0.6) ? ('use' as const) : ('edit' as const));
         const items: Item[] = Array.from({ length: 200 }, (_, n) => ({
           id: randomUUID(),
           name: `item-${n}`,
-          owner: some(0.3) ? null : people[Math.floor(random() * 5)].id,
+          owner: isModel || some(0.3) ? null : people[Math.floor(random() * 5)].id,
+          // Item 0 is the default model, whatever its grants
+          isDefault: isModel && n === 0,
           everyone: some(0.08) ? level() : null,
           users: new Map(people.slice(0, 5).filter(() => some(0.08)).map((p) => [p.id, level()])),
           groups: new Map(groups.filter(() => some(0.08)).map((g) => [g, level()])),
         }));
         sets.set(type, items);
-        await model(type).createMany({ data: items.map((i) => ({ ...itemData(type, i.name, i.owner), id: i.id })) });
+        await model(type).createMany({ data: items.map((i) => ({ ...itemData(type, i.name, i.owner, i.isDefault), id: i.id })) });
         await prisma.accessGrant.createMany({
           data: items.flatMap((i) => {
             const on = { [ACCESS_ITEMS[type].grantKey]: i.id };
@@ -190,13 +200,13 @@ describeAccessPg('AccessService on PostgreSQL (#1377)', () => {
     /** The rule of the spec, written a second time. */
     const expected = (actor: AccessActor, i: Item): AccessLevel | null => {
       if (!('id' in actor) || actor.roles.includes('admin') || i.owner === actor.id) return 'owner';
-      const found = [i.everyone, i.users.get(actor.id), ...(memberships.get(actor.id) ?? []).map((g) => i.groups.get(g))];
+      const found = [i.isDefault ? 'use' : null, i.everyone, i.users.get(actor.id), ...(memberships.get(actor.id) ?? []).map((g) => i.groups.get(g))];
       return found.includes('edit') ? 'edit' : found.includes('use') ? 'use' : null;
     };
     const sharedOf = (i: Item) => (i.everyone ? 'everyone' : i.users.size || i.groups.size ? 'some' : 'private');
     const sorted = (rows: { id: string }[]) => rows.map((r) => r.id).sort();
 
-    it.each(TYPES)('all agree for every person: %s', async (type) => {
+    it.each(ALL_TYPES)('all agree for every person: %s', async (type) => {
       const items = sets.get(type)!;
       const ids = items.map((i) => i.id);
       const table = Prisma.raw(ACCESS_ITEMS[type].table);
@@ -232,14 +242,14 @@ describeAccessPg('AccessService on PostgreSQL (#1377)', () => {
         }
       }
       // The set is not one-sided
-      expect(seen).toEqual(new Set(type === 'connection' ? [null, 'use', 'owner'] : [null, 'use', 'edit', 'owner']));
+      expect(seen).toEqual(new Set(type === 'connection' || type === 'ai_model' ? [null, 'use', 'owner'] : [null, 'use', 'edit', 'owner']));
     }, 120_000);
   });
 
   describe('misuse', () => {
     it.each(['', undefined])('a person with the id %j gets an error, never everything', async (id) => {
       const nobody = { id, roles: ['contributor'] } as unknown as PersonActor;
-      for (const type of TYPES) {
+      for (const type of ALL_TYPES) {
         expect(() => access.where(nobody, type)).toThrow('without an id');
         expect(() => access.sqlWhere(nobody, type, 'o')).toThrow('without an id');
         await expect(access.levelOf(nobody, type, randomUUID())).rejects.toThrow('without an id');

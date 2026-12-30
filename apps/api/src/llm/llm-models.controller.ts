@@ -12,6 +12,7 @@ import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
 import { CreateLlmModelDto, SetDefaultLlmModelDto, TestLlmModelDto, UpdateLlmModelDto } from './dto/llm-model.dto';
 import { LlmModelsService } from './llm-models.service';
+import { ModelAccessService } from './model-access.service';
 import { AvailableLlmModelsSchema, LlmModelListSchema, LlmModelSchema, LlmModelTestResultSchema, LlmProviderTestResultSchema } from './llm.responses';
 
 const TEST_429 = `\`RATE_LIMITED\`: over 10 model tests per minute (\`details.retryAfterSeconds\`); ${TOKEN_BUDGET_429}`;
@@ -134,23 +135,30 @@ export class LlmProviderModelsController {
 @ApiTag('LLM_PROVIDERS')
 @Controller('llm')
 export class LlmModelsController {
-  constructor(private readonly models: LlmModelsService) {}
+  constructor(
+    private readonly models: LlmModelsService,
+    private readonly modelAccess: ModelAccessService,
+  ) {}
 
   @Get('models')
-  @Auth()
+  @Auth({ access: 'in-service' })
   @ApiOperation({
     summary: 'List the models you may use',
-    description: 'Models that are on, of providers that are on, in order. Callers with `llm_providers:write` get all of them, everyone else the default one.',
+    description: 'Models that are on, of providers that are on, in order: the default one, those shared with you, a group of yours or everyone, and for an administrator all of them.',
   })
   @ApiBareData(AvailableLlmModelsSchema, { description: 'The models' })
   async available(@CurrentUser() user: RequestUser | AuthenticatedUser) {
-    const { permissions } = 'permissions' in user ? user : toRequestUser(user);
-    return { data: { models: await this.models.available(permissions.includes(PERMISSIONS.LLM_PROVIDERS_WRITE)) } };
+    return { data: { models: await this.modelAccess.usableModels('permissions' in user ? user : toRequestUser(user)) } };
   }
 
   @Put('default-model')
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
-  @ApiOperation({ summary: 'Set the default model', description: 'Its provider becomes the default provider in the same write.' })
+  @ApiOperation({
+    summary: 'Set the default model',
+    description:
+      'Its provider becomes the default provider in the same write. Everyone may use the default model. No grant changes: the previous default stays with those it is ' +
+      'shared with (`GET /api/llm/models/:id/access`), and with administrators; anyone else loses it.',
+  })
   @ApiBareData(LlmModelSchema, { description: 'The model, now the default' })
   @ApiResponse({ status: 400, description: 'Invalid model id' })
   @ApiResponse({ status: 404, description: 'Model not found' })

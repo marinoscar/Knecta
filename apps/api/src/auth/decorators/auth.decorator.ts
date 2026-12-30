@@ -24,8 +24,8 @@ interface AuthOptions {
    */
   guards?: Type<CanActivate>[];
   /**
-   * What the route needs on a connection, a semantic model or an ontology
-   * (docs/specs/ACCESS-CONTROL.md): checked by `AccessGuard` on the id in the
+   * What the route needs on a connection, a semantic model, an ontology or an
+   * LLM model (docs/specs/ACCESS-CONTROL.md): checked by `AccessGuard` on the id in the
    * path, after the permissions, or `'in-service'`, when the handler asks
    * `AccessService` itself.
    */

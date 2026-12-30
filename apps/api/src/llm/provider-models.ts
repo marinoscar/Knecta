@@ -3,7 +3,9 @@
  * model (#1390). Every write of a provider or a model takes `lockProviders`
  * first and goes through here for the default, in its own transaction.
  */
+import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
+import { shareUpgradedModel } from '../access/sharing/upgraded-model';
 import type { EnvironmentFacts } from './environment-providers';
 import { chooseDefaultProvider, modelDisplayName, planProviderModel, type PlannedModel } from './model-upgrade.planner';
 import { registeredModelName } from './phase-request';
@@ -63,20 +65,27 @@ export function namedModel(type: string, config: Record<string, unknown>): strin
   return typeof field === 'string' && field.trim() !== '' ? field : null;
 }
 
-/** Gives a provider the model of its config. Null when the config names none. */
+/** What a config gave a provider. `id` is null when the provider had that model already. */
+export interface CreatedModel extends PlannedModel {
+  id: string | null;
+}
+
+/** Gives a provider the model of its config, for administrators until it is shared. Null when the config names none. */
 export async function createProviderModel(
   tx: Tx,
   provider: ProviderOfModel,
   config: Record<string, unknown>,
   userId: string | null,
-): Promise<PlannedModel | null> {
+): Promise<CreatedModel | null> {
   const settings = await tx.systemSettings.findUnique({ where: { key: 'global' }, select: { value: true } });
   const dataAgentConfigs = (settings?.value as { agentConfigs?: { dataAgent?: unknown } } | null)?.agentConfigs?.dataAgent;
   const plan = planProviderModel(provider.type as ProviderType, config, dataAgentConfigs);
   if (!plan) return null;
-  await tx.llmModel.createMany({
+  const id = randomUUID();
+  const { count } = await tx.llmModel.createMany({
     data: [
       {
+        id,
         providerId: provider.id,
         model: plan.model,
         name: plan.name,
@@ -92,9 +101,23 @@ export async function createProviderModel(
     ],
     skipDuplicates: true,
   });
-  const created = userId ? await tx.llmModel.findFirst({ where: { providerId: provider.id, model: plan.model }, select: { id: true } }) : null;
-  if (created) await auditModel(tx, userId, 'created', { id: created.id, providerId: provider.id }, { enabled: provider.enabled });
-  return plan;
+  if (count === 0) return { ...plan, id: null };
+  await auditModel(tx, userId, 'created', { id, providerId: provider.id }, { enabled: provider.enabled });
+  return { ...plan, id };
+}
+
+/**
+ * Finishes the upgrade of a provider from before `llm_models` (#1387), once:
+ * its model, shared with everyone, who could choose every provider before
+ * (#1392), and the marker. A model that is there already was made by a person:
+ * it is not shared. False when the config names no model.
+ */
+export async function upgradeProvider(tx: Tx, provider: ProviderOfModel, config: Record<string, unknown>, userId: string | null): Promise<boolean> {
+  const model = await createProviderModel(tx, provider, config, userId);
+  if (!model) return false;
+  if (model.id) await shareUpgradedModel(tx, model.id, userId);
+  await tx.llmProvider.update({ where: { id: provider.id }, data: { modelsUpgradePending: false } });
+  return true;
 }
 
 /** A provider before and after an edit; a config is null when it cannot be read. */
