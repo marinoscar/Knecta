@@ -783,7 +783,7 @@ User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subt
 | Account | Appearance | Light, dark or follow your system. | `PaletteOutlined` | `/settings/appearance` | none |
 | Account | Sign-in and security | How you sign in to Knecta, and where you are signed in. | `SecurityOutlined` | `/settings/security` | none (own account only) |
 | Account | Access tokens | Personal access tokens for the API, CLI and scripts. | `KeyOutlined` | `/settings/tokens` | none (own tokens only) |
-| AI | Default AI provider | The provider new conversations and agent runs use. | `SmartToyOutlined` | `/settings/ai-provider` | none |
+| AI | AI model | The model your new questions start with. | `SmartToyOutlined` | `/settings/ai-model` | none; the card shows only with two or more models |
 | AI | AI usage | The tokens you used and your daily limit. | `BarChartOutlined` | `/settings/ai-usage` | none (shows only the viewer's own figures) |
 | AI | Connected apps | AI apps you allowed to use your account, such as ChatGPT, Claude or Copilot. | `LinkOutlined` | `/settings/connected-apps` | none (acts only on the viewer's own grants) |
 
@@ -863,7 +863,7 @@ Frames that wrap it (all in `pages/`):
 
 | Frame | For | Adds |
 |---|---|---|
-| `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
+| `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, AI model | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
 | `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page, left out with `panel={false}` when the page has cards of its own (LLM providers); `primary` is the page's main action; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
 | `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Token budgets, Interface, API reference, Change history | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper` (`panel={false}` for a page with cards of its own: Change history); passes `{ settings, disabled, save, saveAgentConfig }` |
 
@@ -970,7 +970,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/settings/appearance` | `AppearanceSettingsPage` | none | |
 | `/settings/security` | `SignInSecurityPage` | none | password, linked single sign-on accounts, sessions |
 | `/settings/tokens` | `AccessTokensPage` | none | personal access tokens |
-| `/settings/ai-provider` | `AiProviderSettingsPage` | none | |
+| `/settings/ai-model` | `AiModelSettingsPage` | none | `/settings/ai-provider` redirects here |
 | `/settings/ai-usage` | `AiUsageSettingsPage` | none | The viewer's own tokens and daily limit (§9.7o); the period lives in the address |
 | `/settings/connected-apps` | `ConnectedAppsPage` | none | list of the viewer's grants, MCP URL with copy |
 | `/admin/settings` | `AdminSettingsHubPage` | `RequireSettingsCard` | hub |
@@ -1722,7 +1722,7 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 
 Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,research}-{desktop,phone}-{light,dark}.png`. The switches and limits are in Administration > Agent configuration, **Live activity** (`web-admin-agents-live-activity-{desktop,phone}-{light,dark}.png`).
 
-**A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations (collapsible: a 44 px button with the count always visible, open up to 3); the status row (verification, datasets, verified-query badge, **View SQL**, **Save as verified query**, then answer actions on the right). **Save as verified query** has a save icon, not the verified badge, so it does not read as a status; users with `ontologies:write` get it unless verification failed (old `passed: false` messages included). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
+**A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations (collapsible: a 44 px button with the count always visible, open up to 3); the status row (verification, datasets, verified-query badge, the model that answered by its display name, **View SQL**, **Save as verified query**, then answer actions on the right). **Save as verified query** has a save icon, not the verified badge, so it does not read as a status; users with `ontologies:write` get it unless verification failed (old `passed: false` messages included). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
 
 <table>
 <tr>
@@ -1803,7 +1803,7 @@ Home (`/`, `pages/HomePage.tsx`, `components/home/`) has one job: ask a question
 |---|---|---|
 | Greeting and headline | A muted line "Good afternoon, {first name}", then the `<h1>` "What do you want to know?" | The signed-in user and the hour in their time zone |
 | Composer | `AskComposer` `hero` (§9.6a), focused on load. The chosen ontology is remembered in this browser; else `defaultOntologyId`, else the first offered | `ontologies` (only ready ones that are available in the Data Agent) |
-| Mode hint | One line about the selected mode, only when the mode control is shown | Built into the composer |
+| Mode hint | One line about Deep research, only while it is on | Built into the composer |
 | Status line | A dot and "{name} is ready" or "{name} may be out of date", then business concepts, datasets, verified answers (when above 0), "Values refreshed {when}" and "Explore what's in {name}" | The selected entry of `ontologies` |
 | "Questions {ontology} answers well" | Up to 4 starter questions as buttons, marked "Verified" when they come from a verified query. Choosing one fills the composer and **never sends**. Hidden when there is none, when suggestions are switched off and on a 404 | `GET /api/data-agent/ontologies/:id/starter-questions` for the selected ontology |
 | "Pick up where you left off" | The latest chats (3; 2 on a phone): title, then ontology, time and outcome. "All chats" leads to `/agent`. With none: "Your chats will appear here." | `recentChats` |
@@ -1856,15 +1856,37 @@ The checkbox is **the only way home asks for the browser's notification permissi
 
 | Part | Contract |
 |---|---|
-| Variants | `hero` (home): two text rows, controls on a second row. `docked` (chat): one row from `sm` up when the composer itself is at least 600 px wide (760 px with the mode switch), controls at the right; narrower, for example with the Insights panel open, the controls go under the text and the scope label truncates. Both grow to six rows |
-| Scope picker | "Asking {ontology}". A menu of the offered ontologies, with a search field past 8. Fixed (a label, not a button) in a chat, or when there is only one |
-| Mode control | **Standard** and **Deep research**, always shown. One hint line under the box explains the selected mode. It returns to Standard after every submit. The mode chosen on home applies to the first answer of the new chat. There is no other mode toggle |
-| Options menu | "More options" (tune icon), only when the screen passes options. The chat passes the model selector (with more than one provider) and the web search switch (when the system allows it); home passes none |
+| Variants | `hero` (home): two text rows, controls on a second row. `docked` (chat): one row from `sm` up when the composer itself is wide enough (560 px, 700 px with a model name, 300 px more with the Deep research tag), the plus button at the left of the text and the rest at the right; narrower, for example with the Insights panel open, the controls go under the text. Both grow to six rows |
+| Controls | In this order: the plus button, the data, the "Deep research" tag while it is on, a space, the model, **Ask**. Long names shorten with an ellipsis; the controls never wrap, only the tag takes a row of its own on a phone |
+| Plus menu | A "+" button named "Answer options" opens **How to answer** (Standard, "A direct answer, usually in seconds"; Deep research, "A report with its evidence, takes a few minutes"), **Model** with the name in use, which opens the model list beside it, and **Web search** where the system allows it. What a person cannot choose is not there |
+| Data | "Asking {ontology}". A menu of the offered ontologies, with a search field past 8. Fixed (a label, not a button) in a chat, or when there is only one |
+| Mode | Standard shows nothing. Deep research shows a tag whose click turns it off (the focus goes to the plus button), and one hint line under the box. The mode returns to Standard after every submit. The mode chosen on home applies to the first answer of the new chat. "Answer mode" exists nowhere else |
+| Model | Only for a person with two or more models: the name at the right opens the same list as the plus menu. One heading per provider, then name, description, a check on the one in use and "Default" on the platform's default. At most 60 % of the window high. The choice holds for the next questions of the chat and is remembered in this browser for new chats, after the person's own default (`/settings/ai-model`). With one model no screen names one. With none, `NoLlmProviderBanner` |
+| Model taken away | An info notice above the box: "{from} is no longer available to you. New questions use {to}." It goes away with the next question |
 | Ask and Stop | "Ask" is disabled while the text is blank or a send is under way. While an answer streams, it becomes **Stop** (`aria-label="Stop generating"`) and the text field is disabled |
-| Keyboard | Enter sends; Shift+Enter is a new line; Enter while composing text in an input method does not send. The field's label is "Your question" (visually hidden) |
-| Errors | A failed send keeps the text and shows an `ErrorBanner` with **Try again** under the box. Typing clears it. Nothing fails silently |
+| Keyboard | Enter sends; Shift+Enter is a new line; Enter while composing text in an input method does not send. The field's label is "Your question" (visually hidden). In the menus: arrow keys, Home, End and the first letter of a name; Right arrow or Enter opens the model list; Escape closes one level and gives the focus back to what opened it. Modes and models are `menuitemradio`, web search is `menuitemcheckbox` |
+| Errors | A failed send keeps the text and shows an `ErrorBanner` with **Try again** under the box, which asks with the same model. Typing clears it. Nothing fails silently |
 | Disabled | The reason is shown under the box and linked with `aria-describedby` |
-| Phone (below `sm`) | Text first, then a row of controls in both variants. The scope button shows the name alone, the mode control is a small menu, "Ask" and "Stop" are 44×44 icon buttons with accessible names. Every target is at least 44 px |
+| Phone (below `sm`) | Text first, then one row of controls in both variants, down to 360 px with the longest names (the data keeps at least 84 px). The data button shows the name alone. The plus button opens a sheet from the bottom, "Answer options", with a close button; the model list is its second page, "Model", with a back arrow. "Ask" and "Stop" are 44×44 icon buttons with accessible names. Every target is at least 44 px |
+
+<table>
+<tr>
+<td align="center"><b>Answer options, desktop, dark</b><br><img src="ux/screenshots/web-ask-options-desktop-dark.png" width="420" alt="The plus menu: how to answer, and the model in use"></td>
+<td align="center"><b>Model list, desktop, dark</b><br><img src="ux/screenshots/web-ask-models-desktop-dark.png" width="420" alt="The list of models beside the plus menu, by provider"></td>
+</tr>
+<tr>
+<td align="center"><b>Deep research on, desktop, dark</b><br><img src="ux/screenshots/web-ask-deep-research-desktop-dark.png" width="420" alt="The question box with the Deep research tag and its hint"></td>
+<td align="center"><b>A model was taken away, desktop, dark</b><br><img src="ux/screenshots/web-agent-model-removed-desktop-dark.png" width="420" alt="The notice above the question box of a chat"></td>
+</tr>
+<tr>
+<td align="center"><b>Answer options, phone, dark</b><br><img src="ux/screenshots/web-ask-options-phone-dark.png" width="200" alt="The sheet Answer options on a phone"></td>
+<td align="center"><b>Model list, phone, dark</b><br><img src="ux/screenshots/web-ask-models-phone-dark.png" width="200" alt="The second page of the sheet: the models by provider"></td>
+</tr>
+<tr>
+<td align="center"><b>Longest names at 360 px, dark</b><br><img src="ux/screenshots/web-ask-long-names-w360-dark.png" width="200" alt="The controls stay on one row with the longest names"></td>
+<td align="center"><b>One model, phone, dark</b><br><img src="ux/screenshots/web-ask-one-model-phone-dark.png" width="200" alt="With one model the sheet and the box name none"></td>
+</tr>
+</table>
 
 The send of a new question is owned by the screen: home creates the chat, then opens `/agent/:id`, which sends the question.
 
@@ -2583,7 +2605,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | Name | Path | Viewports | Modes |
 |---|---|---|---|
 | `home` | `/` | desktop, phone | light, dark |
-| `home-research` | `/` (full height, with the mode control) | desktop, phone | light, dark |
+| `home-research` | `/` (full height, with the Deep research tag) | desktop, phone | light, dark |
+| `ask-options` | `/` (the plus menu, #1394) | desktop, phone | dark |
+| `ask-models` | `/` (the model list) | desktop, phone | dark |
+| `ask-deep-research` | `/` (Deep research on) | desktop, phone, w360 | dark |
+| `ask-one-model` | `/` (the plus menu with one model) | desktop, phone | dark |
+| `ask-long-names`, `ask-long-names-list` | `/` (longest names; the list with them) | desktop, w360 | dark |
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
 | `home-first-run-connect` | `/` (nothing connected yet) | desktop, phone | dark |
 | `connections` | `/connections` | desktop, phone | light, dark |
@@ -2754,6 +2781,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-diagnostics-menu` | `/agent/ch-6` (Insights, "Download diagnostics" with Full chosen) | desktop, phone | dark |
 | `agent-verified` | `/agent/ch-3` (a verified answer) | desktop, phone | light, dark |
 | `agent-evidence` | `/agent/ch-4` (opens "How this was answered") | desktop, phone | light, dark |
+| `agent-options` | `/agent/ch-6` (the plus menu with web search, #1394) | desktop, phone | dark |
+| `agent-model-list` | `/agent/ch-6` (the list from the model's name) | desktop, phone | dark |
+| `agent-long-names` | `/agent/ch-6` (longest names) | desktop, w360 | dark |
+| `agent-model-removed` | `/agent/ch-6` (the model was taken away) | desktop, phone | dark |
 | `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
 | `agent-answer-card-table` | `/agent/ch-5` (the result table of the card) | desktop, phone | light, dark |
 | `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
@@ -2832,6 +2863,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `data-import-failed` | `/data-imports/i-2` (it failed) | desktop, phone | light, dark |
 | `data-import-cancelled` | `/data-imports/i-2` (it was cancelled) | desktop, phone | light, dark |
 | `settings-hub` | `/settings` | desktop, phone | light, dark |
+| `settings-ai-model` | `/settings/ai-model` | desktop, phone | light, dark |
 | `settings-appearance` | `/settings/appearance` | desktop, phone | light, dark |
 | `admin-hub` | `/admin/settings` | desktop, phone | light, dark |
 | `admin-users` | `/admin/settings/users` | desktop, phone | light, dark |
@@ -3198,9 +3230,9 @@ Reference implementation paths (all verified to exist).
 | Fonts, theme mode | `apps/web/src/main.tsx`, `apps/web/package.json`, `apps/web/src/contexts/ThemeContext.tsx` |
 | Brand | `apps/web/src/components/navigation/BrandLogo.tsx` |
 | Shell | `apps/web/src/components/shell/{ShellLayout,ShellAppBar,ShellNavigationRail,ShellBottomNav,ShellUserMenu}.tsx`, `navigation.ts`, `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts` |
-| Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
+| Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultModelSettings.tsx`, `ImageUpload.tsx` |
 | Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
-| Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiProviderSettingsPage,AiUsageSettingsPage,ConnectedAppsPage}.tsx` |
+| Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,SignInSecurityPage,AccessTokensPage,AiModelSettingsPage,AiUsageSettingsPage,ConnectedAppsPage}.tsx` |
 | Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AiUsagePage,AiUsagePersonPage,TokenBudgetsPage,ChangeHistoryPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
@@ -3208,7 +3240,7 @@ Reference implementation paths (all verified to exist).
 | Daily AI budget | `apps/web/src/hooks/useAiBudget.ts`, `apps/web/src/components/ai-usage/{AiBudgetNotice,BudgetRetryButton}.tsx`, `budgetText.ts` |
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
 | Home | `apps/web/src/pages/HomePage.tsx`, `apps/web/src/components/home/`, `apps/web/src/hooks/useHomeSummary.ts` |
-| Ask composer | `apps/web/src/components/ask/AskComposer.tsx` |
+| Ask composer | `apps/web/src/components/ask/{AskComposer.tsx,AnswerOptions.tsx,models.ts}`, `apps/web/src/components/data-agent/ModelNoticeBanner.tsx` |
 | Change history | `apps/web/src/components/history/`, `apps/web/src/pages/historyPages.tsx`, `apps/web/src/services/changeHistory.ts` |
 | Chats and chat frame | `apps/web/src/pages/ChatsPage.tsx`, `apps/web/src/components/data-agent/{ChatHeader,ChatSidebar,ChatInput}.tsx`, `apps/web/src/utils/chatOutcome.ts` |
 | Full-bleed examples | `apps/web/src/pages/DataAgentPage.tsx`, `apps/web/src/pages/OntologyDetailPage.tsx` |
@@ -3232,7 +3264,7 @@ Reference implementation paths (all verified to exist).
 | Phone navigation | Hamburger drawer | Four tabs: Home, Chats, Ontologies, More; More opens a sheet with the rest |
 | Admin | Separate "Users" and "System Settings" items, tabbed pages | One **Administration** destination: a hub of cards; on desktop a console rail with "Back to Knecta" |
 | Allowlist | A tab on `/admin/users` | A card at `/admin/settings/allowlist` |
-| Settings | One tabbed page | A hub of cards (Profile, Appearance, Default AI provider), each its own page, with search |
+| Settings | One tabbed page | A hub of cards (Profile, Appearance, AI model), each its own page, with search |
 | Settings on a phone | Tabs | A list; the app bar shows the page title and a back arrow that goes up one level |
 | Saving | Mixed alerts | A short snackbar ("Profile updated") or an error snackbar |
 | System settings without write access | Editable-looking | Visible but read-only, with a note |

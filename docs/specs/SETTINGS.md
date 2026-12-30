@@ -53,7 +53,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 │                                                               │
 │  SettingsPage → useUserSettings hook → API client          │
 │  SystemSettingsPage → useSystemSettings hook → API client  │
-│  ThemeSettings, ProfileSettings, DefaultProviderSettings    │
+│  ThemeSettings, ProfileSettings, DefaultModelSettings       │
 │  UISettings, WebSearchSettingsForm, DataAgentSettings       │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
@@ -87,7 +87,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 
 #### Frontend
 - **Pages**: a hub and one page per card, under `apps/web/src/pages/settings/` (user, `/settings`) and `apps/web/src/pages/admin/` (administration, `/admin/settings`); the cards are declared in `apps/web/src/config/userSettingsSections.ts` and `adminSections.ts`
-- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `WebSearchSettingsForm.tsx`, `DataAgentSettings.tsx` and one form per settings block)
+- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultModelSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `WebSearchSettingsForm.tsx`, `DataAgentSettings.tsx` and one form per settings block)
 - **Hooks**: `useUserSettings.ts`, `useSystemSettings.ts` - State management and optimistic concurrency
 - **Types**: TypeScript interfaces matching Zod schemas
 - **API Client**: `services/api.ts` - HTTP requests with `If-Match` header handling
@@ -1086,7 +1086,7 @@ If-Match: 13
 
 ### User Settings Pages
 
-`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider**, **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **AI model** (with two or more models), **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiModelSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 
@@ -1145,17 +1145,17 @@ If-Match: 13
 
 ---
 
-### Default Provider Settings Component
+### Default Model Settings Component
 
-**Location**: `apps/web/src/components/settings/DefaultProviderSettings.tsx`
+**Location**: `apps/web/src/components/settings/DefaultModelSettings.tsx` (Settings → AI model, `/settings/ai-model`)
 
-**Purpose**: Select default LLM provider for Data Agent
+**Purpose**: The model a person's new questions start with
 
 **Features**:
-- Dropdown with available providers (from `GET /api/llm/providers`)
-- Displays provider name and icon
-- Saves to `userSettings.defaultProvider`
-- Used by Data Agent to determine which LLM to use when multiple providers are configured
+- One choice from the models of `GET /api/llm/models`, under one heading per provider, with their descriptions and "Default" on the platform's default
+- Saved to `userSettings.defaultModelId` as soon as it is chosen
+- The card is hidden from a person with fewer than two models
+- Details: `docs/specs/LLM-PROVIDERS.md`, "Default Model of a Person"
 
 ---
 

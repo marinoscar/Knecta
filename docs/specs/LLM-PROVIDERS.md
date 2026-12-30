@@ -390,7 +390,7 @@ All endpoints require a valid JWT Bearer token.
 
 ### GET /api/llm/providers
 
-List all enabled providers. Used by the frontend model selector and agent configuration UI.
+List all enabled providers. Used by the agent configuration UI. The question box reads `GET /api/llm/models`.
 
 **Permission**: `llm_providers:read`
 
@@ -1210,9 +1210,37 @@ Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs 
 
 ![Adding a server of one's own as a provider](../ux/screenshots/web-admin-llm-provider-add-desktop-dark.png)
 
+### Choosing a Model for a Question
+
+**Files**: `apps/web/src/components/ask/AnswerOptions.tsx`, `models.ts`, `apps/web/src/hooks/useLlmModels.ts` (#1394)
+
+The question box on home and in a chat lists the models of `GET /api/llm/models`, in the order of the answer and under one heading per provider: in its plus menu, and behind the name of the model in use. Look and keyboard: `docs/UX-DESIGN-SYSTEM.md`, "Ask composer".
+
+- **Two or more models:** the list and the name. **One:** neither, and no request names a model. **None:** `NoLlmProviderBanner`.
+- **A new chat** starts with the person's default (`defaultModelId`), else the last model used in this browser (`localStorage`, `knecta.ask.modelId`, the id only), else the platform's default. A model the person no longer has is skipped.
+- **An open chat** starts with its `model`, and follows the model that gave the last answer.
+- **`modelId` goes with a question** only when the person chose a model, here or earlier in this browser. Otherwise the server decides. Follow-ups, clarification answers, **Investigate further** and **Try again** ask with the model in use.
+- **403 `MODEL_NOT_AVAILABLE`:** the list is read again and the question is sent once more without `modelId`. The notice above the box names the model that was taken away and the one that answers now; it goes away with the next question.
+
+![The list of models beside the plus menu](../ux/screenshots/web-ask-models-desktop-dark.png)
+
+### Default Model of a Person
+
+**Files**: `apps/web/src/pages/settings/AiModelSettingsPage.tsx`, `apps/web/src/components/settings/DefaultModelSettings.tsx`
+
+Settings → AI model (`/settings/ai-model`; `/settings/ai-provider` redirects to it) saves `defaultModelId` as soon as a model is chosen. Without a saved one it shows the model a new question starts with now. The card is hidden from a person with fewer than two models.
+
+![Settings, AI model](../ux/screenshots/web-settings-ai-model-desktop-dark.png)
+
+### Model of an Answer
+
+**File**: `apps/web/src/components/data-agent/answerModel.tsx`
+
+An answer names its model by the display name in `metadata.answerModel`, also on a Deep research report and on a shared chat. An answer from before that field shows the name in its diagnostics, or none.
+
 ### Supporting Types
 
-In `apps/web/src/types/index.ts`: `LLMProviderType`, `LLMProviderInfo` (any signed-in user), `AdminLlmProvider` and `AdminLlmModel` (this page), `LlmModelSteps`, `LlmModelPrices`, `CreateLlmProviderRequest`, `UpdateLlmProviderRequest`, `CreateLlmModelRequest`, `UpdateLlmModelRequest`, `LlmProviderTestResult` and `LlmModelTestResult`. They follow the endpoints above.
+In `apps/web/src/types/index.ts`: `AvailableModel` (a model a person can choose), `AnswerModel`, `ModelNotice`, `LLMProviderType`, `LLMProviderInfo` (any signed-in user), `AdminLlmProvider` and `AdminLlmModel` (this page), `LlmModelSteps`, `LlmModelPrices`, `CreateLlmProviderRequest`, `UpdateLlmProviderRequest`, `CreateLlmModelRequest`, `UpdateLlmModelRequest`, `LlmProviderTestResult` and `LlmModelTestResult`. They follow the endpoints above.
 
 ---
 
@@ -1296,7 +1324,11 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/web/src/pages/admin/LlmProvidersPage.tsx`, `AgentConfigPage.tsx` | Admin pages |
 | `apps/web/src/components/admin/DataAgentPhaseSettings.tsx` | Per-phase effort fields, and model fields for semantic models |
 | `apps/web/src/hooks/useLlmProvidersCrud.ts` | React hook: every provider with its models, and the changes to both |
-| `apps/web/src/services/api.ts` | `getLlmProviders`, `getLlmProviderById`, `createLlmProvider`, `updateLlmProvider`, `deleteLlmProvider`, `testLlmProvider`, `getAdminLlmProviders`, `testLlmProviderConfig`, `createLlmModel`, `updateLlmModel`, `deleteLlmModel`, `testLlmModel`, `testUnsavedLlmModel`, `setDefaultLlmModel` |
+| `apps/web/src/components/ask/AnswerOptions.tsx`, `models.ts` | The plus menu, the model list, and which model a new chat starts with |
+| `apps/web/src/hooks/useLlmModels.ts` | React hook: the models of the signed-in person |
+| `apps/web/src/components/settings/DefaultModelSettings.tsx`, `apps/web/src/pages/settings/AiModelSettingsPage.tsx` | The person's default model |
+| `apps/web/src/components/data-agent/ModelNoticeBanner.tsx`, `answerModel.tsx` | A model that was taken away; the model of an answer |
+| `apps/web/src/services/api.ts` | `getLlmModels`, `getLlmProviders`, `getLlmProviderById`, `createLlmProvider`, `updateLlmProvider`, `deleteLlmProvider`, `testLlmProvider`, `getAdminLlmProviders`, `testLlmProviderConfig`, `createLlmModel`, `updateLlmModel`, `deleteLlmModel`, `testLlmModel`, `testUnsavedLlmModel`, `setDefaultLlmModel` |
 
 ---
 
@@ -1355,6 +1387,9 @@ Component tests (Vitest + React Testing Library + MSW) cover:
 
 - `LlmProviderSettings` (page, cards and model dialog): add after a failed and a passed test, a cleared result, changed steps, a refused switch, the default question with both names, a refused delete, a refused provider switch, "Test again", a kept and a dropped `lookupModel`, context window and prices, a proposed way of structured output, too many tests
 - `LlmProviderDialog`: two providers of one type, an own server with an optional key, address rules, headers, stored secrets, the key again after a new address, a removed key and header, a proposed way of structured output, a taken name
+
+- `AskComposer`, `ChatInput`, `HomePage`, `DataAgentPage` and `useDataChat`: the plus menu and the list with mouse and keyboard, one and no model, the model sent with a question, a refused model, the notice
+- `answerModel` and `UserSettingsPages`: the model of an answer; the default model, its hidden card and the redirect
 
 - `AgentConfigSettings`:
   - Renders one card per enabled provider type
