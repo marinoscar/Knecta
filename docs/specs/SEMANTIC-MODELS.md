@@ -31,7 +31,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
 - **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run) or become a [new model](#a-new-model-from-a-file-958), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
 - **Run Tracking**: Complete audit trail of agent execution with status, progress, and results
-- **System-Level Shared Resources**: All authorized users can view and manage semantic models based on RBAC permissions
+- **Access per model**: each model has an owner and is private until shared; the RBAC permission is needed too ([Access to a model](#access-to-a-model-1379))
 - **After generation**: [review](#element-review-state-smq5), [authoring by hand](#authoring-by-hand), [datasets from a query](#query-as-a-dataset-source-668), [several connections](#sources-of-a-model-638), [regeneration and schema drift](#regenerating-part-of-a-model-smq16)
 
 ### Use Cases
@@ -1839,7 +1839,7 @@ Semantic models contain database metadata (table/column names, relationships) bu
 
 - **No Credential Storage**: Models reference connections via `connectionId` but don't duplicate credentials
 - **Metadata Only**: Models contain schema names, table structures, relationships (not row data)
-- **RBAC-Based Access**: Models are accessible to all authorized users based on RBAC permissions
+- **Two locks**: a model needs the RBAC permission and a level on the model ([Access to a model](#access-to-a-model-1379))
 
 ### Agent Safety
 
@@ -3263,9 +3263,9 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (any length), countPerField? (1-8, default 5) }`. 202 `{ jobId, progress }` |
-| GET | `/api/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` | `{ jobId, mode, progress, result }` |
+| GET | `/api/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` and level `edit` | `{ jobId, mode, progress, result }` |
 | GET | `/api/semantic-models/:id/suggestions/synonyms/latest` | `semantic_models:read` | The caller's latest job on the model, same shape |
-| POST | `/api/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }` |
+| POST | `/api/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` and level `edit` | 202 `{ jobId, progress }` |
 | POST | `/api/semantic-models/:id/elements/bulk` | `semantic_models:write` | Action `add_synonyms`: `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] }] }` with `If-Match` |
 
 **The job** (`SynonymJobsService`, table `semantic_model_suggestion_jobs`, on the shared job module `common/jobs`). `POST` checks what can be refused at once (400, 404, 409 `MODEL_EMPTY`, 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`), then answers 202. The job goes on when the client leaves; the client polls it.
@@ -3381,7 +3381,7 @@ A dataset proposal holds the dataset's own properties only; its fields are merge
 
 ### Run report
 
-A regeneration run's report adds a `regeneration` block: `semanticModelId`, `scope`, `datasets`, `tables`, `includeMetrics`, `baseModelVersion`, `modelVersion` (after the merge), `merge` (counts: `replaced`, `unchanged`, `added`, `keptProtected`, `proposals`, `keptRejected`, `noLongerGenerated`, `columnMissing`, `notRegenerated`, `renamed`), `items` (element ids `kind:key` per outcome, capped like the other report lists), `renamed` and `outOfDateOntologies: [{ id, name }]`. `relationships.kept` and `metrics.kept` count what the run produced. The merge is audited `semantic_models:run:merge` with ids and counts only.
+A regeneration run's report adds a `regeneration` block: `semanticModelId`, `scope`, `datasets`, `tables`, `includeMetrics`, `baseModelVersion`, `modelVersion` (after the merge), `merge` (counts: `replaced`, `unchanged`, `added`, `keptProtected`, `proposals`, `keptRejected`, `noLongerGenerated`, `columnMissing`, `notRegenerated`, `renamed`), `items` (element ids `kind:key` per outcome, capped like the other report lists), `renamed` and `outOfDateOntologies: [{ id, name }]`. The stored report names every such ontology; an answer names those its reader has access to and counts the others in `outOfDateOntologiesHidden` (`runs/report-ontologies.ts`). `relationships.kept` and `metrics.kept` count what the run produced. The merge is audited `semantic_models:run:merge` with ids and counts only.
 
 **Ontologies.** An ontology built from the model (`source_model_hash` set) whose hash no longer matches the merged model is out of date; the report names it. Rebuild it with `POST /api/ontologies/:id/rebuild`.
 
@@ -4333,7 +4333,7 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 - ✅ 403 for viewer (no permission)
 - ✅ Empty list when no models
 - ✅ Paginated results
-- ✅ Returns all models (system-level access)
+- ✅ Returns the models the caller has access to
 - ✅ Search by name/description
 - ✅ Filter by status
 - ✅ Filter by connectionId

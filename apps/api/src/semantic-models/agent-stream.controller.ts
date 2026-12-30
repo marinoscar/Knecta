@@ -91,6 +91,6 @@ export class AgentStreamController {
   /** The run now, for a reader who may still see it. */
   private async read(runId: string, user: RequestUser) {
     await this.semanticModels.assertRunAccess(runId, user, 'edit');
-    return this.semanticModels.getRun(runId);
+    return this.semanticModels.getRun(runId, user);
   }
 }

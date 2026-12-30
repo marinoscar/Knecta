@@ -232,7 +232,7 @@ export class SemanticModelRegenerationService {
     this.logger.log(
       `Regeneration run ${run.id} of model ${modelId} created by user ${userId}: scope ${plan.scope}, ${plan.tables.length} table(s)`,
     );
-    return this.semanticModels.getRun(run.id);
+    return this.semanticModels.getRun(run.id, person);
   }
 
   /** The datasets of a scope and where its tables are; 400/409 with the offending keys. */

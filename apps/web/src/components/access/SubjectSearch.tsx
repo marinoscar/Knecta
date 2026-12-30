@@ -95,9 +95,10 @@ export function SubjectSearch({
   first = NOBODY,
 }: SubjectSearchProps) {
   const [text, setText] = useState('');
-  // The text of a chosen one is its name: nothing to search
-  const { search, found } = useSubjectSearch(text, source, value === null);
-  const offered = text.trim() === '' || value ? first : found.filter((s) => !isTaken(s));
+  // The text of a chosen one is its name: nothing to search until another text is typed over it
+  const untouched = value !== null && text.trim() === value.name.trim();
+  const { search, found } = useSubjectSearch(text, source, !untouched);
+  const offered = text.trim() === '' || untouched ? first : found.filter((s) => !isTaken(s));
 
   return (
     <Autocomplete
@@ -106,6 +107,8 @@ export function SubjectSearch({
       onChange={(_, subject) => onChange(subject)}
       inputValue={text}
       onInputChange={(_, next) => setText(next)}
+      // Leaving the field brings the name of the chosen one back; Escape does so too
+      onClose={(_, reason) => reason === 'escape' && value && setText(value.name)}
       {...SEARCH_PROPS}
       loading={search.state === 'searching'}
       noOptionsText={noOptionsText(search, found.length > 0, takenText, noneText)}

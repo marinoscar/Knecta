@@ -332,7 +332,7 @@ export function ShareDialog({ type, id, name, onClose, onChanged }: ShareDialogP
         <Divider component="li" aria-hidden sx={{ my: 0.5 }} />
         <PrincipalRow
           avatar={
-            <Avatar aria-hidden sx={{ width: 36, height: 36 }}>
+            <Avatar aria-hidden sx={{ width: 36, height: 36, bgcolor: 'primary.main', color: 'primary.contrastText' }}>
               <PublicOutlined sx={{ fontSize: 21 }} />
             </Avatar>
           }

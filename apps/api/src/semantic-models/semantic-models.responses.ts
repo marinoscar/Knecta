@@ -146,6 +146,25 @@ export const SemanticModelRunProgressSchema = component(
   }).describe('The progress of a run: that of every background job, and what only a run has.'),
 );
 
+/** The stored report, whose keys the version that wrote it decides, but for what is worked out for its reader. */
+const RunReportSchema = jsonColumn(
+  z
+    .object({
+      regeneration: z
+        .object({
+          outOfDateOntologies: z
+            .array(z.object({ id: z.string(), name: z.string() }))
+            .describe('The ontologies the regeneration left out of date, of those you have access to.'),
+          outOfDateOntologiesHidden: z.number().describe('How many more there were that you have no access to, or that were deleted since.'),
+        })
+        .passthrough()
+        .optional()
+        .describe('Only of a regeneration that completed: scope, versions, counts and element ids per outcome.'),
+    })
+    .passthrough()
+    .describe('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.'),
+);
+
 export const SemanticModelRunSchema = component(
   'SemanticModelRun',
   z.object({
@@ -170,7 +189,7 @@ export const SemanticModelRunSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
+    report: RunReportSchema.nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -225,7 +244,7 @@ export const SemanticModelRunSummarySchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
+    report: RunReportSchema.nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -279,7 +298,7 @@ export const SemanticModelRunDetailSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
+    report: RunReportSchema.nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -318,7 +337,7 @@ export const SemanticModelRunListItemSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
+    report: RunReportSchema.nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),

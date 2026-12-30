@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
 import { useRegenerationFlow } from '../useRegenerationFlow';
+import { RegenerationSummary } from '../RegenerationSummary';
 import type { RegenerationTarget } from '../RegenerateDialog';
 import type { SemanticModelSource } from '../../../../types';
 import type { OutstandingFailedTable, RegenerationReport } from '../../../../services/semanticModelRegeneration';
@@ -214,4 +215,27 @@ it('retries the failed table of one connection, not its namesake on the other', 
   await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(posted).toHaveLength(1));
   expect(posted[0].body).toEqual({ scope: 'failed_tables', tables: [{ sourceKey: 'ops', schema: 'public', table: 'inventory' }], includeMetrics: false });
+});
+
+describe('ontologies out of date after a regeneration', () => {
+  const hidden = /1 ontology you cannot see is out of date too/;
+
+  it('names those the reader can open and counts the others', () => {
+    render(<RegenerationSummary report={{ ...REPORT, outOfDateOntologiesHidden: 1 }} />);
+    expect(screen.getByRole('link', { name: 'Sales graph' })).toBeInTheDocument();
+    expect(screen.getByText(hidden)).toBeInTheDocument();
+  });
+
+  it('shows the count when none can be named', () => {
+    render(<RegenerationSummary report={{ ...REPORT, outOfDateOntologies: [], outOfDateOntologiesHidden: 1 }} />);
+    expect(screen.queryByText('Ontologies now out of date')).not.toBeInTheDocument();
+    expect(screen.getByText(hidden)).toBeInTheDocument();
+  });
+
+  it('says nothing of others when there are none, also from an older server', () => {
+    const { rerender } = render(<RegenerationSummary report={REPORT} />);
+    expect(screen.queryByText(/you cannot see/)).not.toBeInTheDocument();
+    rerender(<RegenerationSummary report={{ ...REPORT, outOfDateOntologiesHidden: 0 }} />);
+    expect(screen.queryByText(/you cannot see/)).not.toBeInTheDocument();
+  });
 });

@@ -1240,6 +1240,7 @@ jobs:
   # The business-first journey (BF.10 #1237, epic #1226): from an ontology with no
   # data to answers with data, in a headful Chromium against the real API, web app,
   # PostgreSQL and Neo4j. A scripted stand-in model; no provider key.
+  # The same job runs the access control flow (ACC.12 #1386, epic #1372).
   business-first-e2e:
     name: Business-first Ontology in the Browser
     needs: changes
@@ -1292,6 +1293,9 @@ jobs:
       - name: Browser end-to-end test (headful, virtual display)
         # Builds the API and the web app, starts a throwaway stack, drives Chromium.
         run: xvfb-run -a node scripts/e2e/long-running.mjs --build --suite business-first
+
+      - name: Access control in the browser (same build, a stack of its own)
+        run: xvfb-run -a node scripts/e2e/long-running.mjs --suite access-control
 
   # Excel workbooks (XL.11 #1268, epic #1257): export, change with exceljs, check
   # and import, a reload and a restart in the middle, in a headful Chromium through
