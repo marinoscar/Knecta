@@ -52,6 +52,16 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
    npm install
    ```
 
+   Both `package.json` (root) and `apps/api/package.json` have the override
+   `"tar": "^7.5.24"`; keep the two the same, because the API image installs from
+   `apps/api/package.json` only. It is there because the install tools of `duckdb`
+   1.4.4 bring `tar` (through `@mapbox/node-pre-gyp`, and `node-gyp` 9 with
+   `cacache`), and `node-gyp` 9 asks for `tar` 6, which has no fix for the
+   critical advisory GHSA-23hp-3jrh-7fpw (versions up to 7.5.18). Remove it once
+   `duckdb` no longer brings a `tar` below 7.5.19 by itself (newer install tools,
+   or a move to `@duckdb/node-api`): remove the override, then check with
+   `npm ls tar --all`.
+
 2. **Set up environment variables**
    ```bash
    cd infra/compose
