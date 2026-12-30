@@ -1,0 +1,222 @@
+// Sharing (ACC.9, #1383): the lists with owner and access, the Share dialog and the model page without its connection,
+// in the shape of docs/specs/ACCESS-CONTROL.md. The content is that of docs/ux/mocks/access-control. Invented sample data only.
+
+const CONTRIBUTOR = [
+  'user_settings:read', 'user_settings:write', 'storage:read', 'storage:write', 'connections:read', 'connections:write', 'connections:delete', 'connections:test',
+  'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write', 'ontologies:delete',
+  'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete', 'llm_providers:read',
+];
+
+export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow, smCounts, concept, link }) {
+  const person = (id, email, displayName, role, permissions) => ({
+    id, email, displayName, profileImageUrl: null, roles: [{ name: role }], permissions, isActive: true, createdAt: ago(60 * 24 * 90), isSuperAdmin: role === 'admin',
+    signInMethods: [{ provider: 'google', email, linkedAt: ago(60 * 24 * 60) }], password: { set: false, changedAt: null, mustChange: false },
+    activeSessions: 1, passwordChangeRequired: false, timeZone: null,
+  });
+  const javier = person('u-javier', 'javier.castillo@example.com', 'Javier Castillo', 'admin', adminPermissions);
+  const maria = person('u-maria', 'maria.lopez@example.com', 'María López', 'contributor', CONTRIBUTOR);
+  const andres = person('u-andres', 'andres.vega@example.com', 'Andrés Vega', 'contributor', CONTRIBUTOR);
+
+  /** `access` of an item as `viewer` sees it; `shared` is only for the owner, and administrators own everything. */
+  const access = (viewer, owner, shared = 'private', level = 'use', extra = {}) => {
+    const own = viewer === owner || viewer.isSuperAdmin;
+    return { level: own ? 'owner' : level, owner: { id: owner.id, displayName: owner.displayName }, ...(own ? { shared } : {}), ...extra };
+  };
+
+  const connection = (id, name, description, host, databaseName, minutes) => ({
+    id, name, description, dbType: 'postgresql', host, port: 5432, databaseName, username: 'knecta_reader', hasCredential: true, useSsl: true, options: null,
+    lastTestedAt: ago(minutes), lastTestResult: true, lastTestMessage: 'Connected', createdAt: ago(60 * 24 * 40), updatedAt: ago(minutes), capabilities: { discovery: true },
+    access: access(javier, javier, 'some'),
+  });
+  const connections = [
+    connection('c-fin', 'Finance warehouse', 'Invoices, budgets and the general ledger', 'finance-db.example.internal', 'finance', 42),
+    connection('c-ops', 'Operations warehouse', 'Work orders, sites and crews', 'operations-db.example.internal', 'operations', 60 * 5),
+  ];
+
+  /** What someone who only uses a connection gets: no address, account or settings. */
+  const asUsed = ({ id, name, description, dbType, databaseName, capabilities }) => ({ id, name, description, dbType, databaseName, capabilities, access: access(maria, javier) });
+
+  // --- The semantic model "Finance model" -------------------------------------------------------------------------
+  const invoiceFields = [
+    smField('invoice_id', 'Invoice id', 'integer', 'Identifier of the invoice.', { pk: true }),
+    smField('invoice_date', 'Invoice date', 'date', 'Day the supplier issued the invoice.', { time: true, ai: { synonyms: ['billing date'] } }),
+    smField('supplier_id', 'Supplier id', 'integer', 'Supplier who sent the invoice.'),
+    smField('cost_center_id', 'Cost center id', 'integer', 'Cost center the invoice is charged to.'),
+    smField('status', 'Status', 'varchar', 'Stage of the invoice: received, approved or paid.'),
+    smField('net_amount', 'Net amount', 'numeric', 'Amount of the invoice before tax.'),
+  ];
+  const dataset = (name, label, domain, extra = {}) => ({
+    name, source: `finance.public.${name}`, primary_key: [`${name.replace(/ies$/, 'y').replace(/s$/, '')}_id`], fields: [], metrics: [], custom_extensions: smExt({ label, domain }), ...extra,
+  });
+  const datasets = [
+    dataset('invoices', 'Invoices', 'Payables', { description: 'One row per supplier invoice, with its status, cost center and amount.', ai_context: { synonyms: ['bills', 'supplier invoices'], instructions: 'Use net amount for costs. Tax is in its own column.' }, fields: invoiceFields }),
+    dataset('invoice_lines', 'Invoice lines', 'Payables'), dataset('suppliers', 'Suppliers', 'Payables'),
+    dataset('cost_centers', 'Cost centers', 'Budgets'), dataset('budgets', 'Budgets', 'Budgets'), dataset('revenue', 'Revenue', 'Revenue'),
+  ];
+  const datasetRows = [['invoices', 6, 2], ['invoice_lines', 8, 0], ['suppliers', 7, 0], ['cost_centers', 5, 0], ['budgets', 6, 1], ['revenue', 9, 0]].map(([name, total, open], i) =>
+    smRow(`ads-${i}`, 'dataset', name, name, name, {
+      status: open ? 'needs_review' : 'accepted', counts: { total, needs_review: open, accepted: total - open, rejected: 0 },
+      evidence: name === 'invoices' ? { profileStatus: 'profiled', rowCountEstimate: 38640, sampledRows: 1000 } : {},
+    }));
+  const fieldRows = invoiceFields.map((f, i) => smRow(`afd-${i}`, 'field', `invoices.${f.name}`, f.name, 'invoices', {
+    status: ['invoice_date', 'net_amount'].includes(f.name) ? 'needs_review' : 'accepted',
+    summary: { dataType: JSON.parse(f.custom_extensions[0].data).knecta.data_type, description: f.description, ...(f.dimension ? { isTime: true } : {}) },
+    evidence: { profileStatus: 'profiled', sampledRows: 1000 },
+  }));
+  const listOf = (rows, q) => {
+    const pageSize = Number(q.get('pageSize') ?? 50);
+    return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+  };
+  const financeModel = (viewer) => ({
+    id: 'am-fin', name: 'Finance model', description: 'Invoices, suppliers, budgets, cost centers and revenue', connectionId: 'c-fin', databaseName: 'finance', status: 'ready',
+    model: { version: '0.1.1', semantic_model: [{
+      name: 'Finance model', datasets, relationships: [], metrics: [],
+      ai_context: { instructions: 'Covers supplier invoices, budgets and revenue since 2023. Amounts are in USD. The fiscal year is the calendar year.', examples: ['Operating costs by quarter', 'Budget and actual cost by cost center'] },
+      custom_extensions: smExt({ domains: [{ name: 'Payables', description: 'Invoices and suppliers', origin: 'ai', status: 'accepted' }, { name: 'Budgets', description: 'Budgets and cost centers', origin: 'ai', status: 'accepted' }, { name: 'Revenue', description: 'Income by month', origin: 'ai', status: 'accepted' }] }),
+    }] },
+    modelVersion: 7, tableCount: 6, fieldCount: 41, relationshipCount: 7, metricCount: 9, createdByUserId: maria.id, createdAt: ago(60 * 24 * 12), updatedAt: ago(90),
+    connection: { name: 'Finance warehouse', dbType: 'postgresql' }, sources: [{ key: 'finance', connectionId: 'c-fin', connectionName: 'Finance warehouse', dbType: 'postgresql', databaseName: 'finance' }], specVersion: '0.1.1', specValid: true, specProblems: [], failedTables: [],
+    lastRun: { id: 'ar-1', outcome: 'completed', failedTables: [] },
+    access: access(viewer, maria, 'some', 'edit', viewer === andres ? { canReadWarehouse: false, missingSources: [{ sourceKey: 'finance', connectionName: 'Finance warehouse', ownerName: 'Javier Castillo' }] } : { canReadWarehouse: true, missingSources: [] }),
+  });
+  const salesModel = (viewer) => ({
+    ...financeModel(viewer), id: 'am-sales', name: 'Sales model', description: 'Customers, orders and products', tableCount: 9, fieldCount: 84, relationshipCount: 11, metricCount: 12, updatedAt: ago(60 * 20),
+    access: { ...access(viewer, andres, 'everyone'), canReadWarehouse: false },
+  });
+  const summary = { modelVersion: 7, ...smCounts(63, 5, 58, 0, 0), byKind: { dataset: smCounts(6, 2, 4, 0, 0), field: smCounts(41, 3, 38, 0, 0), relationship: smCounts(7, 0, 7, 0, 0), metric: smCounts(9, 0, 9, 0, 0) } };
+
+  // --- The ontology "Finance" -------------------------------------------------------------------------------------
+  const ontology = (id, name, description, modelName, nodes, rels, minutes, a) => ({
+    id, name, description, semanticModelId: id === 'ao-fin' ? 'am-fin' : `am-${id}`, semanticModel: { name: modelName, status: 'ready' }, status: 'ready', nodeCount: nodes, relationshipCount: rels,
+    errorMessage: null, createdByUserId: maria.id, createdAt: ago(minutes), updatedAt: ago(minutes), dataAgentEnabled: true, access: a,
+  });
+  const finance = (viewer, shared, level) => ontology('ao-fin', 'Finance', 'Revenue, costs, invoices and cost centers', 'Finance model', 56, 57, 60 * 24 * 9, access(viewer, maria, shared, level));
+  const salesOntology = (viewer) => ontology('ao-sales', 'Sales', 'Customers, orders and products', 'Sales model', 84, 96, 60 * 24 * 6, access(viewer, andres, 'everyone'));
+
+  const fin = (name, label, text, source, extra = {}) => concept(name, label, text, 'mapped', [source], { domain: 'Payables', ...extra });
+  const concepts = [
+    fin('Invoice', 'Invoice', 'A bill a supplier sends us', 'invoices', { linkCount: 4 }), fin('Supplier', 'Supplier', 'A company we buy from', 'suppliers'),
+    fin('InvoiceLine', 'Invoice Line', 'One item of an invoice', 'invoice_lines'), fin('CostCenter', 'Cost Center', 'A team or site that costs are charged to', 'cost_centers', { linkCount: 2, domain: 'Budgets' }),
+    fin('Budget', 'Budget', 'What a cost center plans to spend in a quarter', 'budgets', { domain: 'Budgets' }), fin('Payment', 'Payment', 'Money paid for an invoice', 'invoices'),
+    fin('Revenue', 'Revenue', 'Income by month and cost center', 'revenue', { domain: 'Revenue' }),
+  ];
+  const relationships = [
+    link('Supplier.sends', '{Supplier} sends {Invoice}', 'Supplier', 'Invoice', 'mapped', null), link('Invoice.has', '{Invoice} has {InvoiceLine}', 'Invoice', 'InvoiceLine', 'mapped', null),
+    link('Invoice.charged_to', '{Invoice} is charged to {CostCenter}', 'Invoice', 'CostCenter', 'mapped'), link('CostCenter.has', '{CostCenter} has {Budget}', 'CostCenter', 'Budget', 'mapped', null),
+    link('Payment.settles', '{Payment} settles {Invoice}', 'Payment', 'Invoice', 'mapped'), link('CostCenter.earns', '{CostCenter} earns {Revenue}', 'CostCenter', 'Revenue', 'mapped', null),
+  ];
+  const domains = ['Payables', 'Budgets', 'Revenue'];
+  const names = concepts.map((c) => c.name);
+  const pairs = relationships.map((r) => r.roles.map((x) => names.indexOf(x.concept)).sort((a, b) => a - b));
+  const business = (p, q) => {
+    if (/\/business$/.test(p)) return { ontologyId: 'ao-fin', exists: true, name: 'Finance', description: null, specVersion: '0.3.0.dev0', version: 4, counts: { concepts: 7, entityTypes: 7, valueTypes: 0, relationships: 6, mappings: 7 }, updatedAt: ago(80) };
+    if (/\/business\/summary$/.test(p)) return { concepts: 7, valueTypes: 0, attributes: 28, links: 6, domains: domains.map((d) => ({ name: d, concepts: concepts.filter((c) => c.domain === d).length, attention: { none: 0, partial: 0, conflicting: 0 } })), domainLinks: [], status: { mapped: 7, partial: 0, conflicting: 0, none: 0 }, notConnected: 0, calculated: 0 };
+    if (/\/business\/domains$/.test(p)) return { layerVersion: 4, domains: domains.map((d) => ({ name: d, description: null, concepts: concepts.filter((c) => c.domain === d).length })), unassigned: 0 };
+    if (/\/business\/overview$/.test(p)) return { names, domain: concepts.map((c) => domains.indexOf(c.domain)), degree: names.map((_, i) => pairs.filter((l) => l.includes(i)).length), status: names.map(() => 3), domains, links: pairs.flat() };
+    if (/\/business\/attributes$/.test(p)) return { layerVersion: 4, items: q.getAll('concept').map((c) => ({ concept: c, total: 3, attributes: [{ name: 'number', valueType: 'Text', identifier: true }, { name: 'name', valueType: 'Text', identifier: false }, { name: 'amount', valueType: 'Money', identifier: false }] })) };
+    if (/\/business\/hierarchy$/.test(p)) return [];
+    if (/\/neighbourhood$/.test(p)) return { center: 'Invoice', truncated: false, concepts, relationships, groups: [] };
+    if (/\/business\/concepts$/.test(p)) {
+      const rows = (q.get('connected') === 'false' ? [] : q.get('sort') === 'degree' ? [concepts[0]] : concepts).map((c) => ({ type: 'entity', degree: c.linkCount, statusReason: null, ...c }));
+      return { items: rows, total: rows.length, page: 1, pageSize: 50, totalPages: 1 };
+    }
+    return undefined;
+  };
+  const graphOverview = {
+    ontologyId: 'ao-fin', datasets: datasets.map((d, i) => ({ name: d.name, label: ['Invoices', 'Invoice lines', 'Suppliers', 'Cost centers', 'Budgets', 'Revenue'][i], fieldCount: [6, 8, 7, 5, 6, 9][i] })),
+    relationships: [['invoices_to_suppliers', 0, 2], ['invoice_lines_to_invoices', 1, 0], ['invoices_to_cost_centers', 0, 3], ['budgets_to_cost_centers', 4, 3], ['revenue_to_cost_centers', 5, 3]].map(([name, from, to]) => ({ name, from, to })),
+    metrics: [{ name: 'operating_cost', label: 'Operating cost', datasets: [0] }], totals: { datasets: 6, fields: 41, relationships: 5, metrics: 1 }, truncated: false,
+  };
+
+  // --- Who has access ---------------------------------------------------------------------------------------------
+  const user = (p) => ({ kind: 'user', id: p.id, name: p.displayName, detail: p.email });
+  const FINANCE_ANALYSTS = { kind: 'group', id: 'g-finance', name: 'Finance analysts', detail: 2 };
+  const sharing = (owner, ...grants) => ({
+    owner: { id: owner.id, displayName: owner.displayName }, myLevel: 'owner', canShare: true, everyone: null, everyoneGrantId: null,
+    grants: grants.map(([subject, level], i) => ({ id: `ag-${i}`, subject, level })),
+  });
+  const SHARING = {
+    '/connections/c-fin/access': sharing(javier, [user(maria), 'use']),
+    '/semantic-models/am-fin/access': sharing(maria, [user(andres), 'edit']),
+    '/ontologies/ao-fin/access': sharing(maria, [FINANCE_ANALYSTS, 'use']),
+  };
+  const SUBJECTS = [user(andres), { kind: 'group', id: 'g-andes', name: 'Andes region', detail: 5 }];
+
+  /** Answers of one signed-in person; `own` comes first. */
+  const as = (user, own = () => undefined) => (method, path) => {
+    if (method !== 'GET') return undefined;
+    const p = path.replace(/^\/api/, '').split('?')[0];
+    const q = new URLSearchParams(path.split('?')[1] ?? '');
+    const mine = own(p, q);
+    if (mine !== undefined) return mine;
+    if (p === '/auth/me') return user;
+    if (p === '/user-settings') return { theme: 'dark', profile: { displayName: user.displayName, useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
+    if (p === '/connections') return page(connections.map((c) => (user === javier ? c : asUsed(c))));
+    if (SHARING[p]) return SHARING[p];
+    if (p === '/access/subjects') return SUBJECTS;
+    if (p === '/ontologies') return page([finance(user, 'some'), salesOntology(user)]);
+    if (p === '/semantic-models') return page([financeModel(user), salesModel(user)]);
+    if (p.startsWith('/ontologies/ao-fin/business')) return business(p, q);
+    if (/^\/ontologies\/ao-fin\/graph\/overview$/.test(p)) return graphOverview;
+    if (/^\/ontologies\/ao-fin\/(verified-queries|answer-feedback)$/.test(p)) return { items: [], total: 0, page: 1, pageSize: 20, totalPages: 1 };
+    if (/^\/semantic-models\/am-fin\/elements\/summary$/.test(p)) return summary;
+    if (/^\/semantic-models\/am-fin\/elements$/.test(p)) {
+      const kind = q.get('kind');
+      let rows = kind === 'dataset' ? datasetRows : kind === 'field' ? fieldRows : [];
+      const ds = q.get('dataset');
+      if (ds) rows = rows.filter((r) => r.dataset === ds);
+      return listOf(rows, q);
+    }
+    const el = p.match(/^\/semantic-models\/am-fin\/elements\/([^/]+)$/);
+    if (el) {
+      const row = [...fieldRows, ...datasetRows].find((r) => r.id === el[1]) ?? fieldRows[0];
+      return { ...row, fragment: invoiceFields.find((f) => `invoices.${f.name}` === row.key) ?? null, regeneratedProposal: null, modelVersion: 7 };
+    }
+    if (/^\/semantic-models\/am-fin\/runs$/.test(p)) return [];
+    if (/^\/semantic-models\/am-fin$/.test(p)) return financeModel(user);
+    return undefined;
+  };
+  const DESKTOP_AND_PHONE = ['desktop', 'phone'];
+  const BOTH_MODES = ['light', 'dark'];
+  /** Nothing has the pointer in the picture. */
+  const rest = async (p) => { await p.mouse.move(2, 2); await p.waitForTimeout(500); };
+  const openShare = async (p, vp) => {
+    if (vp === 'phone') { await p.locator('main').getByRole('button', { name: 'More', exact: true }).first().click(); await p.getByRole('menuitem', { name: 'Share', exact: true }).click(); }
+    else await p.getByRole('button', { name: 'Share', exact: true }).click();
+    await p.getByText('Everyone else').waitFor();
+    await rest(p);
+  };
+  const shot = (name, path, user, extra = {}) => ({ name, path, viewports: DESKTOP_AND_PHONE, modes: BOTH_MODES, settle: 1200, respond: as(user), action: rest, ...extra });
+  const privateFinance = as(maria, (p) => (p === '/ontologies' ? page([finance(maria, 'private'), salesOntology(maria)]) : undefined));
+  const financePage = (viewer, level) => as(viewer, (p) => (p === '/ontologies/ao-fin' ? finance(viewer, 'some', level) : undefined));
+
+  return [
+    shot('access-connections', '/connections', javier),
+    shot('access-connections-used', '/connections', maria),
+    shot('access-ontologies', '/ontologies', maria, { respond: privateFinance }),
+    shot('access-semantic-models', '/semantic-models', andres),
+    shot('access-share-connection', '/connections', javier, { dialog: true, action: async (p) => {
+      await p.getByRole('button', { name: 'Share connection Finance warehouse' }).click();
+      await p.getByText('Everyone else').waitFor();
+      await rest(p);
+    } }),
+    shot('access-share-ontology', '/ontologies/ao-fin', maria, { settle: 2500, dialog: true, respond: financePage(maria), action: openShare }),
+    shot('access-share-search', '/ontologies/ao-fin', maria, { settle: 2500, dialog: true, modes: ['dark'], respond: financePage(maria), action: async (p, vp) => {
+      await openShare(p, vp);
+      await p.getByRole('combobox', { name: 'Person or group' }).fill('and');
+      await p.getByRole('option').first().waitFor();
+      await rest(p);
+    } }),
+    shot('access-share-everyone', '/ontologies/ao-fin', maria, { settle: 2500, dialog: true, modes: ['dark'], respond: financePage(maria), action: async (p, vp) => {
+      await openShare(p, vp);
+      await p.getByRole('combobox', { name: 'Access of everyone else' }).click();
+      await p.getByRole('option', { name: 'Can use' }).click();
+      await p.getByText('Share with everyone?').waitFor();
+      await rest(p);
+    } }),
+    shot('access-share-semantic-model', '/semantic-models/am-fin', maria, { settle: 1500, dialog: true, action: openShare }),
+    shot('access-ontology-can-use', '/ontologies/ao-fin', andres, { settle: 2500, modes: ['dark'], respond: financePage(andres, 'use') }),
+    shot('access-model-without-connection', '/semantic-models/am-fin/datasets?dataset=invoices', andres, { settle: 1500 }),
+    shot('access-overview-without-connection', '/semantic-models/am-fin', andres, { settle: 1500, modes: ['dark'], tall: true }),
+  ];
+}
