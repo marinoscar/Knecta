@@ -7,7 +7,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { AdminDiagnosticsService, ADMIN_DIAGNOSTICS_EXPORT_MAX } from './admin-diagnostics.service';
 import { DiagnosticsEnabledGuard } from './diagnostics-enabled.guard';
 import {
@@ -72,7 +72,7 @@ export function ApiDiagnosticsFilters(): MethodDecorator {
 @Controller('ontologies/:id/diagnostics')
 export class AdminDiagnosticsController {
   /** 20 single-bundle downloads per user per minute. */
-  readonly viewLimiter = new InMemoryRateLimiter(ADMIN_DIAGNOSTICS_VIEW_RATE_LIMIT, ADMIN_DIAGNOSTICS_RATE_WINDOW_MS);
+  readonly viewLimiter = new RateLimiter('diagnostics.admin-view', ADMIN_DIAGNOSTICS_VIEW_RATE_LIMIT, ADMIN_DIAGNOSTICS_RATE_WINDOW_MS);
 
   constructor(
     private readonly service: AdminDiagnosticsService,
@@ -137,7 +137,7 @@ export class AdminDiagnosticsController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.exportLimiter, userId, res);
+    await countDiagnosticsDownload(this.exportLimiter, userId, res);
     const file = await this.service.export(id, userId, query as any);
     return setDiagnosticsFileHeaders(res, file)
       .header('X-Diagnostics-Truncated', String(file.truncated))
@@ -173,7 +173,7 @@ export class AdminDiagnosticsController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.viewLimiter, userId, res);
+    await countDiagnosticsDownload(this.viewLimiter, userId, res);
     const file = await this.service.exportMessage(id, messageId, userId, query.format, query.level);
     return sendDiagnosticsFile(res, file);
   }

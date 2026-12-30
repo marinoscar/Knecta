@@ -190,7 +190,7 @@ Other actions in the row menu: **Unlock account** (shown while locked), **Requir
 - The lock is on password sign-in only. Single sign-on for the same user still works.
 - An administrator can unlock at once from **Administration > Users** (row menu, **Unlock account**), or by setting a new password.
 - A separate limit of 10 sign-in attempts per minute per client address answers 429 and a `Retry-After` header.
-- Locks of unknown emails are kept in the API process memory and clear when the API restarts.
+- Locks of unknown emails are kept in the database, as those of accounts: every API process sees them and a restart does not clear them.
 
 Change the threshold and duration in the `auth.password` system settings (below).
 

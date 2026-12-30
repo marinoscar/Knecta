@@ -44,6 +44,12 @@ services:
       - DUCKDB_MEMORY_LIMIT=${DUCKDB_MEMORY_LIMIT:-512MB}
       - DUCKDB_THREADS=${DUCKDB_THREADS:-2}
       - NODE_OPTIONS=${NODE_OPTIONS:---max-old-space-size=1024}
+      # Seconds a stopping API may take to finish the answers it is writing.
+      # Keep 0 with one server: nothing takes over while it waits.
+      - SHUTDOWN_DRAIN_SECONDS=${SHUTDOWN_DRAIN_SECONDS:-0}
+    # Longer than SHUTDOWN_DRAIN_SECONDS, or Docker kills the API while it still
+    # waits. An upper bound only: without a drain the API exits within 3 seconds.
+    stop_grace_period: 390s
     depends_on:
       neo4j:
         condition: service_healthy

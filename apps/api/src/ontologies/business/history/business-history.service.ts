@@ -17,7 +17,7 @@ const AT_ONCE = 5;
 @Injectable()
 export class BusinessHistoryService extends HistoryReadService {
   constructor(prisma: PrismaService) {
-    super(prisma);
+    super(prisma, 'business');
   }
 
   protected async find(id: string): Promise<OpenedSubject> {
@@ -35,7 +35,7 @@ export class BusinessHistoryService extends HistoryReadService {
 
   /** The versions that changed the concept with this name, or the last one that had it. */
   async ofConcept(id: string, userId: string, name: string, query: HistoryElementsQuery) {
-    this.limit('element', userId);
+    await this.limit('element', userId);
     const opened = await this.open(id);
     const lineageId = (await this.liveConcept(id, name)) ?? (await lineageOfItem(this.prisma, opened.subject, { kind: 'concept', key: name })) ?? (await answered(this.lineageInState(id, name)));
     if (!lineageId) throw elementNotFound();

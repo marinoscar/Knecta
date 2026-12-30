@@ -21,6 +21,8 @@ import { McpClock } from '../../src/mcp/mcp-clock';
 import { prismaMock } from '../mocks/prisma.mock';
 import { openAccess } from './open-access';
 import { fakeGraphFence } from './graph-fence';
+import { SharedLimitStore } from '../../src/common/shared-limits/shared-limit-store';
+import { MemorySharedLimitStore } from './memory-limit-store';
 
 /** Bearer token → MCP auth context, read by the fake guard */
 export const mcpTokens = new Map<string, McpAuthContext>();
@@ -110,6 +112,8 @@ export async function createMcpTestApp(
     .useValue(prismaMock)
     .overrideProvider(AccessService)
     .useValue(openAccess(prismaMock))
+    .overrideProvider(SharedLimitStore)
+    .useClass(MemorySharedLimitStore)
     .overrideProvider(NeoGraphService)
     .useValue(neoGraphMock)
     .overrideProvider(NeoVectorService)

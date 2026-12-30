@@ -7,7 +7,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload } from '../../openapi/response-schema';
 import { DiagnosticsEnabledGuard } from '../diagnostics/diagnostics-enabled.guard';
@@ -60,10 +60,10 @@ const PAGE_NOTE = `${USAGE_PAGE_SIZE} per page, at most ${USAGE_MAX_PAGE_SIZE}. 
 @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })
 @Controller('ontologies/:id/answers/usage')
 export class AnswerUsageController {
-  readonly summaryLimiter = new InMemoryRateLimiter(USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly patternsLimiter = new InMemoryRateLimiter(USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly elementsLimiter = new InMemoryRateLimiter(USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly exportLimiter = new InMemoryRateLimiter(USAGE_EXPORT_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly summaryLimiter = new RateLimiter('usage.summary', USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly patternsLimiter = new RateLimiter('usage.patterns', USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly elementsLimiter = new RateLimiter('usage.elements', USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly exportLimiter = new RateLimiter('usage.export', USAGE_EXPORT_RATE_LIMIT, RATE_WINDOW_MS);
 
   constructor(private readonly service: AnswerUsageService) {}
 
@@ -84,7 +84,7 @@ export class AnswerUsageController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.summaryLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.summaryLimiter, userId, res, TOO_MANY);
     return this.service.summary(id, query);
   }
 
@@ -111,7 +111,7 @@ export class AnswerUsageController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.patternsLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.patternsLimiter, userId, res, TOO_MANY);
     return this.service.patterns(id, userId, query);
   }
 
@@ -138,7 +138,7 @@ export class AnswerUsageController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.elementsLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.elementsLimiter, userId, res, TOO_MANY);
     return this.service.elements(id, query);
   }
 
@@ -167,7 +167,7 @@ export class AnswerUsageController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.exportLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.exportLimiter, userId, res, TOO_MANY);
     const file = await this.service.export(id, userId, query);
     return setDiagnosticsFileHeaders(res, file)
       .header('X-Usage-Truncated', String(file.truncated))

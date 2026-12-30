@@ -269,10 +269,10 @@ describe('SuggestionsService (SMS.2)', () => {
     expect(audits()[0].meta).toMatchObject({ outcome: 'invalid_response' });
   });
 
-  it('rate limit: 30 per user per minute, then 429', () => {
-    for (let i = 0; i < 30; i++) service.checkRateLimit('u1');
-    expect(() => service.checkRateLimit('u1')).toThrow(expect.objectContaining({ status: 429 }));
-    expect(() => service.checkRateLimit('u2')).not.toThrow();
+  it('rate limit: 30 per user per minute, then 429', async () => {
+    for (let i = 0; i < 30; i++) await service.checkRateLimit('u1');
+    await expect(service.checkRateLimit('u1')).rejects.toThrow(expect.objectContaining({ status: 429 }));
+    await expect(service.checkRateLimit('u2')).resolves.toBeUndefined();
   });
 
   describe('suggestFieldSynonyms (shared with SMS.4)', () => {

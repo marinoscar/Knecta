@@ -146,7 +146,7 @@ describeIfDb('Suggested verified queries over HTTP (PostgreSQL integration, #105
   beforeEach(async () => {
     dataAgent = {};
     const controller = app.get(AnswerSuggestionsController);
-    for (const limiter of ['listLimiter', 'dismissedLimiter', 'dismissLimiter', 'restoreLimiter'] as const) controller[limiter].reset();
+    for (const limiter of ['listLimiter', 'dismissedLimiter', 'dismissLimiter', 'restoreLimiter'] as const) await controller[limiter].reset();
     ontologyId = randomUUID();
     ontologies.push(ontologyId);
     await db.ontology.create({ data: { id: ontologyId, name: `qu6-${ontologyId}`, semanticModelId, status: 'ready' } });

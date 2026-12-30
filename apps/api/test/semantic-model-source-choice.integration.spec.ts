@@ -96,8 +96,8 @@ describe('Source of a table on the authoring routes (Integration, #647)', () => 
     resetPrismaMock();
     setupBaseMocks();
     const tables = context.module.get(AuthoringTablesService);
-    tables.listLimiter.reset();
-    tables.fromTableLimiter.reset();
+    await tables.listLimiter.reset();
+    await tables.fromTableLimiter.reset();
     for (const spy of Object.values(catalog)) spy.mockReset();
     catalog.supportsCatalog.mockResolvedValue(true);
     catalog.listSchemas.mockResolvedValue({ data: [{ name: 'public' }] });
