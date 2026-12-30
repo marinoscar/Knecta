@@ -674,7 +674,7 @@ const nfChoose = async (p, kind) => {
   await p.getByRole('option', { name: kind, exact: true }).click();
   await p.waitForTimeout(300);
 };
-const nfAmount = async (p) => {
+const nfPickAmount = async (p) => {
   await nfChoose(p, 'Amount');
   await nfSection(p).getByRole('combobox', { name: 'Currency (optional)' }).fill('USD');
   await p.getByRole('option', { name: /USD/ }).first().click();
@@ -4303,8 +4303,8 @@ const SHOTS = [
   { name: 'semantic-model-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await p.waitForTimeout(500); } },
   { name: 'semantic-model-relationships-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   // NF.5 (#1489): the Number format section in the metric editor, the field panel and a percent that still needs its storage
-  { name: 'semantic-model-number-format-metric', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await sma7Write(p, 'average_order_value', 'SUM(orders.total_amount) / NULLIF(COUNT(DISTINCT orders.order_id), 0)'); await nfAmount(p); await nfShow(p); } },
-  { name: 'semantic-model-number-format-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_amount', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: nfRespond, action: async (p) => { await nfAmount(p); await nfShow(p); } },
+  { name: 'semantic-model-number-format-metric', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await sma7Write(p, 'average_order_value', 'SUM(orders.total_amount) / NULLIF(COUNT(DISTINCT orders.order_id), 0)'); await nfPickAmount(p); await nfShow(p); } },
+  { name: 'semantic-model-number-format-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_amount', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: nfRespond, action: async (p) => { await nfPickAmount(p); await nfShow(p); } },
   { name: 'semantic-model-number-format-percent', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_rate', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: nfRespond, action: async (p) => { await nfChoose(p, 'Percent'); await nfShow(p); } },
   { name: 'semantic-model-number-format-percent-save', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_rate', viewports: ['desktop'], modes: ['dark'], settle: 1200, respond: nfRespond, action: async (p) => { await nfChoose(p, 'Percent'); await p.getByRole('button', { name: 'Save and accept' }).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); } },
   // SMA.7 (#625, mocks 07 and 08): a new metric drafted by the AI and checked; the insert menu; a plain total (a warning); a failed check; Suggest on a stored metric
