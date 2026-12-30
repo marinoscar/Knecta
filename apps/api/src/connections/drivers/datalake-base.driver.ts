@@ -22,6 +22,7 @@ import { errorMessage, isDryRunnable, quoteAddress, quoteIdentifier, statementEr
 import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, mapDuckDBType } from './duckdb.util';
 import { isStatementTimeout, timeLimited, withinTimeLimit, type TimeLimitedSession } from './duckdb-tables';
 import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
+import { assertInLakeFolder, assertReadsNoFile, hasLakeFolder } from './lake-path';
 import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
 import { createConcurrencyLimiter } from '../../semantic-models/agent/utils/concurrency';
 import { AsyncResource } from 'async_hooks';
@@ -250,10 +251,11 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       try {
         while (next < queue.length) {
           const [table, partitioned] = queue[next++];
-          const uri = partitioned
-            ? this.buildPartitionedUri(params, database, schema, table)
-            : this.buildParquetUri(params, database, schema, table);
           try {
+            // In the `try`: a name that is refused is one table left out, not the end of the others
+            const uri = partitioned
+              ? this.buildPartitionedUri(params, database, schema, table)
+              : this.buildParquetUri(params, database, schema, table);
             const { columns, rows } = await limited.within(() => session.describeParquet(uri, partitioned));
             for (const row of rows) {
               const { name, dataType } = this.mapDescribeRow(row, columns);
@@ -523,7 +525,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       (database) => this.listSchemas(params, database),
       (database, schema) => this.listTables(params, database, schema),
     );
-    return new DataLakeSession(session, (sql) => this.resolveViews(params, sql, folders), limitMs);
+    return new DataLakeSession(session, (sql) => this.resolveViews(params, sql, folders), limitMs, hasLakeFolder(params));
   }
 
   // ----------------------------------------
@@ -606,6 +608,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     const options = params.options as Record<string, unknown> | undefined;
     if (options?.['tableManifest']) {
       const manifest = options['tableManifest'] as Record<string, TableManifestEntry>;
+      for (const { uri } of Object.values(manifest)) assertInLakeFolder(this.getStorageType() === 's3' ? 's3' : 'az', params, uri);
       return Object.entries(viewsToRegister(manifest, sql)).map(([name, entry]) => ({
         ref: { database: null, schema: null, name },
         ...entry,
@@ -732,6 +735,8 @@ export class DataLakeSession implements WarehouseSession {
     private readonly viewsFor: (sql: string) => Promise<LakeView[]>,
     /** Time limit of what DuckDB does for one call: the views it registers and the statement. */
     private readonly statementTimeoutMs: number = LAKE_STATEMENT_TIMEOUT_MS,
+    /** The connection may read one folder only: a statement that names a file itself is refused (#1378). */
+    private readonly oneFolder = false,
   ) {}
 
   async query(sql: string, maxRows: number, options?: StatementOptions): Promise<QueryResult> {
@@ -844,6 +849,7 @@ export class DataLakeSession implements WarehouseSession {
    * the same one, unless a bucket or folder has a name DuckDB reserves (#706).
    */
   private async prepare(sql: string, views: LakeView[]): Promise<string> {
+    if (this.oneFolder) assertReadsNoFile(await this.session.parseTree(sql));
     const reserved = views.some((v) => hasReservedName(v.ref));
     try {
       await this.registerViews(views);

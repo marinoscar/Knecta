@@ -795,7 +795,7 @@ export class SuiteInstallService {
     if (known) {
       const existing = await this.prisma.dataConnection.findUnique({ where: { id: known }, select: { id: true } });
       if (existing) {
-        await this.connections.update(existing.id, dto, userId);
+        await this.connections.update(existing.id, dto, { id: userId, roles: [] });
         return existing.id;
       }
     }

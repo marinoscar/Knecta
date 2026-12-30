@@ -17,9 +17,11 @@ import {
   ApiQuery,
 } from '@nestjs/swagger';
 
+import { CONNECTION_CREATION_RESTRICTED, CONNECTION_PASSWORD_REQUIRED } from './connection-settings';
 import { ConnectionsService } from './connections.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { CreateConnectionDto } from './dto/create-connection.dto';
@@ -76,18 +78,21 @@ export class ConnectionsController {
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_WRITE] })
   @ApiOperation({
     summary: 'Update a connection',
-    description: 'An absent field keeps its value. `null` or a blank string clears `description`, `databaseName` and `username`.',
+    description:
+      'An absent field keeps its value. `null` or a blank string clears `description`, `databaseName` and `username`. ' +
+      'A setting is every field but `name` and `description`; one sent with its stored value is no change.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ConnectionSchema, { description: 'Connection updated' })
+  @ApiResponse({ status: 403, description: `${CONNECTION_CREATION_RESTRICTED}: only an administrator can change a setting of a connection that a data import made. Nothing is changed` })
   @ApiResponse({ status: 404, description: 'Connection not found' })
-  @ApiResponse({ status: 400, description: 'Invalid request data' })
+  @ApiResponse({ status: 400, description: `Invalid request data. ${CONNECTION_PASSWORD_REQUIRED}: the stored password is not used with another type, host, port, TLS setting or option; send it again. Administrators need not` })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateConnectionDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.connectionsService.update(id, dto, userId);
+    return this.connectionsService.update(id, dto, user);
   }
 
   @Delete(':id')

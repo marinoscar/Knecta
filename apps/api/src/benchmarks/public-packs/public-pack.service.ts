@@ -615,7 +615,7 @@ export class PublicPackService implements OnApplicationBootstrap {
     if (row?.connectionId) {
       const existing = await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } });
       if (existing) {
-        await this.connections.update(existing.id, dto, userId);
+        await this.connections.update(existing.id, dto, { id: userId, roles: [] });
         return existing.id;
       }
     }
