@@ -123,12 +123,13 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
 
   // Search after a pause; a new search starts at page 1
   useEffect(() => {
+    if (search.trim() === q) return; // nothing new to search: the page stays
     const t = setTimeout(() => {
       setQ(search.trim());
       setPage(1);
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, q]);
 
   const query = useMemo<ElementQuery>(
     () => ({ kind: 'metric', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), ...order.query, page }),
