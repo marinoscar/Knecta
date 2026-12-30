@@ -218,7 +218,7 @@ describe('refusals', () => {
 
 describe('a regeneration that cannot describe or read a table (#1370)', () => {
   const start = async (prisma: any) =>
-    servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'datasets', datasets: ['orders'] }), 'user-1');
+    servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'datasets', datasets: ['orders'] }), asAdmin('user-1'));
   const refusing = () => {
     const llm = stubLlm({});
     llm.withStructuredOutput = jest.fn(() => ({
@@ -257,7 +257,7 @@ describe('a regeneration that would save its context, without a provider (#1370)
     const regeneration = new SemanticModelRegenerationService(prisma, {} as any, semanticModels, context as any, jobs as any);
     const input = body({ scope: 'datasets', datasets: ['orders'], contextMode: 'override', context: 'Ventas netas', saveContext: true });
 
-    const { body: response } = await failure(regeneration.createRun(MODEL, input, 'user-1'));
+    const { body: response } = await failure(regeneration.createRun(MODEL, input, asAdmin('user-1')));
 
     expect(response.code).toBe('LLM_NOT_CONFIGURED');
     expect(context.saveFromRun).not.toHaveBeenCalled();

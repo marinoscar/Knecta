@@ -126,18 +126,18 @@ export class ModelDraftsController {
     description:
       'Looks up the names in the notes and files of the draft on its connections, by the exact name without letter case, and returns those that are tables. ' +
       'A table counts for a section that holds its name as a whole word; a name that is short or a common word counts only with its schema before it. ' +
-      'Each connection is searched as in `GET /catalog/tables` without a database. A file that is still being read adds nothing yet. Calls no model and stores nothing; 30 per user per minute; not audited.',
+      'A connection that you do not reach any more is left out. Each connection is searched as in `GET /catalog/tables` without a database. A file that is still being read adds nothing yet. Calls no model and stores nothing; 30 per user per minute; not audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 25, at most 100' })
   @ApiData(DraftDocumentTablesSchema, { description: 'One page of the tables, and what could not be looked up' })
   @ApiResponse({ status: 400, description: 'Invalid query' })
-  @ApiResponse({ status: 404, description: `${NOT_FOUND}; or a connection of the draft no longer exists` })
+  @ApiResponse({ status: 404, description: NOT_FOUND })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: Knecta cannot list the tables of a connection of the draft (details.connectionId, details.reason)' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' })
-  async tablesInDocuments(@Param('id', ParseUUIDPipe) id: string, @Query() query: DraftDocumentTablesQueryDto, @CurrentUser('id') userId: string) {
-    return this.documentTables.list(id, query, userId);
+  async tablesInDocuments(@Param('id', ParseUUIDPipe) id: string, @Query() query: DraftDocumentTablesQueryDto, @CurrentUser() user: RequestUser) {
+    return this.documentTables.list(id, query, user);
   }
 
   @Put(':id/context')

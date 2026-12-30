@@ -805,7 +805,7 @@ describe('CatalogService over data sources that search (#1342)', () => {
   });
 
   describe('tables of some names (#1343)', () => {
-    const named = (names: string[], connectionIds = [C1, C2]) => service.tablesNamed(connectionIds, names);
+    const named = (names: string[], connectionIds = [C1, C2]) => service.tablesNamed(connectionIds, names, asAdmin());
     const places = ({ tables }: Awaited<ReturnType<typeof named>>) => tables.map((t) => `${t.connectionName}.${t.schema}.${t.name}`).sort();
 
     beforeEach(() => {

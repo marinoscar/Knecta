@@ -248,7 +248,7 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
       service = new DatasetQueryDraftService(store, llmService, agentService, { getSettings: async () => settings } as any, discovery, sources, sources_, {
         open,
       } as any);
-      await service.draft(MODEL_ID, { request: REQUEST }, USER_ID);
+      await service.draft(MODEL_ID, { request: REQUEST }, asAdmin(USER_ID));
       expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: null });
       expect(forTables).toHaveBeenCalledTimes(1);
       const asked = (forTables.mock.calls[0] as any[])[0];
