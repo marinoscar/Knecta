@@ -631,6 +631,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Ontology Start in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | New ontologies from a file and domains, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: ontology start and domains") |
 | Excel Workbooks in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The Excel workbook journey through nginx, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: Excel workbooks") |
 | Query Connection in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dataset from a query on a connection the model does not read, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: a dataset from a query on another connection") |
+| Model Selection in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A server of one's own added with two models, one shared with a group, chosen, asked and taken away, with two stand-in model servers, headful under a virtual display, on PostgreSQL (see "In the browser: model selection") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -638,7 +639,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 
 - A change to `.github/workflows/ci.yml` or `.github/actions/**` runs every job. A docs-only change runs only "Detect Changes" and "CI Result".
 - The `*` jobs need `full`. It is true on a push to `main`, on a pull request that targets `main`, on a pull request that changes the CI files, and on a pull request with the label `full-ci`. The path filters still apply: `full` alone does not start a job whose paths did not change.
-- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the twelve `*` jobs. The epic's pull request to `main` runs them.
+- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the thirteen `*` jobs. The epic's pull request to `main` runs them.
 - Labels are read when a run starts, so adding `full-ci` takes effect at the next push.
 - Why: 64 of the last 99 merged pull requests targeted an epic branch, and the `*` jobs are about half the runner time of a run. The accepted cost: a break only they catch is found at the epic's pull request to `main`.
 - There is no separate lint or build job. The Docker image builds are the build check.
@@ -1663,6 +1664,29 @@ xvfb-run -a node scripts/e2e/long-running.mjs --suite query-connection
 `scripts/e2e/query-connection-setup.mjs` makes two databases beside the data database, three tested connections and, per test, a model imported from a document. No built-in role has `semantic_models:write` without `connections:read`, so the setup takes `connections:read` from the Contributor role of the throwaway database; the product has no way to do that. The stand-in model gives one scripted dataset query draft. It needs `nginx` on the path (`E2E_NGINX_BIN` overrides). It reaches no outside host and calls no provider. On a machine without Neo4j, `E2E_NEO4J_STUB=1` preloads a stand-in into the API, which CI never does.
 
 **CI:** the `query-connection-e2e` job, under the same condition as `excel-workbooks-e2e`.
+
+### In the browser: model selection (#1395)
+
+`tests/e2e/specs/model-selection.spec.ts` is one headful journey through model selection ([LLM-PROVIDERS.md](specs/LLM-PROVIDERS.md)), on the same kind of throwaway stack, ports and `E2E_*` variables as "Long-running Work":
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite model-selection
+```
+
+`scripts/e2e/model-selection-setup.mjs` starts two OpenAI-compatible stand-in servers (`model-selection-stubs.mjs`, ports `E2E_PRIMARY_MODEL_PORT` 4388 and `E2E_PRIVATE_MODEL_PORT` 4389). Each keeps the method, path and model name of every request, never a header or a body. The first is registered with the platform's default model; the setup also makes two people, a group and an ontology of business terms shared with everyone.
+
+| Step | Asserted |
+|---|---|
+| An administrator adds the second server in the interface | The test of the provider only reads the list of models |
+| Adds two models, tests them, switches them on | Three checks each, at the second server with the name at the provider; a model is added switched off |
+| Shares one with a group, through the API (the web app has no Share dialog for a model) | The card says "Some people" for it and "Admins only" for the other |
+| A person of the group chooses it in the plus menu and asks, also on a phone (bottom sheet) | Only the second server is asked, with that model's name; the answer names the model; the other model is not offered |
+| The grant is removed with the chat open, and they ask again | Only the first server is asked, with the default model's name; the screen says the model is no longer available; the model choice is gone |
+| A person with one model | No "Model" row in the plus menu and no model name in the box |
+
+At the end the runner prints every address the API connected to and fails on any other than PostgreSQL, the S3 stand-in and the two servers, or if one of the two was never used (`E2E_CONTACTED_FILE` of `api-outbound-guard.cjs`; Prisma's own engine connects outside Node.js and is not in the list). The API gets no provider from its environment, so nothing goes to a public address. Neo4j is stood in (`stub-neo4j.cjs`), also in CI: the journey looks at no graph. A person's choice of a model is not a measure of an answer: no real model answers.
+
+**CI:** the `model-selection-e2e` job, under the same condition as `excel-workbooks-e2e`.
 
 ### In the browser: business-first journey (#1237)
 
