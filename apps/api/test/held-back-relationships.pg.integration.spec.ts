@@ -1,7 +1,7 @@
 /**
  * #1345: a relationship whose check could not tell is in the graph, marked, and
  * joins no answer until a person accepts it, without a rebuild. Against a real
- * PostgreSQL and a real Neo4j. Opt-in (CI has no Neo4j for it):
+ * PostgreSQL and a real Neo4j. Opt-in; CI runs it in the job `model-integration`:
  *
  *   BUSINESS_IT_DATABASE=appdb GRAPH_NEO4J_URL=bolt://localhost:7687 GRAPH_NEO4J_PASSWORD=... \
  *     npx jest --config ./test/jest.config.js held-back-relationships.pg

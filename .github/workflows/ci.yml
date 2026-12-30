@@ -775,16 +775,19 @@ jobs:
       # The raw SQL that finds what refers to a concept, and the paged search,
       # against the whole business layer (#713); the seed's description hash and
       # the description refresh (#1139); and who may build an ontology,
-      # with simultaneous requests and a restart (#696). `migrate deploy` creates the database.
+      # with simultaneous requests and a restart (#696); and a relationship held back from
+      # answers until a person accepts it, with Neo4j (#1345). `migrate deploy` creates the database.
       - name: Run the business reads and ontology build specs
         if: matrix.part == 1
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|missing-attributes|business-seed-descriptions|ontology-build)\.pg'
+          npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|missing-attributes|business-seed-descriptions|ontology-build|held-back-relationships)\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/business_reads
           BUSINESS_IT_DATABASE: business_reads
+          GRAPH_NEO4J_URL: bolt://127.0.0.1:7687
+          GRAPH_NEO4J_PASSWORD: knecta-neo4j
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: '5432'
           POSTGRES_USER: postgres

@@ -1883,6 +1883,20 @@ Exit codes: 0 every check met, 1 a check missed, 2 not run or not cleaned up, 13
 
 It is **not run in CI**: it is too slow at the size of the epic. The pure parts are in `scripts/lib/semantic-context-scale.mjs`, tested by `npm run test:scripts`, which CI runs.
 
+### Held-back relationships
+
+`apps/api/test/held-back-relationships.pg.integration.spec.ts` (#1345) runs on a real PostgreSQL and a real Neo4j. It proves that a relationship whose check was inconclusive is in the graph with the mark `heldBack`, that no join path uses it until a person accepts it (an accepted status without a person's decision is not enough), that rejecting it takes it out again, and that two join path resolvers see each decision without a rebuild of the graph.
+
+It runs only when `BUSINESS_IT_DATABASE` names a database with the migrations applied, on the server of the `POSTGRES_*` variables, and `GRAPH_NEO4J_URL` is set (`GRAPH_NEO4J_USER` defaults to `neo4j`). It deletes what it creates, in both databases.
+
+```bash
+cd apps/api
+BUSINESS_IT_DATABASE=appdb GRAPH_NEO4J_URL=bolt://localhost:7687 GRAPH_NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js held-back-relationships.pg
+```
+
+CI runs it in the full run (job `model-integration`, step "Run the business reads and ontology build specs"). The normal test run skips it.
+
 ## Business-First Safety Net (epic #1226)
 
 `apps/api/src/data-agent/agent/__tests__/business-first-unchanged*.spec.ts` (BF.0, #1227) record what the Data Agent does for an ontology with a semantic model: every prompt in full, every structured-output schema, the order of the model calls, the warehouse statements, the context pack, `cannotAnswer`, the final text, the message metadata and the streamed events, with scripted model replies, a fixed clock and no network, with the default settings and with `dataAgent.guards.conceptCoverage.enabled` off. `.rich.spec.ts` adds every optional prompt section (value-index matches, a verified example, preferences, business terms, embedding hits), follow-up turns, an SQL repair, a verifier revision, a streamed structured call and the router and planner schemas as Anthropic is sent them. The snapshots were written by the code before the epic, and **no issue of epic #1226 may write them again**: a failure means the change reached an ontology with a semantic model, so fix the code. Metadata, pack and settings are compared over the keys that existed then, listed by name in `business-first-unchanged.fixture.ts`; a key added later does not fail. Run them with `cd apps/api && npx jest --config ./test/jest.config.js business-first-unchanged --ci` (`--ci` writes no new snapshot).
