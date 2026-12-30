@@ -1152,7 +1152,7 @@ The lists and details of connections, semantic models and ontologies, and the an
 "access": { "level": "owner", "owner": { "id": "uuid", "displayName": "Ana Torres" }, "shared": "some" }
 ```
 
-`shared` (`private`, `some` or `everyone`) is there only for level `owner`. While the routes of connections and semantic models do not check access yet, such an item you have no access to is still returned, without `access`.
+`shared` (`private`, `some` or `everyone`) is there only for level `owner`. A connection you have no access to is not returned. While the routes of semantic models do not check access yet, a semantic model you have no access to is still returned, without `access`.
 
 ### Allowlist
 
@@ -1806,9 +1806,26 @@ The database connections API allows users to store and manage connection configu
 - Snowflake
 - Amazon S3 (`s3`) and Azure Blob Storage (`azure_blob`) data lakes ([`docs/specs/CLOUD-STORAGE-CONNECTIONS.md`](specs/CLOUD-STORAGE-CONNECTIONS.md))
 
+#### Access to a connection
+
+Each route needs its role permission and a level on the connection: `use`, or owner. A connection has no `edit` level. Administrators are owners of every connection. Rules: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md#6-connections-catalog-discovery-and-data-imports).
+
+| Route | Level |
+|---|---|
+| `GET /connections` | Lists only those you can use |
+| `GET /connections/:id`, the four discovery routes | `use` |
+| `PATCH`, `DELETE /connections/:id`, `POST /connections/:id/test` | `owner` |
+| `POST /connections`, `POST /connections/test` | No item yet: administrators only |
+
+A connection you have no access to is 404, as an unknown id. With `use` on a route that needs `owner`, the answer is 403 `ACCESS_LEVEL_REQUIRED`.
+
+**Fields.** Owners and administrators get every field below (never the password). With `use`, only `id`, `name`, `description`, `dbType`, `databaseName`, `capabilities` and `access`. The connection a data import made signs in to Knecta's own storage: its owner, unless an administrator, gets the `use` fields and `hasCredential`, `lastTestedAt`, `lastTestResult`, `createdAt`, `updatedAt` and `createdByUserId`, never its host, port, user name, options or test message.
+
+**Settings.** Every field but `name` and `description` is a setting. A setting sent with its stored value is no change; a `password` is always one. Only administrators create connections, test unsaved settings or change settings; anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`. An owner who is not an administrator can still change the name and description, test, share and delete.
+
 #### GET /connections
 
-**Requires:** `connections:read` permission - List database connections.
+**Requires:** `connections:read` permission - List the database connections you can use.
 
 **Query Parameters:**
 | Parameter | Type | Default | Description |
@@ -1872,7 +1889,7 @@ The database connections API allows users to store and manage connection configu
 | `createdAt` | string | Creation timestamp |
 | `updatedAt` | string | Last update timestamp |
 
-**Note:** Password field is never returned; `hasCredential` indicates if a password is stored. Access control is enforced through RBAC permissions.
+**Note:** Password field is never returned; `hasCredential` indicates if a password is stored. The example and the table show what an owner sees; [with `use`](#access-to-a-connection) fewer fields are returned. Each item also has `access`.
 
 Each connection, here and in `GET /connections/:id`, also has `capabilities: { "discovery": boolean }`: whether its databases, schemas, tables and columns can be listed. `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks` ([discovery is written and switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off), not verified on a workspace).
 
@@ -1880,7 +1897,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 #### GET /connections/:id
 
-**Requires:** `connections:read` permission - Get connection by ID.
+**Requires:** `connections:read` permission and level `use` - Get connection by ID. [With `use`](#access-to-a-connection) only some fields are returned.
 
 **Parameters:**
 - `id` (UUID) - Connection ID
@@ -1911,13 +1928,13 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 ```
 
 **Error Cases:**
-- 404 Not Found - Connection not found
+- 404 Not Found - Connection not found, or you have no access to it
 
 ---
 
 #### POST /connections
 
-**Requires:** `connections:write` permission - Create a new database connection.
+**Requires:** `connections:write` permission, administrators only - Create a new database connection. You are its owner, and it is private until you [share](#sharing) it.
 
 **Request Body:**
 ```json
@@ -2002,12 +2019,13 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 **Error Cases:**
 - 400 Bad Request - Invalid input (name too long, invalid dbType, missing required fields)
+- 403 `CONNECTION_CREATION_RESTRICTED` - You are not an administrator
 
 ---
 
 #### PATCH /connections/:id
 
-**Requires:** `connections:write` permission - Update an existing connection.
+**Requires:** `connections:write` permission and level `owner` - Update an existing connection. Changing a [setting](#access-to-a-connection) is for administrators.
 
 **Parameters:**
 - `id` (UUID) - Connection ID
@@ -2055,15 +2073,17 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 ```
 
 **Error Cases:**
-- 404 Not Found - Connection not found
-- 403 Forbidden - Insufficient permissions
+- 404 Not Found - Connection not found, or you have no access to it
+- 403 Forbidden - Insufficient permissions, or `ACCESS_LEVEL_REQUIRED` (you are not its owner)
+- 403 `CONNECTION_CREATION_RESTRICTED` - A setting would change and you may not change it: you are not an administrator. This is always so for the connection of a data import. Nothing is changed
 - 400 Bad Request - Invalid input
+- 400 `CONNECTION_PASSWORD_REQUIRED` - A person who is not an administrator changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password without sending `password`. Today only administrators can change settings, so this is reachable only once others may create connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382))
 
 ---
 
 #### DELETE /connections/:id
 
-**Requires:** `connections:delete` permission - Delete a connection.
+**Requires:** `connections:delete` permission and level `owner` - Delete a connection.
 
 **Parameters:**
 - `id` (UUID) - Connection ID
@@ -2071,26 +2091,29 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 **Response:** HTTP 204 No Content
 
 **Error Cases:**
-- 404 Not Found - Connection not found
+- 404 Not Found - Connection not found, or you have no access to it
+- 403 `ACCESS_LEVEL_REQUIRED` - You are not its owner
 - 409 Conflict `CONNECTION_IN_USE` - A semantic model uses the connection (through any of its sources, or a run on it), or a generation run without a model is still live and names it in its `selection` (counted in `details.activeRuns`); nothing is deleted:
 
 ```json
 {
   "code": "CONNECTION_IN_USE",
   "message": "...",
-  "details": { "semanticModels": [{ "id": "uuid", "name": "Sales" }], "activeRuns": 0 }
+  "details": { "semanticModels": [{ "id": "uuid", "name": "Sales" }], "hidden": 0, "activeRuns": 0 }
 }
 ```
 
+`details.semanticModels` names the models you have access to; `details.hidden` counts the others.
+
 Delete the listed semantic models first, or wait for the live run to end (or cancel it). Ended runs left over without a model are deleted with the connection.
 
-**Note:** Connections are system-level: access is by permission, not by owner. The stored credential is removed with the row.
+The stored credential is removed with the row.
 
 ---
 
 #### POST /connections/test
 
-**Requires:** `connections:test` permission - Test connection parameters without saving. Answers **201**, whether the test succeeds or fails.
+**Requires:** `connections:test` permission, administrators only (403 `CONNECTION_CREATION_RESTRICTED`) - Test connection parameters without saving. Answers **201**, whether the test succeeds or fails.
 
 **Request Body:**
 ```json
@@ -2140,7 +2163,7 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 
 #### POST /connections/:id/test
 
-**Requires:** `connections:test` permission - Test an existing saved connection. Answers **201**, whether the test succeeds or fails.
+**Requires:** `connections:test` permission and level `owner` - Test an existing saved connection. Answers **201**, whether the test succeeds or fails.
 
 **Parameters:**
 - `id` (UUID) - Connection ID
@@ -2175,8 +2198,10 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 - Updates `lastTestMessage` with result message
 
 **Error Cases:**
-- 404 Not Found - Connection not found
-- 403 Forbidden - Insufficient permissions
+- 404 Not Found - Connection not found, or you have no access to it
+- 403 Forbidden - Insufficient permissions, or `ACCESS_LEVEL_REQUIRED`
+
+The owner of the connection of a data import who is not an administrator gets, for a failed test, a message that asks them to tell an administrator.
 
 **Use Case:** Verify that stored connection still works or troubleshoot connection issues.
 
@@ -2189,6 +2214,7 @@ Browse and search the tables of every connection. Read-only: names, types, row e
 Common to all five routes:
 
 - **Requires** `connections:read` (403 without it). Not audited.
+- **Access:** only connections you can `use`. `/catalog/connections` lists those; every other route answers 404 for a `connectionId` you cannot use, as for an unknown id. With several ids, one such id refuses the whole request before anything is read, the memory cache included.
 - **Rate limit:** 120 requests per user per minute, over all catalog routes. Over it: 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`.
 - **Logs** hold ids, counts, reason codes and timings. The `q` of `/catalog/connections`, `/catalog/connections/:id/tree` and `/catalog/tables` is redacted from logged URLs.
 - PostgreSQL and Snowflake search and count on their own catalog ([how](specs/DATABASE-CONNECTIONS.md#how-a-search-is-run)). The Snowflake statements are not verified on a real account.
@@ -2197,7 +2223,7 @@ Common to all five routes:
 
 | Status and code | When |
 |---|---|
-| 404 | A named connection does not exist |
+| 404 | A named connection does not exist, or you have no access to it |
 | 404 `DATABASE_NOT_FOUND` | Tree, columns, tables or resolve: a named database does not exist, or the login may not read it. Tables and resolve: when none of the connections has it |
 | 422 `SOURCE_NOT_DISCOVERABLE` | A named connection's type cannot list tables (`details`: `connectionId`, `reason: "no_discovery"`, or `"unity_catalog_required"` for a Databricks workspace or catalog outside Unity Catalog) |
 | 503 `CATALOG_UNAVAILABLE` | Tree or columns: the source could not be read (`details.reason`: `permission_denied`, `discovery_failed`, `timeout` or `no_warehouse`) |
@@ -2416,7 +2442,7 @@ One level at a time (`connections:read`):
 | `GET /connections/:id/databases/:database/schemas/:schema/tables` | Tables and views of a schema |
 | `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` | Columns of a table |
 
-400 when the connection type has no discovery, 404 unknown connection. All four also answer 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: unity_catalog_required }`) and 503 `CATALOG_UNAVAILABLE` (`details.reason: no_warehouse`). Both are Databricks only, whose discovery is [switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off): today it gets the 400.
+All four need level `use` on the connection. 400 when the connection type has no discovery; 404 unknown connection or no access to it. On a [storage connection](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read), a database, schema or table name that leads outside what it reads is also 404. All four also answer 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: unity_catalog_required }`) and 503 `CATALOG_UNAVAILABLE` (`details.reason: no_warehouse`). Both are Databricks only, whose discovery is [switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off): today it gets the 400.
 
 A column has `isKeyEnforced: false` when it is in a primary key the engine does not enforce.
 
@@ -2428,15 +2454,22 @@ A column has `isKeyEnforced: false` when it is in a primary key the engine does 
 
 Upload a CSV or Excel file and turn it into queryable tables. Spec: [`docs/specs/DATA_IMPORT.md`](specs/DATA_IMPORT.md).
 
+**Access.** An import and its runs are visible to the person who created it and to administrators, on every route below. For anyone else the import or run is 404, as an unknown id, and the list leaves it out. There is no sharing of imports: others reach the data by a grant on the [connection](#database-connections) the import made, which belongs to the person who ran the first import run and is private.
+
+Fields of an import that depend on the caller:
+
+- `connectionId` and `connection` are `null` before the first run, and for a caller who has no access to the connection any more. `outputTables[].connectionId` is left out likewise.
+- `connection.options` (the storage options) is `null` unless the caller is an administrator.
+
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | POST | `/data-imports/upload` | `data_imports:write` | `multipart/form-data` with `file` (`.csv`, `.xlsx`, `.xls`, at most 100 MB) and optional `name`. Creates a `draft` import; 400 unsupported type, too large or no file. Once the file is stored the import is kept, also when the client leaves. A file that cannot be read, or not within 40 seconds, is still 201: `parseResult` is then `{ type, error, errorCode }` with `file_read_too_slow`, `file_too_complex`, `file_reader_stopped` or `file_unreadable`, and `POST /data-imports/runs` can run it without a preview |
-| GET | `/data-imports` | `data_imports:read` | Each item with `liveRun`. `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
+| GET | `/data-imports` | `data_imports:read` | Your own imports; an administrator gets all. Each item with `liveRun`. `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
 | GET | `/data-imports/:id` | `data_imports:read` | With `liveRun`: its live run, as `GET runs/:runId` returns it, or `null`; 404 unknown |
 | GET | `/data-imports/:id/preview` | `data_imports:read` | The parse result stored at upload; `null` while the file is still looked into |
 | POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, or `FILE_READ_TOO_SLOW` after 40 seconds |
 | PATCH | `/data-imports/:id` | `data_imports:write` | `{ name?, config? }`: CSV options and columns, or `sheets[]` |
-| DELETE | `/data-imports/:id` | `data_imports:delete` | 204 |
+| DELETE | `/data-imports/:id` | `data_imports:delete` | 204. Its connection goes too when you own it and no semantic model uses it; another person's connection stays |
 | GET | `/data-imports/:id/runs` | `data_imports:read` | Runs of an import, paged |
 | POST | `/data-imports/runs` | `data_imports:write` | `{ importId }`. 201 with the run, which starts at once in the background. 409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live (`details.runId`); 404 unknown import |
 | GET | `/data-imports/runs/:runId` | `data_imports:read` | The run; poll it to follow it; 404 |
@@ -2781,6 +2814,8 @@ Lists and details carry your [`access`](#access-in-lists-and-details) to each it
 Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4), the Ossie 0.3 export (SMQ.17) and import, import, export and validate (SMQ.15) and domains (SMQ.19).
 
 Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
+
+**Access to a connection you name.** Every way to name a connection needs level `use` on it, also one the model already reads: `selection`, `sourceMap`, `defaultSource`, `connectionId` and `datasetSource` in the routes of this section. Without it the answer is the 404 of an unknown connection, next to the `connections:read` permission (403). A `sourceKey` is not checked this way.
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
@@ -3227,7 +3262,7 @@ GET /api/semantic-models/6f1c.../suggestions/synonyms/b2a4...   (once ended)
 
 Catalog reads only: no model call, no row read, nothing written; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#add-a-dataset-from-a-table-sma3). Neither route is audited; each takes 60 requests per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`).
 
-Both read one source: `sourceKey` (a source of the model), or `connectionId` and `database` together (also needs `connections:read`; the model need not have them yet); with neither, the first source. Errors of this choice: 400 `UNKNOWN_SOURCE` (`details.keys`), 400 for `sourceKey` with `connectionId` or `database`, or one of those two alone; 403 without `connections:read`; 404 unknown connection; 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: no_discovery\|not_tested }`); 409 `MODEL_SOURCE_MISSING`.
+Both read one source: `sourceKey` (a source of the model), or `connectionId` and `database` together (also needs `connections:read` and `use` on the connection; the model need not have them yet); with neither, the first source. Errors of this choice: 400 `UNKNOWN_SOURCE` (`details.keys`), 400 for `sourceKey` with `connectionId` or `database`, or one of those two alone; 403 without `connections:read`; 404 unknown connection; 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: no_discovery\|not_tested }`); 409 `MODEL_SOURCE_MISSING`.
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
@@ -3699,6 +3734,8 @@ A draft holds what a person prepares before a semantic model is generated (#1340
 | PUT | `/semantic-models/drafts/:id/context` | Body `{ parts }`, the whole list, as for a model; no `If-Match`. A file still being read that the list does not name stays. 200; 400, 404 (`CONTEXT_FILE_NOT_FOUND`), 409 `CONTEXT_FILE_LIMIT`, 413, 503 `BULK_TIMEOUT` |
 | POST | `/semantic-models/drafts/:id/context/files` | As the [model's upload](#context-files), but the file joins the context at once and `staged` is refused. 202 `{ fileId, jobId, progress }`; 400, 404, 409 `CONTEXT_FILE_LIMIT`, 413, 422 `UNSUPPORTED_TYPE`, 429 |
 | GET, DELETE | `/semantic-models/drafts/:id/context/files/:fileId` | As for a model; 404 `CONTEXT_FILE_NOT_FOUND`. `DELETE` is 204 and stops a running read |
+
+**Connections you cannot use.** A draft answer leaves out the chosen connections that no longer exist or that you have no access to, with their tables, and counts them in `unavailableConnections`. Saving a draft does not refuse such a connection; a run from the draft answers 404 until it is taken out.
 
 **Starting a run** (`POST /semantic-models/runs` `{ draftId }`, sent alone, also needs `connections:read`): the draft's name, description, tables and context become the run's, and the draft is deleted with the start; a refused run leaves it. Besides the errors of a run: 400 `DRAFT_INCOMPLETE` (`details.missing`: `name`, `selection`), 404 `DRAFT_NOT_FOUND`, 409 `CONTEXT_FILE_READING`, 409 `DRAFT_CHANGED` (try again), 503 `BULK_TIMEOUT` (nothing was created).
 
@@ -7323,6 +7360,8 @@ The common codes; routes with their own codes list them in their sections.
 | `NO_OTHER_SIGN_IN_METHOD` | 409 | Password sign-in cannot be turned off: no single sign-on provider |
 | `WOULD_LOCK_OUT_SUPER_ADMIN` | 409 | Password sign-in cannot be turned off: the super administrator has no single sign-on identity |
 | `USE_SIGN_IN_METHOD_ROUTE` | 400 | A system-settings write tried to change `auth.password.enabled` |
+| `CONNECTION_CREATION_RESTRICTED` | 403 | Only an administrator creates a connection, tests unsaved settings or changes a setting ([access](#access-to-a-connection)) |
+| `CONNECTION_PASSWORD_REQUIRED` | 400 | The destination of a connection changes and its stored password is not sent again; not reachable until others than administrators may create connections |
 | `ACCESS_LEVEL_REQUIRED` | 403 | You can see the item, but the route needs a higher level; `details.required`, `details.level` (see [Sharing](#sharing)). Without any access the answer is 404, as for an unknown id |
 | `LEVEL_NOT_ALLOWED` | 422 | A connection cannot be shared with `edit` |
 | `SUBJECT_NOT_FOUND` | 422 | No group, or no active user, has the id to share with |

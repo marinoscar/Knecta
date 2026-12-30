@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API, on every route under `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), and the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)). **Not enforced yet:** connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378)) and semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379)): there the role permission alone decides. A person who lost access to an ontology can still make a public link to an old chat until [ACC.8](https://github.com/marinoscar/knecta/issues/1382). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), and the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)). **Not enforced yet:** semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379)): there the role permission alone decides, except that naming a connection needs access to it. A person who lost access to an ontology can still make a public link to an old chat until [ACC.8](https://github.com/marinoscar/knecta/issues/1382). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -183,7 +183,7 @@ The Data Agent has its own order: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, 
 - A declared `param` is in the path, right after the word of its type (`/ontologies/:id`), so the id of something else, such as a run, cannot be used. `AccessGuard` runs last and `PermissionsGuard` is there.
 - An `in-service` route reaches `assert`, `levelOf`, `levelsOf`, `where` or `sqlWhere`.
 - The twelve Share routes always declare, with the levels of [section 11](#11-share-api).
-- The areas still open are in a list `NOT_YET_ENFORCED`, apart from the Share routes: `connections`, `catalog`, `data-imports` (ACC.4) and `semantic-models` (ACC.5). ACC.6 took out `ontologies` and ACC.7 `data-agent`. The last of ACC.4 and ACC.5 removes the list. Never add to it.
+- The area still open is in a list `NOT_YET_ENFORCED`, apart from the Share routes: `semantic-models` (ACC.5). ACC.4 took out `connections`, `catalog` and `data-imports`, ACC.6 `ontologies` and ACC.7 `data-agent`. ACC.5 removes the list. Never add to it.
 - Only `access/` queries `access_grants`, and only the listed files use `systemActor()`.
 
 Routes that reach no item, or have a check of their own, are listed in the test as `NO_ITEM` and declare no `access`:
@@ -194,6 +194,8 @@ Routes that reach no item, or have a check of their own, are listed in the test 
 | `GET /ontologies/business/template` | A starter file with made-up examples |
 | `POST /semantic-models/context/measure` | Measures the text of the request |
 | `GET /data-agent/features` | The switches of the chat |
+| `POST /connections`, `POST /connections/test` | A new connection, not yet an item: `ConnectionCreationGuard` |
+| All routes under `data-imports` | A data import is not a shared item: its service keeps it to its creator and administrators ([section 6](#data-imports)) |
 | `GET /data-agent/chats`; `PATCH`, `DELETE /data-agent/chats/:id` | The caller's own chats |
 | Under `/data-agent/chats/:chatId/messages/:messageId`: `traces`, `stop`, `answer-now`, `feedback` | An answer of an own chat; they start no new work |
 | `POST`, `GET`, `DELETE /data-agent/chats/:id/share` | The public link of an own chat; public links are ACC.8 |
@@ -206,20 +208,68 @@ When the test fails, the design is wrong, not the test.
 
 ## 6. Connections, catalog, discovery and data imports
 
+Built (ACC.4). A connection has two levels in practice: `use` and owner (`edit` is not offered). Administrators are owners of every connection. A connection you have no access to answers the same 404 as an unknown id; one you can use but not change answers 403 `ACCESS_LEVEL_REQUIRED`. The role permission of the route is needed too.
+
 | Area | Level |
 |---|---|
 | `GET /api/connections` | Listed by `where` |
-| `GET /api/connections/:id` | `use`. With `use`, `host`, `port`, `username`, `options` and the last test message are left out: only name, type, database, description and capabilities |
-| `POST /api/connections`, `POST /api/connections/test` | Role `admin`, or `connections:write` while the switch allows it ([section 14](#14-switches)). Before ACC.8: administrators only |
+| `GET /api/connections/:id` | `use` |
+| `POST /api/connections`, `POST /api/connections/test` | Who may create connections ([below](#who-may-create-connections-and-change-settings)) |
 | `PATCH`, `DELETE`, `POST :id/test` | `owner` |
 | Discovery (`/api/connections/:id/databases...`) | `use` |
-| Catalog `connections`, `tree`, `tables`, `tables/resolve`, `tables/columns` | Listed by `where`; each `connectionId` in a query or body needs `use`. In `tables`, one id without access refuses the request with 404. `loadConnections` in `catalog.service.ts` is the one place |
+| Catalog `connections` | Listed by `where` |
+| Catalog `tree` | `use` |
+| Catalog `tables`, `tables/resolve`, `tables/columns` | Every `connectionId` needs `use`. One id without access refuses the whole request with 404, before anything is read, the memory cache included (`loadConnections` in `catalog.service.ts`) |
 
-- **Every way to name a connection goes through the same check**: `selection` of `POST /api/semantic-models/runs`, `connectionId` and `sourceMap` of imports and workbooks, `datasetSource` of the element routes and query tests. It is put in `semantic-models/sources/source-choice.ts` and `assertDiscoverable`, not in each caller. The sources a model already has are covered by [section 7](#the-connection-rule).
-- The catalog cache is per connection, not per person: check before reading it.
-- A refused connection leaks no name, count, table or timing difference.
-- Creating a connection makes the caller its owner.
-- **Data imports** are visible to their creator and administrators. An import is not one of the three shared items and has no grants: its routes declare `access: 'in-service'`. The connection a new import makes is owned by the person who ran the import and is private; others reach the data by a grant on that connection. Contributors keep uploading files (`data_imports:write`), whoever may create connections.
+A refused connection gives no name, count or table. The catalog cache is per connection, not per person, so access is checked before it is read. Creating a connection makes the caller its owner, and it is private.
+
+### What a connection shows
+
+`apps/api/src/connections/connection-view.ts` holds the lists. A field that is not listed is left out, so a new column is hidden until someone adds it.
+
+| Who | Fields |
+|---|---|
+| `use` | `id`, `name`, `description`, `dbType`, `databaseName`, `capabilities`, `access` |
+| Owner, and administrators | Everything a connection has, never the password |
+| Owner of the connection of a data import, unless an administrator | The `use` fields and `hasCredential`, `lastTestedAt`, `lastTestResult`, `createdAt`, `updatedAt`, `createdByUserId` |
+
+The connection a data import makes signs in to Knecta's own storage, so its host, account, options and test message are shown to administrators only. When its owner tests it and the test fails, the message is replaced by one that asks them to tell an administrator.
+
+`apps/api/src/connections/connection-settings.ts` tells an import's connection: an import or one of its tables names it, or, when it outlived its import, its folder is under `data-imports/` or it signs in with the access key of Knecta's storage.
+
+### Who may create connections and change settings
+
+The settings of a connection are every field but `name` and `description`. A value sent equal to the stored one is no change; a password is always a change.
+
+| Action | Who |
+|---|---|
+| Create a connection, test unsaved settings | Administrators (ACC.8 adds the switch of [section 14](#14-switches)) |
+| Change the settings of a connection | Its owner who may also create connections: today administrators |
+| Change the settings of a data import's connection | Administrators only, with or without the switch |
+| Change `name` or `description`, test, delete, share | The owner |
+
+Anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`.
+
+A stored password belongs to the address it was given for. A person who is no administrator and changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password must send the password again, else 400 `CONNECTION_PASSWORD_REQUIRED`. Today only administrators can change settings, so this answer is reachable only once others may create connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382)).
+
+What a storage connection with a `pathPrefix` can read is in [CLOUD-STORAGE-CONNECTIONS](CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read).
+
+### Naming a connection
+
+Every way to name a connection needs `use` on it, also a connection the semantic model already reads: `selection` of `POST /api/semantic-models/runs` (also a run from a draft), `sourceMap` and `defaultSource` of imports and workbooks, `connectionId` of a regeneration, `tables/available` and `elements/from-table`, and `datasetSource` of the element routes and the dataset query routes. Without access the answer is the 404 of an unknown connection. One helper, `SemanticModelsService.connectionsToUse`, checks it for all of them. Naming a source by `sourceKey` is not checked here: the sources a model already has are covered by [section 7](#the-connection-rule) (ACC.5).
+
+- A [draft](SEMANTIC-MODELS.md#drafts-of-the-wizard) leaves the connections the person can no longer use, and their tables, out of its answers and says how many in `unavailableConnections`. They stay stored. A run from such a draft answers 404 until they are taken out.
+- `409 CONNECTION_IN_USE` names only the semantic models the caller reaches in `details.semanticModels` and counts the others in `details.hidden`.
+
+### Data imports
+
+A data import, its preview and its runs are visible to the person who created it and to administrators. It is not one of the three shared items and has no grants; anyone else gets the 404 of an unknown id. Contributors keep uploading files (`data_imports:write`), whoever may create connections.
+
+- The connection a new import makes is owned by the person who ran the import and is private. Others reach the data by a grant on that connection.
+- An import answers `connectionId` and `connection` as `null` to someone who no longer reaches its connection, and leaves those ids out of `outputTables`. `connection.options` is `null` except for administrators.
+- Deleting an import deletes its connection too when the caller owns it and nothing uses it. Another person's connection stays.
+
+Access is read from PostgreSQL on each request and never cached between requests, so a change applies at once on every API server.
 
 ## 7. Semantic models
 
@@ -325,7 +375,7 @@ Built (ACC.3). The same routes for `/api/connections/:id/access`, `/api/semantic
 - `owner` is `{ id, displayName }` or null; `everyone` is null, `use` or `edit`; `everyoneGrantId` is the id to delete to stop sharing with everyone. `grants` holds people and groups only, oldest first: `{ id, subject: { kind, id, name, detail }, level, grantedBy, createdAt }`.
 - `canShare` is true for level `owner` with the write permission of the item.
 - A write holds a lock on the row of the item in one transaction and reads the right to share again under it. An item in status `deleting` refuses writes with its usual 409 (a connection has no such status).
-- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`. The answers of the writes that return the item carry it too. Until ACC.4 and ACC.5, a connection or a semantic model can be returned to a person without access to it, and then has no `access`.
+- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`. The answers of the writes that return the item carry it too. A connection is returned only to a person who reaches it. Until ACC.5, a semantic model can be returned to a person without access to it, and then has no `access`.
 
 ```json
 {
@@ -446,7 +496,8 @@ A fresh installation has no grants, so new items are private.
 - A Contributor who edited, tested or deleted a connection made by someone else can no longer do it.
 - A semantic model or an ontology made by someone else can still be changed, but only its owner or an administrator deletes it.
 - A data import is visible to its creator and administrators only. The connections of existing imports stay usable by everyone, as all existing connections do.
-- Only administrators create connections, unless the switch is on.
+- Only administrators create connections and change their settings, unless the switch of ACC.8 is on. The connection of a data import is changed by administrators only.
+- A person with "Can use" on a connection no longer sees its host, port, user name, options or test results.
 
 And one thing is added: Viewers can ask questions. Release notes say all of this.
 
@@ -464,7 +515,7 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 | [ACC.1 #1375](https://github.com/marinoscar/knecta/issues/1375) | This spec, tables, owner columns, upgrade | Tables and owner columns. Nothing is enforced |
 | [ACC.2 #1376](https://github.com/marinoscar/knecta/issues/1376) | Groups API | Built: the groups routes and `GET /api/access/subjects` |
 | [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | Built |
-| [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | No |
+| [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | Built: connections, catalog, discovery, data imports, and naming a connection in a semantic model route |
 | [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | No |
 | [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | Built: every route under `/api/ontologies` |
 | [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | Built |

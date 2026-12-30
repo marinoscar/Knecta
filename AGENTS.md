@@ -515,13 +515,14 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `PATCH /api/storage/objects/:id/metadata` - Update metadata
 
 ### Database Connections
+Each route also needs a level on the connection (`use`, or `owner`; administrators own all): none is 404 as an unknown id, too low is 403 `ACCESS_LEVEL_REQUIRED`; the list is filtered. With `use` only `id`, `name`, `description`, `dbType`, `databaseName`, `capabilities`, `access`; the connection of a data import shows its host, account and options to administrators only. A new connection is private. Every way to name a connection in a semantic model route needs `use` on it (404) (`docs/specs/ACCESS-CONTROL.md` §6).
 - `GET /api/connections` - List connections (paginated)
 - `GET /api/connections/:id` - Get connection by ID (list and get carry `capabilities.discovery`)
-- `POST /api/connections` - Create new connection
-- `PATCH /api/connections/:id` - Update connection (`null` clears `databaseName`, `description` or `username`)
-- `DELETE /api/connections/:id` - Delete connection (409 `CONNECTION_IN_USE` with `details.semanticModels` while a semantic model or a live run uses it)
-- `POST /api/connections/test` - Test new connection params
-- `POST /api/connections/:id/test` - Test existing connection
+- `POST /api/connections` - Create new connection (administrators only: 403 `CONNECTION_CREATION_RESTRICTED`)
+- `PATCH /api/connections/:id` - Update connection (`owner`; `null` clears `databaseName`, `description` or `username`; changing any field but `name` and `description` is for administrators: 403 `CONNECTION_CREATION_RESTRICTED`; 400 `CONNECTION_PASSWORD_REQUIRED` for another destination without the password, reachable only once others may create connections, ACC.8)
+- `DELETE /api/connections/:id` - Delete connection (`owner`; 409 `CONNECTION_IN_USE` with `details.semanticModels` (those the caller reaches) and `hidden` while a semantic model or a live run uses it)
+- `POST /api/connections/test` - Test new connection params (administrators only, as create)
+- `POST /api/connections/:id/test` - Test existing connection (`owner`)
 
 ### Semantic Models
 - `GET /api/semantic-models` - List semantic models (paginated; each with `sources`; `?connectionId=` matches any source; list and detail carry `deletion`, set only in status `deleting`)
@@ -547,7 +548,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/semantic-models/:id/context/files?staged=true|false` - Upload a file as context and read it in the background (#1337; `semantic_models:write`; multipart `file`: PDF up to `semanticModel.context.files.maxPdfMb`, or `.md .txt .csv .yaml .yml .json .sql` up to 20 MB, type by content; 202 `{ fileId, jobId, progress }`; 400, 404, 409 `CONTEXT_FILE_LIMIT` (50 files, `details.maxFiles`), `SEMANTIC_MODEL_DELETING`, 413 (`details.maxMb`), 422 `UNSUPPORTED_TYPE`; 60 per user per minute (429); Knecta keeps the text, not the file; default: the file joins the context when read (model version +1, `semantic_model.context_file_added`); `staged=true`: only when a `PUT` names it, deleted after 24 hours if not saved; job type `context_file`, last step `split_sections`; `docs/specs/SEMANTIC-MODELS.md`, "Context files")
 - `GET /api/semantic-models/:id/context/files/:fileId` - How the reading went: `{ fileId, jobId, staged, kind: file|sql, fileName, mime, bytes, pages, pagesRead, pagesWithoutText, chars, words, readStatus, readCode, progress }` (`semantic_models:read`; codes `NO_TEXT`, `ENCRYPTED`, `TOO_LARGE`, `TOO_MANY_PAGES`, `READ_TOO_SLOW`, `READER_STOPPED`, `UNSUPPORTED_TYPE`, `NOT_TEXT`; 404 `CONTEXT_FILE_NOT_FOUND`, also for another person's unsaved file)
 - `DELETE /api/semantic-models/:id/context/files/:fileId` - Remove it (`semantic_models:write`; 204; a running read is cancelled; a file of the context raises the model version, audited `semantic_model.context_file_removed`; 404, 409 `SEMANTIC_MODEL_DELETING`, 503 `BULK_TIMEOUT`)
-- `GET|POST /api/semantic-models/drafts` - Your drafts of new models (`{ items, max }`), or create one `{ name?, description?, step?, connectionIds?, selection?, fromRunId? }` (#1340; `semantic_models:generate`, own drafts only; `fromRunId`, also `semantic_models:read`, copies a failed or cancelled run; 201; 400 `CONNECTION_NOT_CHOSEN`, 404, 409 `DRAFT_LIMIT` (10, `details.oldest`), `RUN_NOT_RETRYABLE`, 422 `SELECTION_TOO_LARGE`, 503 `BULK_TIMEOUT`; deleted 7 days after its last change; not audited; `docs/specs/SEMANTIC-MODELS.md`, "Drafts of the wizard")
+- `GET|POST /api/semantic-models/drafts` - Your drafts of new models (`{ items, max }`), or create one `{ name?, description?, step?, connectionIds?, selection?, fromRunId? }` (#1340; `semantic_models:generate`, own drafts only; `fromRunId`, also `semantic_models:read`, copies a failed or cancelled run; 201; 400 `CONNECTION_NOT_CHOSEN`, 404, 409 `DRAFT_LIMIT` (10, `details.oldest`), `RUN_NOT_RETRYABLE`, 422 `SELECTION_TOO_LARGE`, 503 `BULK_TIMEOUT`; deleted 7 days after its last change; connections the person cannot use are left out with their tables and counted in `unavailableConnections`, and a run from such a draft is 404; not audited; `docs/specs/SEMANTIC-MODELS.md`, "Drafts of the wizard")
 - `GET|PATCH|DELETE /api/semantic-models/drafts/:id` - Read, change (last write wins; 400 `CONNECTION_NOT_CHOSEN`, 422 `SELECTION_TOO_LARGE`) or delete (204; 503 `BULK_TIMEOUT`) a draft (404 `DRAFT_NOT_FOUND`, also another person's)
 - `GET|PUT /api/semantic-models/drafts/:id/context` - As a model's context, without a version or `If-Match`; parts also carry `progress` (404 `DRAFT_NOT_FOUND`, `CONTEXT_FILE_NOT_FOUND`; 409 `CONTEXT_FILE_LIMIT`; 413; 503 `BULK_TIMEOUT`)
 - `POST /api/semantic-models/drafts/:id/context/files`, `GET|DELETE .../files/:fileId` - As the model's file routes; the file joins at once and `staged` is 400
@@ -685,13 +686,13 @@ Check-up of an ontology against its warehouse, semantic model, business ontology
 - `DELETE /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Remove it (`ontologies:write`; 204)
 
 ### Schema Discovery
-- `GET /api/connections/:id/databases` - List databases (the four discovery routes: 400 for a type without discovery, Databricks included while switched off; 422 `SOURCE_NOT_DISCOVERABLE` `unity_catalog_required`, 503 `CATALOG_UNAVAILABLE` `no_warehouse`)
+- `GET /api/connections/:id/databases` - List databases (the four discovery routes need `use`, and a name that leads outside a storage connection is 404; also 400 for a type without discovery, Databricks included while switched off; 422 `SOURCE_NOT_DISCOVERABLE` `unity_catalog_required`, 503 `CATALOG_UNAVAILABLE` `no_warehouse`)
 - `GET /api/connections/:id/databases/:db/schemas` - List schemas
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables` - List tables
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables/:table/columns` - List columns
 
 ### Catalog
-Browse and search the tables of all connections (`connections:read`; read-only, never a data value; 120 per user per minute, 429; not audited; answers in memory 5 minutes, nothing of a catalog in PostgreSQL). PostgreSQL and Snowflake run the search and the counts on their own catalog (#1342; Snowflake not verified on a real account). A type without discovery is 422 `SOURCE_NOT_DISCOVERABLE` (Databricks discovery is written, switched off and not verified on a workspace; its reads answer 503 `no_warehouse` and 422 `unity_catalog_required`). Spec: `docs/specs/DATABASE-CONNECTIONS.md`, "Catalog".
+Browse and search the tables of the connections you can use (`connections:read`; an unreachable `connectionId` is 404 before anything is read; read-only, never a data value; 120 per user per minute, 429; not audited; answers in memory 5 minutes, nothing of a catalog in PostgreSQL). PostgreSQL and Snowflake run the search and the counts on their own catalog (#1342; Snowflake not verified on a real account). A type without discovery is 422 `SOURCE_NOT_DISCOVERABLE` (Databricks discovery is written, switched off and not verified on a workspace; its reads answer 503 `no_warehouse` and 422 `unity_catalog_required`). Spec: `docs/specs/DATABASE-CONNECTIONS.md`, "Catalog".
 - `GET /api/catalog/connections?q=&kind=warehouse|files` - Connections, with `capabilities.discovery`; reads no data source
 - `GET /api/catalog/connections/:id/tree?database=&q=&page=&pageSize=&refresh=` - One page (50, at most 100) of every database the login can read, the saved one with `default: true` (`listing` `{ status: complete|saved_only, reason? }`: the saved one alone when they cannot be listed), or of the schemas of one, saved or not, with `tableCount` (null with `reason`, also `no_warehouse`): `{ items, total, page, pageSize, totalPages }`; `databases` and `schemas` repeat `items`, deprecated; `q` is text in the name, never logged (404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE`)
 - `GET /api/catalog/tables?connectionIds=&database=&schema=&q=&type=&sort=name|rows&page=&pageSize=&refresh=` - One paged list over at most 20 connections; needs `q`, `database` or `schema`; `q` matches table, schema and database names; without `database` a Snowflake connection is searched in every database, another in the saved one (every one when none is saved), with it in any the login can read (404 `DATABASE_NOT_FOUND` when no connection has it). `{ items, total, totalIsExact, page, pageSize, totalPages, hasMore, partial, scope }`: `total` and `totalPages` null while not known; `partial` reasons `timeout|permission_denied|no_warehouse|unity_catalog_required|discovery_failed|too_many_matches`; `scope` `[{ connectionId, searched: account|database|saved_database }]`; 50 per page, at most 100; 15 s for the search
@@ -755,13 +756,14 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 - `DELETE /api/data-agent/preferences` - Clear all preferences
 
 ### Data Imports
+An import and its runs are visible to its creator and administrators only (otherwise 404); no grants. Its `connectionId` and `connection` are null for a caller without access to the connection, `connection.options` for anyone but an administrator.
 - `POST /api/data-imports/upload` - Upload CSV/Excel file (kept once stored, also when the client leaves; a file not read within 40 seconds, or not at all, is still 201 with `parseResult.errorCode`) (each file is read in a process of its own with a memory limit; `docs/specs/DATA_IMPORT.md`)
 - `GET /api/data-imports` - List imports (paginated; each with `liveRun`; every import response has `plannedTables`, the tables a run would make, with their final names, or null while the sheets are not known)
 - `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its live run as the run route returns it, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result
 - `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, `FILE_READ_TOO_SLOW` after 40 seconds)
 - `PATCH /api/data-imports/:id` - Update import config
-- `DELETE /api/data-imports/:id` - Delete import
+- `DELETE /api/data-imports/:id` - Delete import (its connection too, when the caller owns it and nothing uses it)
 - `POST /api/data-imports/runs` - Create an import run and start it in the background (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live; the old tables, connection and files stay until the new run ends well)
 - `GET /api/data-imports/:id/runs` - List runs for import
 - `GET /api/data-imports/runs/:runId` - Get run status (`progress`: job view with steps `parsing|converting|uploading|connecting`, `rowsDone` and `sheetsWithoutData`; `phase`, `tablesDone`, `tablesTotal`, `code` deprecated)
@@ -895,7 +897,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `roles` / `permissions` / `role_permissions` - RBAC
 - `user_groups` - Groups of users that items are shared with (name unique without case; `docs/specs/ACCESS-CONTROL.md`)
 - `user_group_members` - Members of a group (cascade with the group and the user)
-- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). So far the Share API, the `/api/ontologies` routes, the Data Agent, MCP, home and jobs check it (epic #1372)
+- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). So far the Share API, the connection, catalog and discovery routes, naming a connection, the `/api/ontologies` routes, the Data Agent, MCP, home and jobs check it (epic #1372); data imports are checked by creator
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)

@@ -110,26 +110,17 @@ The feature follows a clean layered architecture with complete separation of con
 - **Migrations**: Auto-generated migration files
 - **Seed**: RBAC permissions seeded via `prisma/seed.ts`
 
-### System-Level Resource Access
+### Access per Connection
 
-Connections are system-level shared resources accessible to all authorized users. Access is controlled by RBAC permissions, not ownership filtering:
+A connection has an owner and is private when it is made. The owner shares it with a person, a group or everyone at level `use`; there is no `edit` level. Administrators are owners of every connection. The role permission (`connections:read`, `connections:write` and so on) is needed as well. Rules: [ACCESS-CONTROL section 6](ACCESS-CONTROL.md#6-connections-catalog-discovery-and-data-imports).
 
-```typescript
-// Service layer returns all connections (no ownership filtering)
-async list(query: ConnectionQueryDto, userId: string) {
-  const where: any = {
-    // No ownerId filter - all connections visible to authorized users
-  };
-  // ...
-}
-```
+- **`use`:** read it, list its databases, schemas, tables and columns, search it in the catalog and build semantic models on it. Only its name, type, database, description and capabilities are shown.
+- **Owner:** also change, delete, test and share it, and see all its fields but the password.
+- **No access:** 404, as an unknown id. A level too low is 403 `ACCESS_LEVEL_REQUIRED`.
+- **New connections and settings:** only administrators create a connection, test unsaved settings or change settings (403 `CONNECTION_CREATION_RESTRICTED`; [who](ACCESS-CONTROL.md#who-may-create-connections-and-change-settings)).
+- **Connections of data imports:** their host, account, options and test message are shown to administrators only, and only administrators change their settings.
 
-- **Create**: `createdByUserId` set to authenticated user ID (for audit tracking only)
-- **Read**: All authorized users can see all connections (no ownership filter)
-- **Update/Delete**: All authorized users can modify/delete any connection (RBAC-controlled)
-- **Test**: All authorized users can test any connection
-
-Access control is enforced through RBAC permissions (`connections:read`, `connections:write`, etc.), not ownership checks.
+Access is read from PostgreSQL on each request, so a change applies at once on every API server. This is not row-level security: whoever may use a connection reaches what its login can read.
 
 ---
 
@@ -263,7 +254,7 @@ GET /api/connections
 - `sortBy` (enum, default: 'createdAt') - Sort field (name, dbType, createdAt, lastTestedAt)
 - `sortOrder` (enum, default: 'desc') - Sort direction (asc, desc)
 
-**Permission:** `connections:read`
+**Permission:** `connections:read`. Only the connections you have access to are listed; with `use`, [fewer fields](#access-per-connection) than below.
 
 **Response (200):**
 ```json
@@ -319,11 +310,11 @@ GET /api/connections/:id
 **Parameters:**
 - `id` (UUID, path) - Connection ID
 
-**Permission:** `connections:read`
+**Permission:** `connections:read` and level `use`
 
 **Response (200):** Single connection object (same structure as list items)
 
-**Response (404):** Connection not found
+**Response (404):** Connection not found, or you have no access to it
 
 ---
 
@@ -333,7 +324,7 @@ GET /api/connections/:id
 POST /api/connections
 ```
 
-**Permission:** `connections:write`
+**Permission:** `connections:write`, administrators only (403 `CONNECTION_CREATION_RESTRICTED`). The caller is the owner.
 
 **Request Body:**
 ```json
@@ -379,7 +370,7 @@ POST /api/connections
 PATCH /api/connections/:id
 ```
 
-**Permission:** `connections:write`
+**Permission:** `connections:write` and level `owner`. Changing a setting (every field but `name` and `description`) is for administrators: 403 `CONNECTION_CREATION_RESTRICTED`, nothing changed. 400 `CONNECTION_PASSWORD_REQUIRED` when a person who is not an administrator changes where Knecta connects without sending the password again; not reachable until others may create connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382)).
 
 **Request Body:** Partial update (all fields optional)
 ```json
@@ -415,7 +406,7 @@ PATCH /api/connections/:id
 DELETE /api/connections/:id
 ```
 
-**Permission:** `connections:delete`
+**Permission:** `connections:delete` and level `owner`
 
 **Response (204):** No content (success)
 
@@ -427,9 +418,11 @@ DELETE /api/connections/:id
 {
   "code": "CONNECTION_IN_USE",
   "message": "...",
-  "details": { "semanticModels": [{ "id": "uuid", "name": "Sales" }], "activeRuns": 0 }
+  "details": { "semanticModels": [{ "id": "uuid", "name": "Sales" }], "hidden": 0, "activeRuns": 0 }
 }
 ```
+
+`semanticModels` names the models you have access to; `hidden` counts the others.
 
 Delete those semantic models first, or wait for the live run to end (or cancel it). The web app lists the models in a "Connection not deleted" dialog. Ended runs left over without a model (deleting a model keeps its runs) are deleted with the connection, in the same transaction. The database enforces the same rule: the foreign keys from `semantic_models` and `semantic_model_runs` to `data_connections` are `ON DELETE RESTRICT`.
 
@@ -443,7 +436,7 @@ Delete those semantic models first, or wait for the live run to end (or cancel i
 POST /api/connections/test
 ```
 
-**Permission:** `connections:test`
+**Permission:** `connections:test`, administrators only (403 `CONNECTION_CREATION_RESTRICTED`)
 
 **Request Body:** Same as create, but not saved
 ```json
@@ -480,7 +473,7 @@ A successful PostgreSQL test (this route and `POST /api/connections/:id/test`) a
 POST /api/connections/:id/test
 ```
 
-**Permission:** `connections:test`
+**Permission:** `connections:test` and level `owner`
 
 **Response (201):** Same test result format as above
 
@@ -597,6 +590,8 @@ private mapConnection(connection: any) {
 ```
 
 Frontend receives `hasCredential: true/false` to show UI indicators without exposing secrets.
+
+Which of the other fields a caller receives depends on their access: `connection-view.ts` lists them ([Access per Connection](#access-per-connection)).
 
 ### Transport Security
 
@@ -762,7 +757,7 @@ export const PERMISSIONS = {
 | **Contributor** | ✅ | ✅ | ✅ | ✅ |
 | **Viewer** | ✅ | ❌ | ❌ | ❌ |
 
-**Note:** Viewers can list and read connections (credentials are never returned) but not change, delete or test them (`apps/api/prisma/seed.ts`). All authorized users can see and manage all connections - access is controlled by RBAC permissions, not ownership.
+**Note:** Viewers can list and read connections shared with them (credentials are never returned) but not change, delete or test them (`apps/api/prisma/seed.ts`). A permission is not enough by itself: each route also needs [access to the connection](#access-per-connection).
 
 ### Controller Usage
 
@@ -1041,7 +1036,7 @@ Then, in one change:
 
 ## Catalog
 
-`/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value, and writes nothing of a catalog to Knecta's database.
+`/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of the connections the caller can use. One `connectionId` they cannot use answers 404 before anything is read, the memory cache included. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value, and writes nothing of a catalog to Knecta's database.
 
 ![The New semantic model wizard showing the tables of one database by schema](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
 *The catalog as the New semantic model wizard shows it.*
