@@ -70,6 +70,9 @@ const LEVELS: Record<string, Level> = {
      GET /business/excel/jobs/:jobId
      GET /business/excel/jobs/:jobId/file
      POST /business/excel/jobs/:jobId/cancel
+     GET /business/document/jobs/latest
+     GET /business/document/jobs/:jobId
+     POST /business/document/jobs/:jobId/cancel
      POST /business/excel/export
      GET /business/export
      GET /business/hierarchy
@@ -134,6 +137,8 @@ const LEVELS: Record<string, Level> = {
      POST /business/domains/suggest
      POST /business/excel/check
      POST /business/excel/import
+     POST /business/document/check
+     POST /business/document/import
      PUT /business/history/:version/pin
      DELETE /business/history/:version/pin
      POST /business/history/:version/elements/:lineageId/restore

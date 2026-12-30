@@ -15,9 +15,11 @@ import { excelExportWork, WorkbookTemplate, type ExcelExportContent } from '../.
 import { ExcelJobsService } from '../../../excel-jobs/excel-jobs.service';
 import { ExcelRateLimit } from '../../../excel-jobs/excel-rate-limit';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { SemanticModelSourcesService } from '../../../semantic-models/sources/semantic-model-sources.service';
 import { assertNotDeleting, lockUnlessDeleting } from '../../deletion/deletion-guard';
 import { BusinessOntologyReadService, fileStem } from '../business-ontology-read.service';
-import { ontologyTemplate, ontologyWorkbook } from './ontology-workbook';
+import { hereModel, type MaySeeSemanticModel } from '../here-model';
+import { ontologyTemplate, ontologyWorkbook, type OntologyWorkbookInput } from './ontology-workbook';
 
 export const ONTOLOGY_TEMPLATE_FILE_NAME = 'knecta-ontology-template.xlsx';
 
@@ -34,6 +36,7 @@ export class OntologyExcelService {
     private readonly jobs: ExcelJobsService,
     private readonly workbooks: WorkbookProcess,
     private readonly reader: BusinessOntologyReadService,
+    private readonly sources: SemanticModelSourcesService,
   ) {}
 
   template(): Promise<ExcelJobFile> {
@@ -41,7 +44,7 @@ export class OntologyExcelService {
   }
 
   /** Starts the export in the background: 404, 409 `BUSINESS_MODEL_EMPTY`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`, 429. */
-  async export(ontologyId: string, userId: string) {
+  async export(ontologyId: string, userId: string, maySeeSemanticModel: MaySeeSemanticModel) {
     await this.exports.assert(userId);
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
     if (!ontology) throw itemNotFound('ontology', ontologyId);
@@ -58,7 +61,7 @@ export class OntologyExcelService {
       guard: (tx) => lockUnlessDeleting(tx, ontologyId),
       work: excelExportWork(
         this.workbooks,
-        () => this.content(ontologyId),
+        () => this.content(ontologyId, maySeeSemanticModel),
         ({ counts }) =>
           this.prisma.auditEvent.create({
             data: {
@@ -90,13 +93,13 @@ export class OntologyExcelService {
   }
 
   /** What the workbook holds, read as the layer stood at one moment. */
-  private async content(ontologyId: string): Promise<ExcelExportContent> {
+  private async content(ontologyId: string, maySeeSemanticModel: MaySeeSemanticModel): Promise<ExcelExportContent> {
     // The semantic model too, else the data columns cannot tell a status or a declared relationship
     const layer = await this.prisma.$transaction(
       (tx) => this.reader.loadLayer(ontologyId, { withSemanticModel: true, client: tx }),
       SNAPSHOT,
     );
-    const workbook = ontologyWorkbook({ layer, exportedAt: new Date() });
+    const workbook = ontologyWorkbook({ layer, exportedAt: new Date(), model: await this.modelOf(layer.ontology.semanticModelId ?? null, maySeeSemanticModel) });
     const [domains, concepts, attributes, relationships] = workbook.sheets.map((sheet) => sheet.rows.length);
     return {
       workbook,
@@ -104,5 +107,14 @@ export class OntologyExcelService {
       version: layer.model?.version ?? 0,
       counts: { domains, concepts, attributes, relationships },
     };
+  }
+
+  /** The semantic model the workbook names, with its connections; nothing of one the person may not use. */
+  private async modelOf(semanticModelId: string | null, maySeeSemanticModel: MaySeeSemanticModel): Promise<OntologyWorkbookInput['model']> {
+    const model = await hereModel(this.prisma, semanticModelId, maySeeSemanticModel);
+    if (!model) return null;
+    if (model.hidden) return 'hidden';
+    const connections = [...new Set((await this.sources.sourcesOf(model.id)).map((s) => s.connectionName))];
+    return { id: model.id, name: model.name, version: model.version, connections };
   }
 }

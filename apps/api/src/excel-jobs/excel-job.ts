@@ -7,14 +7,17 @@
  * audit, `steps` or `counts`.
  */
 import { HttpException } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { ExcelJobFormat, Prisma } from '@prisma/client';
 import { JobClaimLostError } from '../common/jobs/job-claim';
 import { JobRecorder, type JobState, type RecorderHooks } from '../common/jobs/job-recorder';
 import { JobSteps, type JobProgressView, type JobStep, type JobStepDefinition } from '../common/jobs/job-steps';
 import { WorkbookError, type WorkbookErrorCode } from '../common/excel/workbook.types';
+import { StructuredFileError } from '../common/structured-files/structured-file-process';
 
 export type ExcelJobKind = 'export' | 'check' | 'import';
 export type ExcelJobMode = 'merge' | 'replace';
+/** `xlsx`: an Excel workbook; `document`: YAML or JSON documents; `package`: an ontology with its semantic model. */
+export type { ExcelJobFormat };
 
 /** What a job works on. `newModelName`: a model that does not exist yet. */
 export type ExcelJobSubject = { semanticModelId: string } | { ontologyId: string } | { newModelName: string };
@@ -28,6 +31,7 @@ export type ExcelStepKey =
   | 'check_document'
   | 'look_up_tables'
   | 'compare'
+  | 'check_links'
   | 'save'
   | 'update_graph';
 
@@ -44,6 +48,10 @@ const CODES = [
   'source_unavailable',
   'import_refused',
   'write_too_slow',
+  'document_unreadable',
+  'document_too_complex',
+  'document_process_stopped',
+  'document_too_slow',
   // Not an error: the reason of a step a job that completed had no use for
   'not_needed',
 ] as const;
@@ -64,15 +72,24 @@ const CHECK_ONTOLOGY_STEPS = steps(['read_file', 30], ['check_rows', 20], ['chec
 const IMPORT_MODEL_STEPS = steps(['read_file', 20], ['check_document', 20], ['look_up_tables', 20], ['save', 40]);
 const IMPORT_ONTOLOGY_STEPS = steps(['read_file', 20], ['check_document', 20], ['save', 40], ['update_graph', 20]);
 
+// YAML or JSON documents (OSL.8); their import takes the steps of a workbook's
+const CHECK_DOCUMENT_STEPS = steps(['read_file', 30], ['check_document', 40], ['check_links', 15], ['compare', 15]);
+
 /** `ontology`: the job works on an ontology; else on a semantic model, new ones included. */
-export function excelJobSteps(kind: ExcelJobKind, ontology: boolean): JobSteps<ExcelStepKey, ExcelJobCode> {
+export function excelJobSteps(
+  kind: ExcelJobKind,
+  ontology: boolean,
+  format: ExcelJobFormat = 'xlsx',
+): JobSteps<ExcelStepKey, ExcelJobCode> {
   if (kind === 'export') return EXPORT_STEPS;
+  if (kind === 'check' && format === 'document' && ontology) return CHECK_DOCUMENT_STEPS;
   if (kind === 'check') return ontology ? CHECK_ONTOLOGY_STEPS : CHECK_MODEL_STEPS;
   return ontology ? IMPORT_ONTOLOGY_STEPS : IMPORT_MODEL_STEPS;
 }
 
 /** `kind` of the progress view: the web tells these apart from the other kinds of job by it. */
-export const excelProgressKind = (kind: ExcelJobKind): `excel_${ExcelJobKind}` => `excel_${kind}`;
+export const excelProgressKind = (kind: ExcelJobKind, format: ExcelJobFormat = 'xlsx'): `${'excel' | 'document' | 'package'}_${ExcelJobKind}` =>
+  `${format === 'xlsx' ? 'excel' : format}_${kind}`;
 
 /** What the work of a job throws to end it with a code. `WorkbookError` needs no wrapping. */
 export class ExcelJobError extends Error {
@@ -92,7 +109,7 @@ const HTTP_CODES: Record<string, ExcelJobCode> = {
 };
 
 export function excelJobCodeOf(error: unknown): ExcelJobCode | 'internal' {
-  if (error instanceof ExcelJobError || error instanceof WorkbookError) return error.code;
+  if (error instanceof ExcelJobError || error instanceof WorkbookError || error instanceof StructuredFileError) return error.code;
   if (error instanceof HttpException) {
     const code = (error.getResponse() as { code?: unknown } | null)?.code;
     if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(HTTP_CODES, code)) return HTTP_CODES[code];
@@ -127,6 +144,7 @@ export interface ExcelJobStorage {
 
 export interface ExcelJobInfo {
   kind: ExcelJobKind;
+  format: ExcelJobFormat;
   subject: ExcelJobSubject;
   userId: string;
   mode: ExcelJobMode | null;

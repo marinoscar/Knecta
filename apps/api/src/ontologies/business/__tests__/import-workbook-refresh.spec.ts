@@ -13,6 +13,7 @@ it('refreshes the graph when the progress write after the save fails', async () 
       return { dryRun: false, diff: { added: [], changed: ['Product'], removed: [] }, problems: [], layerVersion: 2 };
     },
     audit: async () => undefined,
+    prisma: { semanticModel: { findUnique: async () => null } },
     refreshProjection,
   }) as BusinessOntologyService;
   const onStep = async (step: string) => {
@@ -20,7 +21,7 @@ it('refreshes the graph when the progress write after the save fails', async () 
   };
 
   await expect(
-    service.importWorkbook('o1', { workbook: workbookOf(sheets), mode: 'merge', fileName: 'a.xlsx', dryRun: false, onStep }, 1, 'u1'),
+    service.importWorkbook('o1', { workbook: workbookOf(sheets), mode: 'merge', fileName: 'a.xlsx', dryRun: false, onStep }, 1, 'u1', async () => true),
   ).rejects.toThrow('progress not written');
 
   expect(refreshProjection).toHaveBeenCalledWith('o1', ['Product']);

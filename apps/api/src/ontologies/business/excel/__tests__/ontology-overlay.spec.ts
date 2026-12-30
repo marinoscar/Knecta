@@ -3,6 +3,7 @@ import { validateBusinessModel } from '../../business-validator';
 import { body, composed, layerOf, newRow, overlay, sheetsOf, semanticModel, workbookOf, type Docs } from './fixtures';
 import { overlayOntology, type OntologyOverlayResult } from '../ontology-overlay';
 import { ontologyReport } from '../ontology-report';
+import { dataLinkReport } from '../../data-links';
 
 const shop = (): Docs =>
   composed(
@@ -259,7 +260,8 @@ describe('overlayOntology (#1265)', () => {
 
     expect(codes(result)).toEqual([['UNKNOWN_FIELD', 'Attributes', attribute('Order number').row, 'Data field']]);
     expect(result.mappings.map((m) => m.concept)).toEqual(['Product']);
-    expect(result.changes.map((c) => c.fields)).toEqual([['Data field'], ['Data field'], ['Data field']]);
+    // The attribute link that does not fit is left out: its concept gets no data
+    expect(result.changes.map((c) => c.fields)).toEqual([['Data field'], ['Data field']]);
 
     const connected = layerOf({ ontology: result.ontology, mappings: result.mappings });
     const again = sheetsOf(connected);
@@ -312,6 +314,8 @@ describe('overlayOntology (#1265)', () => {
       overlay: result,
       problems: [],
       since: null,
+      dataLinks: dataLinkReport({ file: null, here: null, links: [] }),
+      losingData: [],
     });
     expect(report.problems).toEqual([expected]);
   });

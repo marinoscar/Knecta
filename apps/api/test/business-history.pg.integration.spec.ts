@@ -185,16 +185,16 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
   it('an import replaces, merges and marks the version before it; a dry run and a refused write store nothing', async () => {
     const id = await ontology();
     const { step, rebuildsAll } = recorder(id);
-    await step('imported', () => api.import(id, { mode: 'replace', ontology: small() } as any, userId, undefined));
+    await step('imported', () => api.import(id, { mode: 'replace', ontology: small() } as any, { id: userId } as any, undefined));
 
     const other = { ...small(), description: 'Something else', concepts: [concept('Supplier'), { ...small().concepts[0], description: 'Buys from us' }] };
-    await api.import(id, { mode: 'replace', ontology: other, dryRun: true } as any, userId, undefined);
+    await api.import(id, { mode: 'replace', ontology: other, dryRun: true } as any, { id: userId } as any, undefined);
     await api.validate(id, { ontology: other } as any);
-    await expect(api.import(id, { mode: 'replace', ontology: { ...other, concepts: [concept('A', { extends: ['Nowhere'] })] } } as any, userId, undefined)).rejects.toMatchObject({ status: 422 });
+    await expect(api.import(id, { mode: 'replace', ontology: { ...other, concepts: [concept('A', { extends: ['Nowhere'] })] } } as any, { id: userId } as any, undefined)).rejects.toMatchObject({ status: 422 });
     await expect(api.assignDomain(id, { concepts: ['Order'], domain: 'Sales' } as any, userId, '"9"')).rejects.toMatchObject({ status: 409 });
     expect(await versionsOf(id)).toHaveLength(1);
 
-    const replaced = await step('imported', () => api.import(id, { mode: 'replace', ontology: other } as any, userId, undefined));
+    const replaced = await step('imported', () => api.import(id, { mode: 'replace', ontology: other } as any, { id: userId } as any, undefined));
     expect(change(replaced)).toEqual([
       'added concept Supplier []',
       'changed concept Client [description]',
@@ -203,14 +203,13 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
       'removed concept Store []',
       'removed concept_relationship placed_by []',
     ]);
-    const merged = await step('imported', () => api.import(id, { mode: 'merge', ontology: { ...small(), concepts: [small().concepts[1]] } } as any, userId, undefined));
+    const merged = await step('imported', () => api.import(id, { mode: 'merge', ontology: { ...small(), concepts: [small().concepts[1]] } } as any, { id: userId } as any, undefined));
     expect(change(merged)).toEqual(['added concept Order []', 'added concept_relationship placed_by []', 'changed root root [description]']);
 
-    // Nothing differs, and the version still goes up
-    const same = await step('imported', () => api.import(id, { mode: 'merge', ontology: { ...small(), concepts: [small().concepts[1]] } } as any, userId, undefined));
-    expect(same).toMatchObject({ version: 4, itemCount: 0, items: [], listOrder: null });
-    expect((await versionsOf(id)).map((v) => [v.beforeImport, v.snapshot !== null])).toEqual([[true, true], [true, true], [true, true], [false, true]]);
-    expect(await rebuildsAll()).toBe(4);
+    // Nothing differs: nothing is written (OSL.8)
+    await api.import(id, { mode: 'merge', ontology: { ...small(), concepts: [small().concepts[1]] } } as any, { id: userId } as any, undefined);
+    expect((await versionsOf(id)).map((v) => [v.beforeImport, v.snapshot !== null])).toEqual([[true, true], [true, true], [false, true]]);
+    expect(await rebuildsAll()).toBe(3);
   });
 
   it('the creation of an ontology records version 1 by the person who started it, and every seed mode one version', async () => {
@@ -273,7 +272,7 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
   /** A layer as it was before change history: written, and without versions. */
   async function older(writes = 3) {
     const id = await ontology();
-    await api.import(id, { mode: 'replace', ontology: small() } as any, userId, undefined);
+    await api.import(id, { mode: 'replace', ontology: small() } as any, { id: userId } as any, undefined);
     for (let i = 1; i < writes; i++) await api.assignDomain(id, { concepts: ['Order'], domain: `D${i}` } as any, userId, await match(id));
     await db.changeVersion.deleteMany({ where: { ontologyId: id } });
     return id;
@@ -350,10 +349,10 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
 
   it('a layer whose record was removed by hand goes on after its history', async () => {
     const id = await ontology();
-    await api.import(id, { mode: 'replace', ontology: small() } as any, userId, undefined);
+    await api.import(id, { mode: 'replace', ontology: small() } as any, { id: userId } as any, undefined);
     await db.ontologyConcept.deleteMany({ where: { ontologyId: id } });
     await db.ontologyBusinessModel.deleteMany({ where: { ontologyId: id } });
-    await api.import(id, { mode: 'replace', ontology: small() } as any, userId, undefined);
+    await api.import(id, { mode: 'replace', ontology: small() } as any, { id: userId } as any, undefined);
     expect((await versionsOf(id)).map((v) => [v.version, v.untrackedBefore, v.snapshot !== null])).toEqual([[1, false, true], [2, true, true]]);
     await loadState(db, { ontologyId: id }, 2);
   });
@@ -373,7 +372,7 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
     it('stores one version with every element it touched, and going back gives the layer as it was', async () => {
       const id = await ontology();
       const { step, rebuildsAll } = recorder(id);
-      await step('imported', async () => api.import(id, { mode: 'replace', ontology: small() } as any, userId, undefined));
+      await step('imported', async () => api.import(id, { mode: 'replace', ontology: small() } as any, { id: userId } as any, undefined));
       const before = await documents(id);
       const added = await step('concept_added', async () => api.composeConcept(id, body as any, userId, reply, await match(id)));
       expect(change(added)).toEqual([

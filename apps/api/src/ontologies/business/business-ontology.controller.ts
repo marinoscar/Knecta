@@ -53,7 +53,7 @@ import {
   ExportBusinessQueryDto,
   ExportConceptQueryDto,
   StarterOntologyQueryDto,
-  ImportBusinessDto,
+  ImportBusinessDto, OntologyFileImportDto,
   SeedBusinessDto,
   ValidateBusinessDto,
 } from './dto/business.dto';
@@ -70,7 +70,11 @@ import { OntologyExcelService } from './excel/ontology-excel.service';
 import { OntologyExcelImportService } from './excel/ontology-excel-import.service';
 import type { ImportOntologyWorkbook } from './excel/ontology-workbook-write';
 import { AcceptsLargeBody } from '../../common/body-limit/large-body';
-import { ExcelImportDto, readWorkbookUpload, WORKBOOK_UPLOAD_SCHEMA } from '../../excel-jobs/workbook-upload';
+import { readWorkbookUpload, WORKBOOK_UPLOAD_SCHEMA } from '../../excel-jobs/workbook-upload';
+import { DOCUMENT_UPLOAD_SCHEMA, readDocumentUpload } from './document/document-upload';
+import { OntologyDocumentImportService } from './document/ontology-document-import.service';
+import type { ImportOntologyDocument } from './document/ontology-document-write';
+import type { MaySeeSemanticModel } from './here-model';
 
 const EXCEL_JOB_DESCRIPTION =
   '{ jobId, kind, progress, report, file }. Steps of an export: read_content, write_workbook, store_file. ' +
@@ -131,6 +135,11 @@ export class BusinessOntologyController {
 
   // Injected as a property, as the search is
   @Inject(AccessService) private readonly access!: AccessService;
+
+  /** Whether the person may use a semantic model, for what a file or a report may name. */
+  private maySeeSemanticModel(user: RequestUser): MaySeeSemanticModel {
+    return async (modelId) => (await this.access.levelOf(user, 'semantic_model', modelId)) !== null;
+  }
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
@@ -390,7 +399,7 @@ export class BusinessOntologyController {
   ) {
     const format = query.format ?? 'yaml';
     const part = query.part ?? 'ontology';
-    const doc = part === 'mapping' ? await this.reader.exportMapping(id, format, async (modelId) => (await this.access.levelOf(user, 'semantic_model', modelId)) !== null) : await this.reader.exportOntology(id);
+    const doc = part === 'mapping' ? await this.reader.exportMapping(id, format, this.maySeeSemanticModel(user)) : await this.reader.exportOntology(id);
     const name = part === 'mapping' ? (doc as { ontology_ref: { name: string } }).ontology_ref.name : (doc as { name: string }).name;
     const out = serializeDocument(doc, format);
     res
@@ -426,6 +435,7 @@ export class BusinessOntologyController {
   }
 
   @Post('import')
+  @AcceptsLargeBody()
   @RequestBudget()
   @ApiTag('BUSINESS_DOCUMENTS')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
@@ -433,21 +443,21 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Import an Ossie ontology document',
     description:
-      'mode=replace makes the document the business layer (without a mapping document, mappings of concepts that remain are kept); mode=merge adds or replaces concepts and mappings by name. Documents are JSON objects or YAML/JSON text, and the ontology document needs version 0.3.0.dev0 (a shape problem otherwise). dryRun returns { added, changed, removed, problems } and writes nothing. Otherwise 422 on any error. If-Match (the layer version from GET /business) is optional. Audited as ontology.business_imported (counts only).',
+      'mode=replace makes the document the business layer; mode=merge adds or replaces concepts by name. A concept that has data here keeps it (a warning when the file would change it). Data links of the other concepts are added when they fit the semantic model; the rest is left out and listed in dataLinks. dataLinks=leave_out adds none (the default when the mapping document says it is of another semantic model). outdated says that the file was exported before the last changes: then acceptOutdated is needed. A file that changes nothing writes no version. Documents are JSON objects or YAML/JSON text, and the ontology document needs version 0.3.0.dev0 (a shape problem otherwise). dryRun returns { added, changed, removed, problems } and writes nothing. Otherwise 422 on any error. If-Match (the layer version from GET /business) is optional. Audited as ontology.business_imported (counts only).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', description: 'The layer version', required: false })
   @ApiData(BusinessImportResultSchema, { description: '{ dryRun, diff: { added, changed, removed }, problems, valid, layerVersion }' })
-  @ApiResponse({ status: 409, description: 'The layer changed since it was read. ONTOLOGY_NO_SEMANTIC_MODEL: a mapping, but the ontology has business concepts only' })
+  @ApiResponse({ status: 409, description: 'The layer changed since it was read. FILE_OUTDATED: details { exportedVersion, currentVersion }' })
   @ApiResponse(PROBLEMS_422)
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async import(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ImportBusinessDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Headers('if-match') ifMatch?: string,
   ) {
-    return this.service.importLayer(id, dto, parseIfMatch(ifMatch), userId);
+    return this.service.importLayer(id, dto, parseIfMatch(ifMatch), user.id, this.maySeeSemanticModel(user));
   }
 
   @Post('seed')
@@ -944,8 +954,8 @@ export class BusinessOntologyController {
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 409, description: 'BUSINESS_MODEL_EMPTY: no concepts; ONTOLOGY_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this ontology runs (details.jobId), or 2 Excel jobs of yours run (details.jobId null)' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 exports per minute (details.retryAfterSeconds)' })
-  async exportExcel(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
-    return this.excel.export(id, userId);
+  async exportExcel(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    return this.excel.export(id, user.id, this.maySeeSemanticModel(user));
   }
 
   // XL.8 (#1265): the check and the import of an edited workbook.
@@ -953,8 +963,8 @@ export class BusinessOntologyController {
   @Inject(OntologyExcelImportService) private readonly excelImporter!: OntologyExcelImportService;
 
   /** The write is this controller's to give: the jobs never reach the write service themselves. */
-  private workbookWrite(ontologyId: string, userId: string): ImportOntologyWorkbook {
-    return (request, version) => this.service.importWorkbook(ontologyId, request, version, userId);
+  private workbookWrite(ontologyId: string, user: RequestUser): ImportOntologyWorkbook {
+    return (request, version) => this.service.importWorkbook(ontologyId, request, version, user.id, this.maySeeSemanticModel(user));
   }
 
   @Post('excel/check')
@@ -978,10 +988,10 @@ export class BusinessOntologyController {
   @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING, ONTOLOGY_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this ontology runs (details.jobId), or 2 Excel jobs of yours run (details.jobId null)' })
   @ApiResponse({ status: 413, description: 'The file is larger than 10 MB' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
-  async checkExcel(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
-    await this.excelImporter.assertMayCheck(userId);
+  async checkExcel(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser() user: RequestUser) {
+    await this.excelImporter.assertMayCheck(user.id);
     const { file, mode } = await readWorkbookUpload(req);
-    return this.excelImporter.check(id, file, mode, userId, this.workbookWrite(id, userId));
+    return this.excelImporter.check(id, file, mode, user.id, this.workbookWrite(id, user));
   }
 
   @Post('excel/import')
@@ -993,7 +1003,9 @@ export class BusinessOntologyController {
     description:
       'Applies the file of one completed check, in the background, on the layer version that check read; the file is read and checked ' +
       'again. One version of change history. Rules, calculated concepts and existing data connections stay. A file of an older version ' +
-      'needs acceptOutdated. Audited as ontology.business_imported (format xlsx and counts; never content). At most 10 per user per minute.',
+      'needs acceptOutdated. dataLinks=use_fitting or leave_out chooses whether the data links of the file that fit are added (the report of ' +
+      'the check counts them; default leave_out for a file of another semantic model). Audited as ontology.business_imported (format xlsx ' +
+      'and counts; never content). At most 10 per user per minute.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
@@ -1005,8 +1017,8 @@ export class BusinessOntologyController {
       'ONTOLOGY_BUILDING, ONTOLOGY_DELETING or EXCEL_JOB_RUNNING (also when 2 Excel jobs of yours run)',
   })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 imports per minute (details.retryAfterSeconds)' })
-  async importExcel(@Param('id', ParseUUIDPipe) id: string, @Body() body: ExcelImportDto, @CurrentUser('id') userId: string) {
-    return this.excelImporter.import(id, body, userId, this.workbookWrite(id, userId));
+  async importExcel(@Param('id', ParseUUIDPipe) id: string, @Body() body: OntologyFileImportDto, @CurrentUser() user: RequestUser) {
+    return this.excelImporter.import(id, body, user.id, this.workbookWrite(id, user));
   }
 
   // Before `:jobId`, which would take it
@@ -1070,6 +1082,119 @@ export class BusinessOntologyController {
     @Res() res: FastifyReply,
   ) {
     sendWorkbook(res, await this.excel.file(id, jobId, userId));
+  }
+
+  // OSL.8 (#1511): YAML and JSON documents in the background, as jobs of format `document`.
+
+  @Inject(OntologyDocumentImportService) private readonly documents!: OntologyDocumentImportService;
+
+  /** The write of a document job, as `workbookWrite`. */
+  private documentWrite(ontologyId: string, user: RequestUser): ImportOntologyDocument {
+    return ({ onStep, dryRun, mode, ontology, mapping, fileName, dataLinks }, version) =>
+      this.service.importDocuments(
+        ontologyId,
+        // What the person had to accept was judged from the check's report
+        { mode, dryRun, ontology, mapping, dataLinks, fileName: [...fileName].slice(0, 200).join(''), acceptOutdated: true },
+        version,
+        user.id,
+        this.maySeeSemanticModel(user),
+        onStep,
+      );
+  }
+
+  @Post('document/check')
+  @ApiTag('BUSINESS_DOCUMENTS')
+  @AcceptsLargeBody()
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: DOCUMENT_UPLOAD_SCHEMA })
+  @ApiOperation({
+    summary: 'Check a YAML or JSON ontology file',
+    description:
+      'Runs in the background: answers at once with the job; poll GET document/jobs/{jobId} for its report, which has the shape of a ' +
+      'workbook report: what the files would change, the problems, the data links that fit and, for a file of an older version, who ' +
+      'changed the ontology since. Changes nothing. A check that finds problems completes, with report.valid false. At most 10 per ' +
+      'user per minute.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
+  @ApiResponse({ status: 400, description: 'No file, not a .yaml, .yml or .json file, more than two files, or a mode that is neither merge nor replace' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING, ONTOLOGY_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this ontology runs (details.jobId), or 2 file jobs of yours run (details.jobId null)' })
+  @ApiResponse({ status: 413, description: 'The files are larger than 10 MB' })
+  @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
+  async checkDocument(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser() user: RequestUser) {
+    await this.documents.assertMayCheck(user.id);
+    const { files, mode } = await readDocumentUpload(req);
+    return this.documents.check(id, files, mode, user.id, this.documentWrite(id, user));
+  }
+
+  @Post('document/import')
+  @ApiTag('BUSINESS_DOCUMENTS')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
+  @ApiOperation({
+    summary: 'Import a checked YAML or JSON ontology file',
+    description:
+      'Applies the files of one completed check, in the background, on the layer version that check read; they are read and checked ' +
+      'again. One version of change history, none when nothing differs. A file of an older version needs acceptOutdated. ' +
+      'Audited as ontology.business_imported (counts only). At most 10 per user per minute.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which has started' })
+  @ApiResponse({ status: 404, description: 'Ontology not found, or EXCEL_JOB_NOT_FOUND: no such check of yours on this ontology' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'CHECK_NOT_COMPLETED, CHECK_HAS_PROBLEMS, WORKBOOK_OUTDATED (details.fileVersion, currentVersion), LAYER_VERSION_STALE, ' +
+      'ONTOLOGY_BUILDING, ONTOLOGY_DELETING or EXCEL_JOB_RUNNING (also when 2 file jobs of yours run)',
+  })
+  @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 imports per minute (details.retryAfterSeconds)' })
+  async importDocument(@Param('id', ParseUUIDPipe) id: string, @Body() body: OntologyFileImportDto, @CurrentUser() user: RequestUser) {
+    return this.documents.import(id, body, user.id, this.documentWrite(id, user));
+  }
+
+  // Before `:jobId`, which would take it
+  @Get('document/jobs/latest')
+  @ApiTag('BUSINESS_DOCUMENTS')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
+  @ApiOperation({
+    summary: 'Get your latest document job',
+    description: 'Your own latest YAML or JSON check or import on the ontology. A job is deleted 24 hours after it ended.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'kind', required: false, enum: ['check', 'import'] })
+  @ApiData(ExcelJobSchema, { description: EXCEL_JOB_DESCRIPTION })
+  @ApiResponse({ status: 404, description: NO_EXCEL_JOB })
+  async latestDocumentJob(@Param('id', ParseUUIDPipe) id: string, @Query() query: ExcelJobKindQueryDto, @CurrentUser('id') userId: string) {
+    return this.documents.latest(id, query.kind, userId);
+  }
+
+  @Get('document/jobs/:jobId')
+  @ApiTag('BUSINESS_DOCUMENTS')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
+  @ApiOperation({ summary: 'Get a document job', description: 'Only whoever started the job sees it. A job is deleted 24 hours after it ended.' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
+  @ApiData(ExcelJobSchema, { description: EXCEL_JOB_DESCRIPTION })
+  @ApiResponse({ status: 404, description: NO_EXCEL_JOB })
+  async documentJob(@Param('id', ParseUUIDPipe) id: string, @Param('jobId', ParseUUIDPipe) jobId: string, @CurrentUser('id') userId: string) {
+    return this.documents.job(id, jobId, userId);
+  }
+
+  @Post('document/jobs/:jobId/cancel')
+  @ApiTag('BUSINESS_DOCUMENTS')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
+  @ApiOperation({ summary: 'Stop a document job', description: 'The job ends as cancelled shortly after. Not possible once it saves.' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
+  @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job, which is stopping (`canCancel` is false)' })
+  @ApiResponse({ status: 404, description: NO_EXCEL_JOB })
+  @ApiResponse({ status: 409, description: 'EXCEL_JOB_NOT_RUNNING: the job has ended, or is saving' })
+  async cancelDocumentJob(@Param('id', ParseUUIDPipe) id: string, @Param('jobId', ParseUUIDPipe) jobId: string, @CurrentUser('id') userId: string) {
+    return this.documents.cancel(id, jobId, userId);
   }
 }
 

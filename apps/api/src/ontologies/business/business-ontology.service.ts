@@ -1,3 +1,4 @@
+import type { DocumentImported, ImportOutdated } from './document/ontology-document-write';
 import {
   BadRequestException,
   ConflictException,
@@ -46,7 +47,7 @@ import {
   type RestorePlan,
   type RestoreRefusal,
 } from './business-restore';
-import { composedConcept, composeEdit, ComposeInvalid, composeNew, layerContext, type ComposeBody, type ComposedConcept, type Composition } from './business-compose';
+import { composedConcept, composeEdit, ComposeInvalid, composeNew, layerContext, withoutRelationship, type ComposeBody, type ComposedConcept, type Composition } from './business-compose';
 import type {
   ConceptDocument,
   ConceptMapping,
@@ -58,6 +59,19 @@ import type {
   ConceptRowData,
 } from './business.types';
 import { KNECTA_ANNOTATION } from './business.types';
+import {
+  chooseDataLinks,
+  conceptsLosingData,
+  dataLinkReport,
+  judgeMappings,
+  linksLeftOut,
+  workbookModelFacts,
+  type DataLinkChoice,
+  type DataLinkReport,
+  type JudgedLink,
+} from './data-links';
+import { mappingFacts, takeExportFacts, type ExportFacts } from './file-facts';
+import { hereModel, type MaySeeSemanticModel } from './here-model';
 import { conceptMappingToRow, conceptToRow, ontologyToBusinessModelRow } from './business-rows';
 import { overlayOntology, renamedDomainsOf, type OntologyOverlayResult } from './excel/ontology-overlay';
 import type { OntologyWorkbookWrite, OntologyWorkbookWritten } from './excel/ontology-workbook-write';
@@ -151,6 +165,8 @@ interface WriteOptions {
   /** Review status of concepts this write adds. */
   reviewStatus: 'draft' | 'reviewed';
   dryRun?: boolean;
+  /** Write no version when neither a concept, a mapping nor the root record changes. */
+  skipUnchanged?: boolean;
   /** Expected layer version (If-Match on import). */
   expectedLayerVersion?: number;
   /** The semantic model the documents were built from; read with the layer when absent. */
@@ -273,12 +289,24 @@ export interface WriteResult {
   valid: boolean;
   /** Layer version after the write (unchanged in a dry run). */
   layerVersion: number;
+  /** With `skipUnchanged`: nothing differs from the stored layer, and nothing was written. */
+  unchanged?: boolean;
   /** With `reportDomains`: the domains as they are after the write, and what it changes of them. */
   domains?: { list: DomainCount[]; changes: DomainChanges };
 }
 
 /** `POST /import`: the diff by concept name, the domain names it changes, the problems and the layer version. */
-export type ImportResult = Omit<WriteResult, 'diff' | 'domains'> & LayerDiff & { domains: DomainChanges };
+export type ImportResult = Omit<WriteResult, 'diff' | 'domains' | 'unchanged'> &
+  LayerDiff & {
+    domains: DomainChanges;
+    dataLinks: DataLinkReport;
+    outdated: ImportOutdated | null;
+    /** Removed concepts that had data here. */
+    losingData: string[];
+  };
+
+/** What `importDocuments` answers: the job's view with the whole answer of `POST /import`. */
+export type ImportedDocuments = Omit<DocumentImported, 'result'> & { result: ImportResult };
 
 export interface ConceptWriteResult {
   concept: ConceptDetail;
@@ -299,6 +327,12 @@ export interface ImportRequest {
   ontology: unknown;
   /** Optional Ossie mapping document: an object, or YAML/JSON text. */
   mapping?: unknown;
+  /** What to do with the links that fit. Absent: left out when the file is of another semantic model. */
+  dataLinks?: DataLinkChoice;
+  /** For change history only. */
+  fileName?: string;
+  /** Import a file exported before the layer's last changes. */
+  acceptOutdated?: boolean;
 }
 
 export interface ValidateRequest {
@@ -340,6 +374,14 @@ class LayerConflict extends Error {}
 
 /** Thrown inside a transaction when the body of an edit says what is stored: nothing is written, and there is no version. */
 class NothingToChange extends Error {}
+
+/** JSON with the keys of every object sorted, to compare two documents. */
+const stableJson = (value: unknown): string =>
+  JSON.stringify(value, (_, v) => (isObject(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+
+const isUnchanged = (diff: LayerDiff, before: OntologyDocument, after: OntologyDocument): boolean =>
+  diff.added.length + diff.changed.length + diff.removed.length === 0 &&
+  stableJson(ontologyToBusinessModelRow(before)) === stableJson(ontologyToBusinessModelRow(after));
 
 /** A workbook import that is not written: a row or the resulting documents have an error. */
 export class WorkbookRefused extends Error {
@@ -717,52 +759,176 @@ export class BusinessOntologyService {
 
   /**
    * `POST /import`. `replace`: the imported ontology becomes the layer;
-   * without a mapping document the mappings of concepts that remain are
-   * kept. `merge`: imported concepts and mappings are added or replace those
-   * of the same name; the rest stays. `dryRun` returns the diff and every
-   * problem and writes nothing.
+   * `merge`: imported concepts and mappings are added or replace those of the
+   * same name; the rest stays. A concept that has data here keeps it, and a
+   * data link that does not fit the semantic model is left out and reported
+   * (OSL.8). `dryRun` returns the diff and every problem and writes nothing.
    */
   async importLayer(
     ontologyId: string,
     request: ImportRequest,
     expectedLayerVersion: number | undefined,
     userId: string,
+    maySeeSemanticModel: MaySeeSemanticModel,
   ): Promise<ImportResult> {
-    const ontology = this.parseDocument(request.ontology, 'ontology');
-    const mapping = request.mapping === undefined || request.mapping === null ? undefined : this.parseDocument(request.mapping, 'mapping');
+    return (await this.importDocuments(ontologyId, request, expectedLayerVersion, userId, maySeeSemanticModel)).result;
+  }
+
+  /**
+   * `importLayer`, with what the background job of a file reports from. `onStep`
+   * is told when the links are judged, before the save and before the graph.
+   */
+  async importDocuments(
+    ontologyId: string,
+    request: ImportRequest,
+    expectedLayerVersion: number | undefined,
+    userId: string,
+    maySeeSemanticModel: MaySeeSemanticModel,
+    onStep: (step: 'check_links' | 'save' | 'update_graph') => Promise<void> = async () => {},
+  ): Promise<ImportedDocuments> {
+    const parsed = this.parseDocument(request.ontology, 'ontology');
+    const mapping =
+      request.mapping === undefined || request.mapping === null ? undefined : this.parseDocument(request.mapping, 'mapping');
+    // What the files say about their export is taken out before anything is validated, compared or stored
+    const { document: ontology, facts: annotated } = takeExportFacts(parsed);
+    const fromMapping = mappingFacts(mapping);
+    const facts = annotated ?? fromMapping.export;
+    const dryRun = request.dryRun === true;
+
+    let laid!: Omit<DocumentImported, 'result' | 'facts'>;
+    let outdated: ImportOutdated | null = null;
+    let links: JudgedLink[] = [];
+    let semanticModelId: string | null = null;
+    let choice: DataLinkChoice = 'use_fitting';
     const result = await this.write(
       ontologyId,
       {
         userId,
-        history: { action: 'imported' },
+        history: { action: 'imported', ...(request.fileName ? { fileName: request.fileName } : {}) },
         origin: 'import',
         reviewStatus: 'reviewed',
-        dryRun: request.dryRun === true,
+        dryRun,
+        skipUnchanged: true,
         expectedLayerVersion,
         givenVersion: givenVersionOf(ontology),
         reportDomains: true,
       },
-      (layer) => {
+      async (layer) => {
+        const currentVersion = layer.model?.version ?? 0;
+        const exported = facts?.ontologyId === ontologyId ? facts.layerVersion : null;
+        outdated = exported !== null && exported < currentVersion ? { exportedVersion: exported, currentVersion } : null;
+        if (outdated && !dryRun && request.acceptOutdated !== true) {
+          throw new ConflictException({
+            code: 'FILE_OUTDATED',
+            message: 'The ontology changed after this file was exported. Look at the changes, then import with acceptOutdated.',
+            details: outdated,
+          });
+        }
+        semanticModelId = layer.ontology.semanticModelId ?? null;
+        choice = chooseDataLinks(request.dataLinks, fromMapping.model?.id ?? null, semanticModelId);
+        const hidden = semanticModelId !== null && !(await maySeeSemanticModel(semanticModelId));
+
         // Copies: `importMutation` edits them, and a retry starts from the request again.
         const copy = isObject(ontology) && Array.isArray(ontology.concepts) ? clone(ontology) : ontology;
-        const m = this.importMutation(layer, copy, isObject(mapping) ? clone(mapping) : mapping, request.mode, false);
-        // A replace import is the whole layer, its domain list included
-        return request.mode === 'replace' ? { ...m, dropsDomains: true } : m;
+        const m = this.importMutation(layer, copy, undefined, request.mode, false);
+        await onStep('check_links');
+        const data = this.importedData(layer, m, mapping, choice);
+        links = data.links;
+        laid = { before: layer, ontology: m.ontology, mappings: data.mappings, kept: data.kept, hidden };
+        if (!dryRun) await onStep('save');
+        return {
+          ...m,
+          mappings: data.mappings,
+          mappingDocument: data.mappingDocument,
+          // A replace import is the whole layer, its domain list included
+          ...(request.mode === 'replace' ? { dropsDomains: true } : {}),
+        };
       },
     );
-    if (!result.dryRun) {
-      await this.audit(userId, 'ontology.business_imported', ontologyId, {
-        ontologyId,
-        mode: request.mode,
-        added: result.diff.added.length,
-        changed: result.diff.changed.length,
-        removed: result.diff.removed.length,
-        warnings: result.problems.length,
-      });
-      await this.refresh(ontologyId, result.diff);
+    const dataLinks = dataLinkReport({
+      file: fromMapping.model,
+      here: await hereModel(this.prisma, semanticModelId, maySeeSemanticModel),
+      links,
+      hasLinks: isObject(mapping) && Array.isArray(mapping.concept_mappings) && mapping.concept_mappings.length > 0,
+    });
+    const losingData = Array.isArray(laid.ontology?.concepts) ? conceptsLosingData(laid.before, laid.ontology.concepts) : [];
+    const { diff, domains, unchanged, ...rest } = result;
+    const problems = [
+      // A warning about a mapping can name a field of a model the person may not use
+      ...(laid.hidden ? result.problems.filter((p) => p.document !== 'mapping' || p.severity === 'error') : result.problems),
+      ...laid.kept.map((concept) => ({
+        severity: 'warning' as const,
+        code: 'already_connected' as const,
+        path: '',
+        document: 'mapping' as const,
+        concept,
+        message: `"${concept}" has data here and keeps it. Change its data in Knecta.`,
+      })),
+    ];
+    if (!result.dryRun && !unchanged) {
+      try {
+        await this.audit(userId, 'ontology.business_imported', ontologyId, {
+          ontologyId,
+          mode: request.mode,
+          added: diff.added.length,
+          changed: diff.changed.length,
+          removed: diff.removed.length,
+          warnings: problems.length,
+          linksLeftOut: linksLeftOut(dataLinks, choice),
+        });
+        await onStep('update_graph');
+      } finally {
+        await this.refresh(ontologyId, diff);
+      }
     }
-    const { diff, domains, ...rest } = result;
-    return { ...rest, ...diff, domains: domains!.changes };
+    return {
+      ...laid,
+      facts,
+      result: { ...rest, problems, ...diff, domains: domains!.changes, dataLinks, outdated, losingData },
+    };
+  }
+
+  /**
+   * The mappings of an import: those stored stay as they are; of the file's,
+   * those of concepts without data that fit the semantic model are added.
+   */
+  private importedData(
+    layer: BusinessLayer,
+    m: Mutation,
+    mapping: unknown,
+    choice: DataLinkChoice,
+  ): { mappings: ConceptMapping[]; mappingDocument?: unknown; links: JudgedLink[]; kept: string[] } {
+    const semanticModel = layer.ontology.semanticModel;
+    const given = isObject(mapping) && Array.isArray(mapping.concept_mappings) ? (mapping.concept_mappings as ConceptMapping[]) : null;
+    if (!given) {
+      // Not a mapping document at all: the validator says why, when there is a model to check it against
+      const broken = mapping !== undefined && semanticModel ? mapping : undefined;
+      return { mappings: m.mappings, mappingDocument: broken ?? m.mappingDocument, links: [], kept: [] };
+    }
+    const names = new Set(Array.isArray(m.ontology?.concepts) ? m.ontology.concepts.map((c) => (isObject(c) ? c.name : '')) : []);
+    const stored = new Map(layer.mappings.map((s) => [s.concept, s]));
+    const kept: string[] = [];
+    const fresh: ConceptMapping[] = [];
+    /** Entries the validator has to refuse: of no concept, or not shaped like a mapping. */
+    const unknown: ConceptMapping[] = [];
+    for (const entry of given) {
+      const concept = isObject(entry) ? entry.concept : undefined;
+      if (typeof concept !== 'string' || !names.has(concept)) unknown.push(entry);
+      else if (!stored.has(concept)) fresh.push(entry);
+      else if (stableJson(stored.get(concept)) !== stableJson(entry)) kept.push(concept);
+    }
+    const judged = judgeMappings({ mappings: fresh, semanticModel, concepts: m.ontology.concepts });
+    const added = choice === 'leave_out' || !semanticModel ? [] : judged.mappings;
+    // A concept that keeps its data loses the links of the relationships the file takes away
+    const mappings = [...m.mappings.map((s) => (stored.has(s.concept) ? prunedMapping(layer, m.ontology, s) : s)), ...added];
+    // Without a semantic model nothing of the document can be stored or checked
+    if (!semanticModel) return { mappings, links: judged.links, kept };
+    return {
+      mappings,
+      mappingDocument: { ...(mapping as Record<string, unknown>), concept_mappings: [...mappings, ...unknown] },
+      links: judged.links,
+      kept,
+    };
   }
 
   /**
@@ -777,8 +943,11 @@ export class BusinessOntologyService {
     request: OntologyWorkbookWrite,
     expectedLayerVersion: number,
     userId: string,
+    maySeeSemanticModel: MaySeeSemanticModel,
   ): Promise<OntologyWorkbookWritten> {
     let overlay!: OntologyOverlayResult;
+    let semanticModelId: string | null = null;
+    let losingData: string[] = [];
     let baseVersion = expectedLayerVersion;
     let result: WriteResult | null = null;
     try {
@@ -795,7 +964,16 @@ export class BusinessOntologyService {
         },
         async (layer) => {
           baseVersion = layer.model?.version ?? 0;
-          overlay = await overlayOntology({ layer, workbook: request.workbook, mode: request.mode });
+          semanticModelId = layer.ontology.semanticModelId ?? null;
+          const hidden = semanticModelId !== null && !(await maySeeSemanticModel(semanticModelId));
+          overlay = await overlayOntology({
+            layer,
+            workbook: request.workbook,
+            mode: request.mode,
+            dataLinks: request.dataLinks,
+            hideModel: hidden,
+          });
+          losingData = conceptsLosingData(layer, overlay.ontology.concepts, overlay.renames);
           if (!request.dryRun) {
             if (overlay.problems.some((p) => p.severity === 'error')) throw new WorkbookRefused();
             if (overlay.changes.length === 0) throw new NothingToChange();
@@ -814,6 +992,12 @@ export class BusinessOntologyService {
     } catch (error) {
       if (!(error instanceof NothingToChange)) throw error;
     }
+    const dataLinks = dataLinkReport({
+      file: workbookModelFacts(request.workbook.meta),
+      here: await hereModel(this.prisma, semanticModelId, maySeeSemanticModel),
+      links: overlay.links,
+      hasLinks: overlay.hasDataLinks,
+    });
     if (result && !result.dryRun) {
       // The layer is saved: the graph is refreshed also when the audit or the job's progress fails (#1279)
       try {
@@ -825,13 +1009,14 @@ export class BusinessOntologyService {
           changed: result.diff.changed.length,
           removed: result.diff.removed.length,
           warnings: overlay.problems.length + result.problems.length,
+          linksLeftOut: linksLeftOut(dataLinks, chooseDataLinks(request.dataLinks, workbookModelFacts(request.workbook.meta)?.id ?? null, semanticModelId)),
         });
         await request.onStep('update_graph');
       } finally {
         await this.refresh(ontologyId, result.diff, Object.keys(overlay.renames));
       }
     }
-    return { overlay, problems: result?.problems ?? [], baseVersion, layerVersion: result?.layerVersion ?? baseVersion };
+    return { overlay, problems: result?.problems ?? [], baseVersion, layerVersion: result?.layerVersion ?? baseVersion, dataLinks, losingData };
   }
 
   /**
@@ -998,7 +1183,7 @@ export class BusinessOntologyService {
    */
   async validate(ontologyId: string, request: ValidateRequest): Promise<{ valid: boolean; problems: BusinessProblem[] }> {
     if (request.ontology !== undefined) {
-      const ontology = this.parseDocument(request.ontology, 'ontology');
+      const { document: ontology } = takeExportFacts(this.parseDocument(request.ontology, 'ontology'));
       const mapping = request.mapping === undefined ? undefined : this.parseDocument(request.mapping, 'mapping');
       const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
       const { problems } = await validateBusinessModel(
@@ -1658,6 +1843,9 @@ export class BusinessOntologyService {
             m.renames,
           );
           await yieldToEventLoop();
+          if (options.skipUnchanged && layer.model && isUnchanged(diff, layer.document, m.ontology)) {
+            return { dryRun: false, unchanged: true, diff, problems: annotated, valid, layerVersion, ...domains() };
+          }
           const written = await this.apply(tx, ontologyId, layer, m, diff, options);
           await recordBusinessWrite(tx, this.reader, { ontologyId, layer, ...written, meta: { ...options.history, ...m.history, actorUserId: options.userId } });
           // Last, so a long write does not hold up a build or a deletion: it commits before the deletion claims the ontology, or not at all
@@ -1950,4 +2138,15 @@ export class BusinessOntologyService {
     })();
     await waitWithinBudget(refreshed);
   }
+}
+
+/** `mapping` without what names a relationship its concept no longer has; as it is when it cannot be found without one. */
+function prunedMapping(layer: BusinessLayer, ontology: OntologyDocument, mapping: ConceptMapping): ConceptMapping {
+  const names = (concept?: ConceptDocument) => (Array.isArray(concept?.relationships) ? concept.relationships.map((r) => r?.name) : []);
+  const after = Array.isArray(ontology?.concepts) ? ontology.concepts.find((c) => c?.name === mapping.concept) : undefined;
+  if (!after) return mapping;
+  const kept = new Set(names(after));
+  return names(layer.document.concepts.find((c) => c.name === mapping.concept))
+    .filter((name) => !kept.has(name))
+    .reduce((out, name) => withoutRelationship(out, name) ?? out, mapping);
 }

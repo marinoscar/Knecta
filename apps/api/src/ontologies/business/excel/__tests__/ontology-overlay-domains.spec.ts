@@ -3,6 +3,7 @@ import { validateBusinessModel } from '../../business-validator';
 import { conceptDomain, listedDomains } from '../../business-domains';
 import type { ConceptDocument, OntologyDocument } from '../../business.types';
 import { ontologyReport } from '../ontology-report';
+import { dataLinkReport } from '../../data-links';
 import { renamedDomainsOf } from '../ontology-overlay';
 import { body, composed, layerOf, newRow, overlay, sheetsOf, type Sheets } from './fixtures';
 
@@ -466,6 +467,8 @@ describe('the report', () => {
       overlay: await overlay(stored, sheets),
       problems: [],
       since: { outdated: {} as never, touches: (c) => c.kind === 'domain' },
+      dataLinks: dataLinkReport({ file: null, here: null, links: [] }),
+      losingData: [],
     });
 
     expect(report.counts.domain).toEqual({ added: 1, changed: 0, renamed: 1, removed: 0, unchanged: 4 });

@@ -45,7 +45,8 @@ import {
   type ListedDomain,
 } from '../business-domains';
 import { renameConcepts, withoutUnused, type BusinessProblem } from '../business-edit';
-import { expressionFieldRefs } from '../business-expressions';
+import { expressionFieldRefs, indexSemanticModel } from '../business-expressions';
+import { chooseDataLinks, LINK_COLUMNS, type DataLinkChoice, type DataLinkReason, type JudgedLink } from '../data-links';
 import { fieldExpression } from '../business-seed';
 import { KNECTA_ANNOTATION, type ConceptDocument, type ConceptMapping, type OntologyDocument } from '../business.types';
 import type { BusinessLayer } from '../business-ontology-read.service';
@@ -115,6 +116,10 @@ export interface OntologyOverlayInput {
   layer: OverlayLayer;
   workbook: ReadWorkbook;
   mode: 'merge' | 'replace';
+  /** What to do with the links that fit. Absent: left out when the file is of another semantic model. */
+  dataLinks?: DataLinkChoice;
+  /** The person may not use the semantic model: nothing of it goes into a message. */
+  hideModel?: boolean;
 }
 
 export interface ProblemPlace {
@@ -133,6 +138,10 @@ export interface OntologyOverlayResult {
   stored: Record<OntologyChangeKind, number>;
   /** The row that a problem of the resulting documents comes from; null when it cannot be told. */
   locate: (problem: BusinessProblem) => ProblemPlace | null;
+  /** The data links of concepts without data here, each with why it does not fit. */
+  links: JudgedLink[];
+  /** The file has data links at all. */
+  hasDataLinks: boolean;
 }
 
 type Row = SheetRow & { row: number };
@@ -218,7 +227,10 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
   const replace = mode === 'replace';
   const problems: OntologyOverlayResult['problems'] = [];
   const changes: OntologyRowChange[] = [];
-  const hasSemanticModel = !!layer.ontology.semanticModel;
+  const modelIndex = indexSemanticModel(layer.ontology.semanticModel);
+  const choice = chooseDataLinks(input.dataLinks, workbook.meta.semantic_model_id ?? null, layer.ontology.semanticModelId ?? null);
+  const links: JudgedLink[] = [];
+  const nearest = nameSuggester();
 
   const problem = (
     code: OntologyRowProblemCode,
@@ -260,7 +272,7 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
 
   // ─── The stored layer ──────────────────────────────────────────────────────
 
-  const storedRows = ontologyRows(layer);
+  const storedRows = ontologyRows(layer, { hideData: input.hideModel });
   const cellsOf = new Map<string, Record<string, CellText>>();
   for (const key of ONTOLOGY_SHEET_KEYS) for (const row of storedRows[key]) cellsOf.set(row.id as string, row.cells);
   const forms = ontologyFormsOf(layer.concepts);
@@ -1056,7 +1068,9 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
   let itemByName: Map<string, Item> | undefined;
 
   const stored = { domain: domainsBefore.length, ...totals };
-  return { ontology: current.ontology, mappings: current.mappings, renames, changes, problems, stored, locate };
+  const hasDataLinks =
+    rowsOf.attributes.some((r) => !!cell(r, 'dataField')) || rowsOf.relationships.some((r) => !!cell(r, 'dataRelationship'));
+  return { ontology: current.ontology, mappings: current.mappings, renames, changes, problems, stored, locate, links, hasDataLinks };
 
   // ─── Helpers of the steps above ────────────────────────────────────────────
 
@@ -1315,14 +1329,23 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
     );
   }
 
-  /** Connects the concepts that have no data, from the data cells of the file. */
+  /**
+   * Connects the concepts that have no data, from the data cells of the file. A
+   * cell that does not fit the semantic model is a warning, and its link is
+   * left out: the concept is imported without it.
+   */
   function connectData(before: { ontology: OntologyDocument; mappings: ConceptMapping[] }) {
     const mapped = new Set(before.mappings.map((m) => m.concept));
-    const wanted: MappingItem[] = [];
-    const rowOf = new Map<string, { sheet: OntologySheetKey; row: Row; column: string }>();
-    const changedParts: Part[] = [];
+    const documents = new Map(before.ontology.concepts.map((c) => [c.name, c]));
+    interface Wanted {
+      item: MappingItem;
+      /** By `attribute` or `relationship` name. */
+      parts: Map<string, { part: Part; link: JudgedLink; row: Row; sheet: OntologySheetKey; column: string }>;
+      table: JudgedLink;
+    }
+    const wanted: Wanted[] = [];
     for (const item of items) {
-      if (item.removed || item.refused || !item.row && item.stored === null) continue;
+      if (item.removed || item.refused || (!item.row && item.stored === null)) continue;
       const parts = [...item.attributes, ...item.relationships].filter((p) => p.dataChanged && !p.removed && p.row);
       if (parts.length === 0) continue;
       const column = (p: Part) => (p.kind === 'attribute' ? 'dataField' : 'dataRelationship');
@@ -1331,60 +1354,80 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
         for (const p of parts) {
           // The stored name: the link is followed before the import, a rename included
           const about = { concept: item.label, conceptKey: item.stored ?? item.name };
-          problem('ALREADY_CONNECTED', sheetOf(p), p.row!.row, column(p), 'Change the data of this concept in Knecta.', 'warning', about);
+          problem('ALREADY_CONNECTED', sheetOf(p), p.row!.row, column(p), 'Change its data in Knecta.', 'warning', about);
         }
         continue;
       }
       const filled = parts.filter((p) => p.dataCell !== null && p.dataCell !== undefined);
       if (filled.length === 0) continue;
-      if (!hasSemanticModel) {
-        for (const p of filled) {
-          problem('NO_SEMANTIC_MODEL', sheetOf(p), p.row!.row, column(p), 'The ontology has no semantic model. Leave the data columns empty.');
-        }
-        continue;
-      }
-      const mapping: MappingItem = { concept: item.name, dataset: '', fields: [], relationships: [] };
+
+      const entry: Wanted = {
+        item: { concept: item.name, dataset: '', fields: [], relationships: [] },
+        parts: new Map(),
+        table: { concept: item.label, kind: 'table', column: LINK_COLUMNS.table, value: '', reason: null },
+      };
+      const tables = new Map<string, string>();
+      const identifiers = new Set(documents.get(item.name)?.identify_by ?? []);
+      /** A reason for which every link of the concept is left out. */
+      let whole: DataLinkReason | null = modelIndex ? null : 'no_model';
+      const warn = (code: OntologyRowProblemCode, p: Part, message: string) =>
+        problem(code, sheetOf(p), p.row!.row, column(p), message, 'warning');
+
       for (const p of filled) {
-        const where = { sheet: sheetOf(p), row: p.row!, column: column(p) };
-        if (p.kind === 'relationship') {
-          mapping.relationships.push({ name: p.name!, semanticRelationship: p.dataCell!.trim() });
-          rowOf.set(`${item.name}/${p.name}`, where);
-          changedParts.push(p);
+        const written = p.dataCell!.trim();
+        const kind = p.kind === 'attribute' ? 'field' : 'relationship';
+        const link: JudgedLink = { concept: item.label, kind, column: LINK_COLUMNS[kind], value: written, reason: null };
+        entry.parts.set(p.name!, { part: p, link, row: p.row!, sheet: sheetOf(p), column: column(p) });
+        if (!modelIndex) {
+          warn('NO_SEMANTIC_MODEL', p, 'The ontology has no semantic model. This data link is left out.');
           continue;
         }
-        const written = p.dataCell!.trim();
+        if (p.kind === 'relationship') {
+          entry.item.relationships.push({ name: p.name!, semanticRelationship: written });
+          continue;
+        }
         const [ref, ...more] = expressionFieldRefs(written);
         if (!ref || more.length > 0 || lc(fieldExpression(ref.dataset, ref.field)) !== lc(written)) {
-          problem('UNKNOWN_FIELD', where.sheet, where.row.row, where.column, 'Write one field as dataset.field.');
+          link.reason = 'unknown_field';
+          warn('UNKNOWN_FIELD', p, 'Write one field as dataset.field. This data link is left out.');
           continue;
         }
-        if (mapping.dataset && lc(mapping.dataset) !== lc(ref.dataset)) {
-          problem(
-            'SEVERAL_DATASETS',
-            where.sheet,
-            where.row.row,
-            where.column,
-            `A concept reads one dataset. This concept already reads “${mapping.dataset}”.`,
-          );
+        const found = modelIndex.get(ref.dataset.toLowerCase());
+        tables.set(ref.dataset.toLowerCase(), found?.name ?? ref.dataset);
+        if (tables.size > 1) {
+          whole = 'several_tables';
+          warn('SEVERAL_DATASETS', p, 'A concept reads one dataset. The data links of this concept are left out.');
           continue;
         }
-        mapping.dataset = ref.dataset;
-        mapping.fields.push({ attribute: p.name!, field: ref.field });
-        rowOf.set(`${item.name}/${p.name}`, where);
-        changedParts.push(p);
+        if (!found?.fields.has(ref.field.toLowerCase())) {
+          link.reason = found ? 'unknown_field' : 'unknown_table';
+          if (!found || identifiers.has(p.name!)) whole ??= link.reason;
+          const near = input.hideModel
+            ? undefined
+            : found
+              ? nearest(`fields of ${found.name}`, ref.field, () => found.fields.values())
+              : nearest('datasets', ref.dataset, () => [...modelIndex.values()].map((d) => d.name));
+          const hint = near ? ` Did you mean ${found ? fieldExpression(found.name, near) : near}?` : '';
+          warn('UNKNOWN_FIELD', p, `The semantic model has no ${found ? 'field' : 'dataset'} for this cell.${hint} This data link is left out.`);
+          continue;
+        }
+        entry.item.dataset = found.name;
+        entry.item.fields.push({ attribute: p.name!, field: ref.field });
       }
-      if (mapping.dataset) wanted.push(mapping);
-      else {
+      if (modelIndex && tables.size === 0 && !whole && entry.item.relationships.length > 0) {
+        whole = 'unknown_table';
         for (const p of filled.filter((x) => x.kind === 'relationship')) {
-          problem(
-            'UNKNOWN_FIELD',
-            'relationships',
-            p.row!.row,
-            'dataRelationship',
-            'Fill in the Data field of an attribute of this concept, so that Knecta knows its dataset.',
-          );
+          warn('UNKNOWN_FIELD', p, 'Fill in the Data field of an attribute of this concept, so that Knecta knows its dataset.');
         }
       }
+      entry.table.value = [...tables.values()].join(', ');
+      entry.table.reason = whole;
+      if (tables.size > 0) links.push(entry.table);
+      for (const { link } of entry.parts.values()) {
+        link.reason ??= whole;
+        links.push(link);
+      }
+      if (!whole) wanted.push(entry);
     }
     if (wanted.length === 0) return before;
 
@@ -1392,37 +1435,39 @@ export async function overlayOntology(input: OntologyOverlayInput): Promise<Onto
       semanticModel: layer.ontology.semanticModel,
       concepts: before.ontology.concepts,
       mappings: before.mappings,
-      items: wanted,
+      items: wanted.map((w) => w.item),
     });
-    const firstRowOf = new Map<string, { sheet: OntologySheetKey; row: Row; column: string }>();
-    for (const [key, where] of rowOf) {
-      const concept = key.slice(0, key.indexOf('/'));
-      if (!firstRowOf.has(concept)) firstRowOf.set(concept, where);
-    }
-    const bad = new Set<string>();
+    const byConcept = new Map(wanted.map((w) => [w.item.concept, w]));
+    const made = new Map(built.mappings.map((m) => [m.concept, m]));
     for (const found of built.problems) {
-      const part = found.attribute ?? found.relationship;
-      const where =
-        (part === undefined ? undefined : rowOf.get(`${found.concept}/${part}`)) ?? firstRowOf.get(found.concept);
-      const code: OntologyRowProblemCode = found.code.startsWith('RELATIONSHIP') || found.code === 'TARGET_NOT_CONNECTED'
-        ? 'UNKNOWN_RELATIONSHIP'
-        : 'UNKNOWN_FIELD';
-      bad.add(found.concept);
-      if (where) problem(code, where.sheet, where.row.row, where.column, found.message);
-      else problem(code, 'concepts', null, null, found.message);
+      const entry = byConcept.get(found.concept);
+      if (!entry) continue;
+      const relationship = found.code.startsWith('RELATIONSHIP') || found.code === 'TARGET_NOT_CONNECTED';
+      const own = entry.parts.get(found.attribute ?? found.relationship ?? '') ?? entry.parts.values().next().value!;
+      own.link.reason ??= relationship ? 'unknown_relationship' : 'unknown_field';
+      const code = relationship ? 'UNKNOWN_RELATIONSHIP' : 'UNKNOWN_FIELD';
+      problem(code, own.sheet, own.row.row, own.column, `${found.message}. This data link is left out.`, 'warning');
     }
+    // A concept the builder could not place takes none of its links
+    for (const [concept, entry] of byConcept) {
+      if (made.has(concept)) continue;
+      entry.table.reason ??= 'unknown_field';
+      for (const { link } of entry.parts.values()) link.reason ??= 'unknown_field';
+    }
+    if (choice === 'leave_out') return before;
 
-    for (const p of changedParts) {
-      const name = p.kind === 'attribute' ? 'dataField' : 'dataRelationship';
-      const sheet = p.kind === 'attribute' ? 'attributes' : 'relationships';
-      p.fields.push(header(sheet, name));
+    for (const [concept, entry] of byConcept) {
+      if (!made.has(concept)) continue;
+      for (const { part, link, sheet, column } of entry.parts.values()) {
+        if (link.reason === null) part.fields.push(header(sheet, column));
+      }
     }
     const order = new Map(before.ontology.concepts.map((c, i) => [c.name, i]));
     const concepts = before.ontology.concepts.map((c) => {
       const key = built.identifyBy.get(c.name);
       return key && (c.identify_by ?? []).length === 0 ? { ...c, identify_by: [...key] } : c;
     });
-    const mappings = [...before.mappings, ...built.mappings.filter((m) => !mapped.has(m.concept) && !bad.has(m.concept))].sort(
+    const mappings = [...before.mappings, ...built.mappings.filter((m) => !mapped.has(m.concept))].sort(
       (a, b) => (order.get(a.concept) ?? 0) - (order.get(b.concept) ?? 0),
     );
     return { ontology: { ...before.ontology, concepts }, mappings };

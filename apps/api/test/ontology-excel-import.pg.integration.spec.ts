@@ -15,6 +15,7 @@ import { randomUUID } from 'crypto';
 import { readFileSync, writeFileSync } from 'fs';
 import { load } from 'js-yaml';
 import { join } from 'path';
+import { monitorEventLoopDelay } from 'perf_hooks';
 import request from 'supertest';
 import * as XLSX from 'xlsx';
 import { readWorkbook } from '../src/common/excel/workbook-reader';
@@ -413,7 +414,7 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
     expect(await domainsOf(id)).toEqual([['Sales', 'What we sell, and to whom.', 1]]);
   });
 
-  it('says a filled data cell needs a semantic model, and reports rows instead of failing', async () => {
+  it('leaves out a data link without a semantic model as a warning, and reports rows instead of failing', async () => {
     const id = await makeOntology('no model');
     const book = (await filledTemplate())
       .append('Concepts', 'Concept', [{ Concept: 'Customer', Description: 'x'.repeat(30_000) }, { Concept: 'N'.repeat(600) }])
@@ -425,7 +426,10 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
     const { jobId, report } = await checked(id, book.bytes());
     expect(report.valid).toBe(false);
     const codes = errorsOf(report).map((p: any) => p.code);
-    expect(codes).toEqual(expect.arrayContaining(['NO_SEMANTIC_MODEL', 'UNKNOWN_CONCEPT', 'TEXT_TOO_LONG', 'NAME_TOO_LONG']));
+    expect(codes).toEqual(expect.arrayContaining(['UNKNOWN_CONCEPT', 'TEXT_TOO_LONG', 'NAME_TOO_LONG']));
+    expect(codes).not.toContain('NO_SEMANTIC_MODEL');
+    expect(report.problems).toContainEqual(expect.objectContaining({ code: 'NO_SEMANTIC_MODEL', severity: 'warning' }));
+    expect(report.dataLinks).toMatchObject({ state: 'no_model', fit: 0, notFitting: [expect.objectContaining({ value: 'customer.name', reason: 'no_model' })] });
     const res = await send('post', `/${id}/business/excel/import`, { checkJobId: jobId }).expect(409);
     expect(res.body.code).toBe('CHECK_HAS_PROBLEMS');
     expect((await stateOf(id)).versions).toBe(0);
@@ -560,5 +564,283 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
     // The other sheets name a concept: they follow by their ids
     await timed('3,000 renamed concepts', renamed.bytes());
     expect(await db.ontologyConcept.count({ where: { ontologyId: id, name: { startsWith: 'Item' } } })).toBe(3000);
+  });
+
+  // ─── OSL.8 (#1511): data links, and YAML and JSON documents ────────────────
+
+  const doc = async (id: string, part: 'ontology' | 'mapping', format: 'yaml' | 'json' = 'yaml') =>
+    (await send('get', `/${id}/business/export?part=${part}&format=${format}`).buffer(true).parse(binary).expect(200)).body as Buffer;
+
+  const files = async (id: string, format: 'yaml' | 'json' = 'yaml') => ({
+    ontology: await doc(id, 'ontology', format),
+    mapping: await doc(id, 'mapping', format),
+    format,
+  });
+  type Files = { ontology: Buffer; mapping?: Buffer; format: 'yaml' | 'json' };
+
+  async function documentEnded(id: string, jobId: string) {
+    let job: any;
+    for (let i = 0; i < 6000; i++) {
+      job = (await send('get', `/${id}/business/document/jobs/${jobId}`).expect(200)).body.data;
+      if (job.progress.status !== 'running') return job;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return job;
+  }
+
+  async function documentCheck(id: string, given: Files, mode = 'merge') {
+    const req = send('post', `/${id}/business/document/check`).field('mode', mode).attach('file', given.ontology, `ventas.${given.format}`);
+    if (given.mapping) req.attach('mappingFile', given.mapping, `ventas.mapping.${given.format}`);
+    const started = (await req.expect(202)).body.data;
+    const job = await documentEnded(id, started.jobId);
+    expect([job.progress.status, job.progress.errorCode]).toEqual(['completed', null]);
+    return { jobId: started.jobId as string, job, report: job.report };
+  }
+
+  async function documentImport(id: string, body: { checkJobId: string; dataLinks?: string; acceptOutdated?: boolean }) {
+    const started = (await send('post', `/${id}/business/document/import`, body).expect(202)).body.data;
+    const job = await documentEnded(id, started.jobId);
+    expect([job.progress.status, job.progress.errorCode]).toEqual(['completed', null]);
+    return job;
+  }
+
+  const byRoute = (id: string, given: Files, more: object = {}) =>
+    send('post', `/${id}/business/import`, {
+      mode: 'merge',
+      ontology: given.ontology.toString('utf8'),
+      ...(given.mapping ? { mapping: given.mapping.toString('utf8') } : {}),
+      ...more,
+    });
+
+  const mappingsOf = async (id: string) => (await stateOf(id)).mappings.length;
+  const modelOf = async (id: string) =>
+    db.semanticModel.findUniqueOrThrow({ where: { id: (await db.ontology.findUniqueOrThrow({ where: { id } })).semanticModelId! } });
+
+  describe.each(['yaml', 'json'] as const)('%s documents', (format) => {
+    it('an export imported unchanged makes no change and no version, in a job and by the route', async () => {
+      const id = await seeded(`${format} unchanged`, adventureWorks());
+      const given = await files(id, format);
+      expect(given.ontology.toString()).toContain('knecta:export');
+      const before = await stateOf(id);
+
+      const { jobId, report, job } = await documentCheck(id, given);
+      expect(job.progress.kind).toBe('document_check');
+      expect(job.progress.steps.map((s: any) => s.key)).toEqual(['read_file', 'check_document', 'check_links', 'compare']);
+      expect(report).toMatchObject({ kind: 'ontology', valid: true, changesTotal: 0, outdated: null, file: { sameSubject: true } });
+      expect(report.dataLinks).toMatchObject({ state: 'same', links: 0, notFitting: [] });
+      const applied = await documentImport(id, { checkJobId: jobId });
+      expect(applied.progress.steps.map((s: any) => [s.key, s.state])).toEqual([
+        ['read_file', 'done'],
+        ['check_document', 'done'],
+        // The write itself finds that nothing differs, and stores no version
+        ['save', 'done'],
+        ['update_graph', 'skipped'],
+      ]);
+      await byRoute(id, given).expect((res) => expect([200, 201]).toContain(res.status));
+      expect(await stateOf(id)).toEqual(before);
+      expect(JSON.stringify(before)).not.toContain('knecta:export');
+
+      // A job of one format is not found by the routes of the other
+      await send('get', `/${id}/business/excel/jobs/${jobId}`).expect(404);
+      await send('get', `/${id}/business/excel/jobs/latest`).expect(404);
+      expect((await send('get', `/${id}/business/document/jobs/latest?kind=check`).expect(200)).body.data.jobId).toBe(jobId);
+    });
+
+    it('changes exactly the edited description, and keeps data, rules and calculated concepts', async () => {
+      const id = await seeded(`${format} one edit`, adventureWorks());
+      const given = await files(id, format);
+      const before = await stateOf(id);
+      const document = load(given.ontology.toString()) as any;
+      // A value type is reported as the attribute it is: edit an entity concept
+      const name = document.concepts.find((c: any) => c.type === 'EntityType' && c.description) as { name: string };
+      document.concepts.find((c: any) => c.name === name.name).description = 'Edited in a file.';
+      const { jobId, report } = await documentCheck(id, { ...given, ontology: Buffer.from(JSON.stringify(document)) });
+      expect(report.changes).toEqual([expect.objectContaining({ kind: 'concept', change: 'changed', key: name.name, fields: ['Description'] })]);
+      await documentImport(id, { checkJobId: jobId });
+      const after = await stateOf(id);
+      expect(after.concepts.filter((c, i) => c.description !== before.concepts[i].description).map((c) => c.name)).toEqual([name.name]);
+      // A write stores the mapping of a changed concept anew: compare what the rows say
+      const said = (rows: any[]) =>
+        rows.map(({ id, createdAt, updatedAt, createdByUserId, updatedByUserId, ...rest }) => rest).sort((x, y) => x.conceptId.localeCompare(y.conceptId));
+      expect(said(after.mappings)).toEqual(said(before.mappings));
+      expect(after.versions).toBe(before.versions + 1);
+    });
+
+    it('takes every concept into an ontology without a semantic model, and lists the links', async () => {
+      const from = await seeded(`${format} to no model`, adventureWorks());
+      const id = await makeOntology(`${format} no model`);
+      const { jobId, report } = await documentCheck(id, await files(from, format));
+      expect(report).toMatchObject({ valid: true, dataLinks: { state: 'no_model', here: null, fit: 0 } });
+      expect(report.dataLinks.notFitting.length).toBeGreaterThan(14);
+      await documentImport(id, { checkJobId: jobId, dataLinks: 'use_fitting' });
+      expect((await stateOf(id)).concepts.length).toBe((await stateOf(from)).concepts.length);
+      expect(await mappingsOf(id)).toBe(0);
+    });
+
+    it('leaves the links out on another model unless asked for, and concepts with data keep it', async () => {
+      const from = await seeded(`${format} from`, adventureWorks());
+      const given = await files(from, format);
+      const linked = await mappingsOf(from);
+
+      const left = await makeOntology(`${format} other left`, adventureWorks());
+      const first = await documentCheck(left, given);
+      expect(first.report.dataLinks).toMatchObject({ state: 'other', concepts: linked });
+      expect(first.report.dataLinks.fit).toBe(first.report.dataLinks.links);
+      await documentImport(left, { checkJobId: first.jobId });
+      expect(await mappingsOf(left)).toBe(0);
+
+      const used = await makeOntology(`${format} other used`, adventureWorks());
+      const second = await documentCheck(used, given);
+      await documentImport(used, { checkJobId: second.jobId, dataLinks: 'use_fitting' });
+      expect(await mappingsOf(used)).toBe(linked);
+
+      // A concept that has data keeps it, and the file's other data is told
+      const changed = load(given.mapping!.toString()) as any;
+      changed.concept_mappings[0].object_mappings = changed.concept_mappings[1].object_mappings;
+      const before = await stateOf(used);
+      const third = await documentCheck(used, { ...given, mapping: Buffer.from(JSON.stringify(changed)) });
+      expect(third.report.problems).toContainEqual(expect.objectContaining({ code: 'ALREADY_CONNECTED', severity: 'warning' }));
+      await documentImport(used, { checkJobId: third.jobId, dataLinks: 'use_fitting' });
+      expect(await stateOf(used)).toEqual(before);
+    });
+
+    it('tells first that the ontology changed since the export, and undoes nothing without a yes', async () => {
+      const id = await seeded(`${format} outdated`, adventureWorks());
+      const given = await files(id, format);
+      await addDomain(id, 'Added afterwards', 'Later.');
+      const before = await stateOf(id);
+      const { jobId, report } = await documentCheck(id, given, 'replace');
+      expect(report.outdated).toMatchObject({ changedBy: [expect.objectContaining({ displayName: 'Ana Morales' })] });
+      expect((await send('post', `/${id}/business/document/import`, { checkJobId: jobId }).expect(409)).body.code).toBe('WORKBOOK_OUTDATED');
+      const dry = await byRoute(id, given, { mode: 'replace', dryRun: true }).expect((res) => expect([200, 201]).toContain(res.status));
+      expect(dry.body.data.outdated).toMatchObject({ currentVersion: before.model!.version });
+      expect((await byRoute(id, given, { mode: 'replace' }).expect(409)).body.code).toBe('FILE_OUTDATED');
+      expect(await stateOf(id)).toEqual(before);
+    });
+
+    it('takes a file without the facts of its export as of an unknown model', async () => {
+      const from = await seeded(`${format} older`, adventureWorks());
+      const given = await files(from, format);
+      const ontology = load(given.ontology.toString()) as any;
+      delete ontology.annotations['knecta:export'];
+      const mapping = load(given.mapping!.toString()) as any;
+      delete mapping.nonportable_extensions;
+      const id = await makeOntology(`${format} older into`, adventureWorks());
+      const { jobId, report } = await documentCheck(id, {
+        format,
+        ontology: Buffer.from(JSON.stringify(ontology)),
+        mapping: Buffer.from(JSON.stringify(mapping)),
+      });
+      expect(report).toMatchObject({ outdated: null, dataLinks: { state: 'unknown', file: null } });
+      await documentImport(id, { checkJobId: jobId });
+      expect(await mappingsOf(id)).toBe(await mappingsOf(from));
+    });
+
+    it('lists what a Replace removes, with the concepts that lose data', async () => {
+      const id = await seeded(`${format} replace`, adventureWorks());
+      const given = await files(id, format);
+      const ontology = load(given.ontology.toString()) as any;
+      const referenced = new Set(ontology.concepts.flatMap((c: any) => (c.relationships ?? []).flatMap((r: any) => r.roles.map((x: any) => x.concept))));
+      const gone = ontology.concepts.find((c: any) => c.type === 'EntityType' && !referenced.has(c.name)).name;
+      ontology.concepts = ontology.concepts.filter((c: any) => c.name !== gone);
+      const mapping = load(given.mapping!.toString()) as any;
+      mapping.concept_mappings = mapping.concept_mappings.filter((m: any) => m.concept !== gone);
+      const { jobId, report } = await documentCheck(
+        id,
+        { format, ontology: Buffer.from(JSON.stringify(ontology)), mapping: Buffer.from(JSON.stringify(mapping)) },
+        'replace',
+      );
+      expect(report.losingData).toEqual([gone]);
+      expect(report.changes).toContainEqual(expect.objectContaining({ kind: 'concept', change: 'removed', key: gone }));
+      await documentImport(id, { checkJobId: jobId });
+      await expect(conceptOf(id, gone)).rejects.toThrow();
+    });
+  });
+
+  describe('a workbook and the semantic model of its links', () => {
+    it('lists the links for an ontology without a model, and stores none', async () => {
+      const from = await seeded('book to no model', adventureWorks());
+      const id = await makeOntology('book no model');
+      const { jobId, report } = await checked(id, await exported(from));
+      expect(report).toMatchObject({ valid: true, dataLinks: { state: 'no_model', fit: 0 } });
+      await imported(id, jobId);
+      expect(await mappingsOf(id)).toBe(0);
+      expect((await stateOf(id)).concepts.length).toBeGreaterThan(13);
+    });
+
+    it('leaves the links out on another model, or takes those that fit when asked', async () => {
+      const bytes = await exported(await seeded('book from', adventureWorks()));
+      for (const [dataLinks, expected] of [[undefined, 0], ['use_fitting', 14]] as const) {
+        const id = await makeOntology(`book other ${dataLinks}`, adventureWorks());
+        const { jobId, report } = await checked(id, bytes);
+        expect(report.dataLinks).toMatchObject({ state: 'other', concepts: 14 });
+        const started = (await send('post', `/${id}/business/excel/import`, { checkJobId: jobId, dataLinks }).expect(202)).body.data;
+        expect((await ended(id, started.jobId)).progress.status).toBe('completed');
+        expect(await mappingsOf(id)).toBe(expected);
+      }
+    });
+  });
+
+  it('gives a person without access to the model nothing of it, in a file or a report', async () => {
+    const id = await seeded('hidden model', adventureWorks());
+    const semantic = await modelOf(id);
+    const connection = await db.dataConnection.findFirstOrThrow({ where: { id: semantic.connectionId! } });
+    const role = await db.role.findUniqueOrThrow({ where: { name: 'contributor' } });
+    const other = await db.user.create({ data: { email: 'luis.ortega@example.test', displayName: 'Luis Ortega', userRoles: { create: { roleId: role.id } } } });
+    await db.ontology.update({ where: { id }, data: { ownerUserId: other.id } });
+    const mine = token;
+    const { JwtService } = require('@nestjs/jwt') as typeof import('@nestjs/jwt');
+    token = real.module.get(JwtService, { strict: false }).sign({ sub: other.id, email: other.email, roles: ['contributor'] });
+    try {
+      const given = await files(id);
+      const book = await exported(id);
+      const checkedBook = await checked(id, book);
+      const checkedDocument = await documentCheck(id, given);
+      const workbook = XLSX.read(book, { type: 'buffer' });
+      const cells = workbook.SheetNames.map((n) => XLSX.utils.sheet_to_csv(workbook.Sheets[n])).join('\n');
+      const all = [given.ontology.toString(), given.mapping!.toString(), cells, JSON.stringify(checkedBook.report), JSON.stringify(checkedDocument.report)].join('\n');
+      for (const secret of [semantic.id, semantic.name, connection.name, connection.id]) expect(all).not.toContain(secret);
+      expect(cells).toContain('A semantic model you have no access to');
+      expect((load(given.mapping!.toString()) as any).concept_mappings).toEqual([]);
+    } finally {
+      token = mine;
+    }
+  });
+
+  it('takes a 5 MB document by the route, and a 10 MB one in a job while the API goes on answering', async () => {
+    const big = (bytes: number) => {
+      const concepts = Array.from({ length: 1000 }, (_, i) => ({
+        name: `Concept${i}`,
+        type: 'EntityType',
+        description: 'x'.repeat(Math.floor(bytes / 1000) - 120),
+        annotations: { 'knecta:display_name': `Concept ${i}` },
+      }));
+      return Buffer.from(JSON.stringify({ version: '0.3.0.dev0', name: 'Big', concepts }));
+    };
+    const route = await makeOntology('big by the route');
+    await byRoute(route, { format: 'json', ontology: big(5_000_000) }, { dryRun: true }).expect((res) => expect([200, 201]).toContain(res.status));
+
+    const id = await makeOntology('big in a job');
+    const file = big(10_000_000);
+    let longest = 0;
+    let running = true;
+    const health = (async () => {
+      while (running) {
+        const at = Date.now();
+        await request(real.app.getHttpServer()).get('/api/health/live').expect(200);
+        longest = Math.max(longest, Date.now() - at);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    })();
+    const delay = monitorEventLoopDelay({ resolution: 10 });
+    delay.enable();
+    const { jobId } = await documentCheck(id, { format: 'json', ontology: file });
+    await documentImport(id, { checkJobId: jobId });
+    delay.disable();
+    running = false;
+    await health;
+    process.stdout.write(`10 MB document (${file.length} bytes): health at most ${longest} ms, event loop held at most ${Math.round(delay.max / 1e6)} ms\n`);
+    expect(longest).toBeLessThan(1000);
+    expect(await db.ontologyConcept.count({ where: { ontologyId: id } })).toBe(1000);
   });
 });

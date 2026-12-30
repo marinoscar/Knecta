@@ -133,6 +133,11 @@ const ROUTES: Record<string, RouteCase> = {
   'GET /ontologies/business/template': ok(),
   'POST /ontologies/:id/business/excel/export': { status: 202 },
   'GET /ontologies/:id/business/excel/jobs/latest': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
+  'GET /ontologies/:id/business/document/jobs/latest': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
+  'GET /ontologies/:id/business/document/jobs/:jobId': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
+  'POST /ontologies/:id/business/document/jobs/:jobId/cancel': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
+  'POST /ontologies/:id/business/document/check': { status: 400 },
+  'POST /ontologies/:id/business/document/import': unknown({ code: 'EXCEL_JOB_NOT_FOUND', body: { checkJobId: '00000000-0000-4000-8000-000000000000' } }),
   'GET /ontologies/:id/business/excel/jobs/:jobId': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
   'POST /ontologies/:id/business/excel/jobs/:jobId/cancel': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
   'GET /ontologies/:id/business/excel/jobs/:jobId/file': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
@@ -392,14 +397,14 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       }
     });
 
-    it('a mapping is refused in an import too, dry run included; one without mappings is not', async () => {
+    it('a mapping in an import is listed and left out, and the concept route refuses one (OSL.8)', async () => {
       const { id } = await fixture();
       const ontology = { version: VERSION, name: 'Ventas', concepts: [{ name: 'Tienda', type: 'EntityType' }] };
       const mapping = { version: VERSION, name: 'ventas_mapping', ontology_ref: { name: 'Ventas' }, semantic_model_ref: { name: 'ventas' }, concept_mappings: [{ concept: 'Tienda', object_mappings: [{ expression: 'tiendas.id' }] }] };
-      for (const dryRun of [true, false]) {
-        expect((await send('POST', `/ontologies/${id}/business/import`, { body: { mode: 'merge', ontology, mapping, dryRun } })).body.code).toBe(NO_MODEL);
-      }
+      const dry = await send('POST', `/ontologies/${id}/business/import`, { body: { mode: 'merge', ontology, mapping, dryRun: true } });
+      expect(dry.body.data.dataLinks).toMatchObject({ state: 'no_model', here: null, fit: 0 });
       expect(await db.changeVersion.count({ where: { ontologyId: id } })).toBe(2);
+      expect((await send('PUT', `/ontologies/${id}/business/concepts/Cliente/mapping`, { body: { object_mappings: [{ expression: 'tiendas.id' }] } })).body.code).toBe(NO_MODEL);
       // Taking a mapping away needs no data
       await answered(200, 'PUT', `/ontologies/${id}/business/concepts/Cliente/mapping`, { body: {} });
     });

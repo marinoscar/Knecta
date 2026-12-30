@@ -74,6 +74,7 @@ describe('Business layer at scale (#712)', () => {
       } as any,
       undefined,
       user,
+      async () => true,
     );
 
   it('loadLayer returns every concept, relationship and mapping in order across page borders', async () => {
