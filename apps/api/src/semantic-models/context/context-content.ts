@@ -9,7 +9,7 @@ import { assertGeneralFits, contextPlan } from './context-selection';
 import { isBlank, joinContextParts, type ContextPartContent } from './context-parts';
 import { estimateContextTokens, type PhaseWindow } from './context-window';
 import type { OtherTables, SchemaNamesCode } from './schema-tables.service';
-import { pacer } from './sections/context-sections.service';
+import { pacer } from '../../common/utils/yield-to-event-loop';
 import { sectionMatcher, type SectionVocabulary } from './sections/match-sections';
 import { splitSections } from './sections/split-sections';
 

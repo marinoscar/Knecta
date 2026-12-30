@@ -40,6 +40,11 @@ export class TableStream {
     this.at += 1;
   }
 
+  /** Tables read so far. */
+  get read(): number {
+    return this.tables.length;
+  }
+
   /** All tables of the stream; null while that is not known. */
   get total(): number | null {
     return this.known ?? (this.ended ? this.tables.length : null);

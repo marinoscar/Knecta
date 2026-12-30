@@ -157,9 +157,10 @@ const generation: Process = {
     await page.getByRole('button', { name: 'Skip for now' }).click();
     await page.getByRole('checkbox', { name: /^Benchmark: Knecta fixture/ }).check();
     await page.getByRole('button', { name: 'Next: tables' }).click();
-    // The sample's source, then its database: the one saved on the connection is marked "default"
-    await page.getByRole('button', { name: /^Benchmark: Knecta fixture, / }).click();
-    await page.getByRole('list', { name: 'Databases' }).getByRole('button', { name: /, default$/ }).click();
+    // Browsing the sample's source: its saved database, the fixture's schema, and that schema's tables
+    await page.getByRole('list', { name: 'databases' }).getByRole('button', { name: / saved$/ }).click();
+    await page.getByRole('list', { name: 'schemas' }).getByRole('button', { name: new RegExp(`^${env('E2E_SCHEMA')} `) }).click();
+    await page.getByRole('button', { name: /^Open the [\d,]+ tables$/ }).click();
     for (const table of ['customers', 'orders']) await page.getByRole('checkbox', { name: new RegExp(`^Select ${table},`) }).check();
     await page.getByRole('button', { name: 'Next: generate' }).click();
     await page.getByRole('button', { name: 'Generate', exact: true }).click();

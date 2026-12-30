@@ -7,36 +7,14 @@ import {
   catalogErrorMessage,
   dbTypeLabel,
   type CatalogConnection,
-  type CatalogTable,
 } from '../../../services/catalog';
 import type { TableReference } from '../../../types';
-import { useDebounced } from '../tables';
-import { useCatalogTree, type DatabaseLevel } from './useCatalogTree';
-import { useSchemaChoice, type Notice } from './useSchemaChoice';
-import { tableKey, useTableSelection } from './useTableSelection';
-
-/** Longer than elsewhere: the catalog takes 120 requests a minute. */
-export const CATALOG_SEARCH_DELAY_MS = 500;
-
-/** Where the person is inside the step "Tables". */
-export type TablePlace =
-  | { screen: 'sources' }
-  | { screen: 'databases'; connectionId: string }
-  | { screen: 'tables'; connectionId: string; database: string };
+import { useCatalogTree } from './useCatalogTree';
+import { countedTables, useSelectMany, type Notice } from './useSelectMany';
+import { useTableFinder } from './useTableFinder';
+import { tableKey, useTableSelection, type SelectedTable } from './useTableSelection';
 
 export type TestState = 'testing' | 'failed' | 'ok';
-
-export const referenceOf = (t: CatalogTable): TableReference => ({ connectionId: t.connectionId, database: t.database, schema: t.schema, table: t.name });
-
-/**
- * The one database there is to choose from, so its connection opens on the
- * tables. Not when the others could not be read: then the person is told.
- */
-function soleDatabase(level: DatabaseLevel | undefined): string | undefined {
-  if (level?.status !== 'ready' || level.items.length !== 1) return undefined;
-  if (level.listing.status === 'saved_only' && level.listing.reason !== 'not_supported') return undefined;
-  return level.items[0].name;
-}
 
 /**
  * The connections data imports made. `complete` is false when they could not all
@@ -112,82 +90,31 @@ export function useTablePicker(start: PickerStart) {
   /** The chosen connections that Knecta can list, as "Tables" offers them. */
   const sources = useMemo(() => tree.connections.filter((c) => c.capabilities.discovery && connectionIds.includes(c.id)), [tree.connections, connectionIds]);
 
-  // ------------------------------------------------------------ the screen
-  const [place, setPlace] = useState<TablePlace>({ screen: 'sources' });
-  /** The source that was tapped, while its databases are read. */
-  const [opening, setOpening] = useState<string | null>(null);
-  /** Raised by every move of the person: what was still on its way then no longer moves the screen. */
-  const moves = useRef(0);
-  const cancelOpening = useCallback(() => {
-    moves.current += 1;
-    setOpening(null);
-  }, []);
-
-  const [typed, setTyped] = useState('');
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const go = (next: TablePlace) => {
-    cancelOpening();
-    setTyped('');
-    setNotice(null);
-    setPlace(next);
-  };
-  const openDatabase = (connectionId: string, database: string) => go({ screen: 'tables', connectionId, database });
-  /** Its tables when there is one database, else its databases. */
-  const land = (connectionId: string, level: DatabaseLevel) => {
-    const sole = soleDatabase(level);
-    if (sole === undefined) go({ screen: 'databases', connectionId });
-    else openDatabase(connectionId, sole);
-  };
-  const openSource = (id: string) => {
-    const level = tree.databases[id];
-    if (level?.status === 'ready' && level.items.length > 0) {
-      land(id, level);
-      return;
-    }
-    cancelOpening();
-    setOpening(id);
-    // What failed, or showed nothing, is read again past the API's memory
-    if (level && level.status !== 'loading') tree.retry(id);
-    else tree.open(id);
-  };
-  // One move, once the databases are known; a failure stays on the card
-  const openingLevel = opening === null ? undefined : tree.databases[opening];
-  useEffect(() => {
-    if (opening === null || !openingLevel || openingLevel.status === 'loading') return;
-    if (openingLevel.status === 'ready' && openingLevel.items.length > 0) land(opening, openingLevel);
-    else setOpening(null);
-    // `land` is new on every render and only sets state
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opening, openingLevel]);
-  const backToSources = () => go({ screen: 'sources' });
-  const backToDatabases = () => {
-    if (place.screen === 'tables') go({ screen: 'databases', connectionId: place.connectionId });
-  };
-  /** Whether the Databases screen of a connection has something to choose. */
-  const hasOneDatabase = (id: string) => soleDatabase(tree.databases[id]) !== undefined;
-
-  // ------------------------------------------------------------ table list
-  // An emptied box counts at once, so another database never starts with the search of the last one
-  const settled = useDebounced(typed.trim(), CATALOG_SEARCH_DELAY_MS);
-  const q = typed.trim() ? settled : '';
-  const settling = typed.trim() !== q;
+  const finder = useTableFinder(sources);
 
   // ------------------------------------------------------------ selecting
-  const schemas = useSchemaChoice(selection, setNotice, nameOf);
-  const toggle = (t: CatalogTable) => {
-    const key = tableKey(referenceOf(t));
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const many = useSelectMany(selection, setNotice, nameOf);
+  const toggle = ({ connectionId, database, schema, table, columnCount }: SelectedTable) => {
+    const chosen = { connectionId, database, schema, table, columnCount };
+    const key = tableKey(chosen);
     if (selection.tables.has(key)) {
       selection.remove([key]);
       setNotice(null);
       return;
     }
-    const refused = selection.add([{ ...referenceOf(t), columnCount: t.columnCount }]);
+    const { refused } = selection.add([chosen]);
     setNotice(refused ? { severity: 'warning', text: refused } : null);
   };
   const clear = () => {
-    schemas.dropPending();
+    many.dropPending();
     selection.clear();
     setNotice({ severity: 'info', text: 'The selection is empty.', undo: true });
+  };
+  /** Takes away what came in one way: a schema, a search, the documents, or the tables picked by themselves. */
+  const removeWay = (key: string) => {
+    const removed = selection.removeWay(key);
+    setNotice({ severity: 'info', text: `${countedTables(removed)} removed.`, undo: true });
   };
   const undoClear = () => {
     selection.undoClear();
@@ -198,11 +125,10 @@ export function useTablePicker(start: PickerStart) {
   const chooseConnection = (id: string) => setConnectionIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
   /** Its tables go too: a draft holds tables of its connections only. */
   const dropConnection = (id: string) => {
-    schemas.dropPending();
+    many.dropPending();
     selection.dropConnection(id);
     setNotice(null);
     setConnectionIds((ids) => ids.filter((v) => v !== id));
-    if (opening === id || (place.screen !== 'sources' && place.connectionId === id)) backToSources();
   };
 
   /** The added connection, until the connections are listed. */
@@ -242,9 +168,7 @@ export function useTablePicker(start: PickerStart) {
     tree, selection, typeLabelOf, connectionOf, nameOf,
     needsTest, tests, test, canTest, canAddConnection: hasPermission('connections:write'),
     connectionIds, sources, lost, chooseConnection, dropConnection, saved,
-    place, opening, openSource, openDatabase, backToSources, backToDatabases, cancelOpening, hasOneDatabase,
-    typed, setTyped, q, settling,
-    notice, setNotice, toggle, schemas, clear, undoClear,
+    finder, many, notice, setNotice, toggle, clear, removeWay, undoClear,
     unusable, canContinue,
   };
 }
