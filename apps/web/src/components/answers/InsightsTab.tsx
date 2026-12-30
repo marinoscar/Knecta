@@ -258,19 +258,19 @@ function WhyNotRight({ insights, to }: { insights: AnswerInsights; to: string })
 function ByDataset({ datasets }: { datasets: readonly InsightsDataset[] }) {
   const weakest = weakestDataset(datasets);
   return (
-    <Section title="Quality by dataset" subtitle="Where answers are weakest, and where verified queries are missing">
+    <Section title="Quality by table" subtitle="Where answers are weakest, and where verified queries are missing">
       {datasets.length === 0 ? (
         <Typography variant="body2" color="text.secondary">
-          No answer of this period recorded the datasets it read.
+          No answer of this period recorded the tables it read.
         </Typography>
       ) : (
         <>
           <FiguresTable
-            label="Quality by dataset"
+            label="Quality by table"
             items={datasets}
             getKey={(d) => d.dataset}
             always={weakest}
-            nameHeader="Dataset"
+            nameHeader="Table"
             name={(d) => (
               <Stack direction="row" useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5 }}>
                 <span>{d.dataset}</span>
@@ -284,7 +284,7 @@ function ByDataset({ datasets }: { datasets: readonly InsightsDataset[] }) {
               ['Verified queries', (d) => (d.verifiedQueries === null ? NOT_RECORDED : number(d.verifiedQueries))],
             ]}
           />
-          <Note>An answer counts under each dataset it read, so the rows can add up to more than the total.</Note>
+          <Note>An answer counts under each table it read, so the rows can add up to more than the total.</Note>
         </>
       )}
     </Section>

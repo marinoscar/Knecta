@@ -568,7 +568,7 @@ describe('Doctor tab: permissions', () => {
     const customer = await screen.findByRole('region', { name: 'Customer' });
     expect(screen.queryByRole('button', { name: /run check-up|full examination|rebuild/i })).not.toBeInTheDocument();
     expect(screen.getByText('This needs someone who may edit ontologies.')).toBeInTheDocument();
-    expect(within(customer).getByRole('link', { name: 'Open the dataset' })).toBeInTheDocument();
+    expect(within(customer).getByRole('link', { name: 'Open the table' })).toBeInTheDocument();
   });
 
   it('offers no run and no cancel of a live run without ontologies:write', async () => {

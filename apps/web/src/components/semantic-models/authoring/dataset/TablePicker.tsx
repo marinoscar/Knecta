@@ -146,7 +146,7 @@ export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: T
             Back
           </Link>
           <Typography id="table-picker-title" component="h2" variant="h6">
-            {pick ? 'Insert a table' : 'Add dataset from a table'}
+            {pick ? 'Insert a table' : 'Add a table from the database'}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
             Connection {source.connectionName} · database{' '}
@@ -199,7 +199,7 @@ export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: T
       </DialogContent>
       <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.5, flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
         <Typography variant="body2" color="text.secondary" sx={{ flex: { xs: '1 1 100%', sm: '1 1 240px' } }}>
-          {pick ? 'Its full name goes into the query, where the cursor is.' : 'No AI call: the dataset is filled from the database catalog.'}
+          {pick ? 'Its full name goes into the query, where the cursor is.' : 'No AI call: the table is filled from the database catalog.'}
         </Typography>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" disabled={!picked || using} startIcon={using ? <CircularProgress size={16} color="inherit" /> : undefined} onClick={() => void use()}>

@@ -44,7 +44,7 @@ const counted = (n: number, one: string, many: string) => `${n.toLocaleString('e
 export function failedCountWords(entries: readonly Named[]): string {
   const queries = entries.filter(isQueryNamed).length;
   const tables = entries.length - queries;
-  return [tables > 0 || queries === 0 ? counted(tables, 'table', 'tables') : null, queries > 0 ? counted(queries, 'dataset from a query', 'datasets from a query') : null]
+  return [tables > 0 || queries === 0 ? counted(tables, 'table', 'tables') : null, queries > 0 ? counted(queries, 'table from a query', 'tables from a query') : null]
     .filter(Boolean)
     .join(' and ');
 }

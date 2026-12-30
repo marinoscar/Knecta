@@ -40,7 +40,7 @@ export function useReviewDatasets(ontologyId: string, stored: readonly string[])
         setPartial(overview.datasets.length < overview.totals.datasets);
         setOptions(datasets.sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name)));
       })
-      .catch(() => live && setError("Couldn't load the datasets."));
+      .catch(() => live && setError("Couldn't load the tables."));
     return () => {
       live = false;
     };

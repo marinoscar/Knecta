@@ -76,7 +76,7 @@ export function sourceChanges(f: DoctorFinding): SourceChanges | null {
             tone: uncertain ? 'unknown' : 'removed',
             word: uncertain ? 'Not visible' : 'Removed',
             name: table,
-            detail: datasets.length > 0 ? `table behind the ${datasets.length === 1 ? 'dataset' : 'datasets'} ${joinNames(datasets)}` : 'table',
+            detail: datasets.length > 0 ? `table of the database behind the ${datasets.length === 1 ? 'table' : 'tables'} ${joinNames(datasets)}` : 'table of the database',
           },
         ],
         sentence,

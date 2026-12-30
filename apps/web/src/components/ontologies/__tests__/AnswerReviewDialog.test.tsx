@@ -180,7 +180,7 @@ describe('Answer review (DIAG2.3)', () => {
   it('finds datasets and concepts by typing, a page of concepts at a time', async () => {
     const { user } = setup({ ...review, expectedDatasets: [], expectedConcepts: [] });
     const dialog = await openEdit(user);
-    const datasets = within(dialog).getByRole('combobox', { name: /datasets/i });
+    const datasets = within(dialog).getByRole('combobox', { name: /tables/i });
     await user.click(datasets);
     fireEvent.change(datasets, { target: { value: 'perm' } });
     fireEvent.click(await screen.findByRole('option', { name: /permits/i }));
@@ -235,7 +235,7 @@ describe('Answer review (DIAG2.3)', () => {
     const dialog = await openEdit(user);
     await user.click(within(dialog).getByRole('combobox', { name: /should have done/i }));
     await user.click(await screen.findByRole('option', { name: 'Not specified' }));
-    await user.click(within(dialog).getByRole('combobox', { name: /datasets/i }));
+    await user.click(within(dialog).getByRole('combobox', { name: /tables/i }));
     await user.keyboard('{Backspace}');
     await user.click(within(dialog).getByRole('combobox', { name: /concepts/i }));
     await user.keyboard('{Backspace}');
@@ -306,8 +306,8 @@ describe('Answer review (DIAG2.3)', () => {
     await waitFor(() => expect(sql).toHaveAccessibleDescription(/dry run on the warehouse failed: column "regoin" does not exist/i));
     expect(sql).toHaveValue('SELECT regoin FROM work_orders');
     expect(sql).toBeInvalid();
-    const datasets = within(dialog).getByRole('combobox', { name: /datasets/i });
-    expect(datasets).toHaveAccessibleDescription(/not a dataset of this ontology: “work_orders”/i);
+    const datasets = within(dialog).getByRole('combobox', { name: /tables/i });
+    expect(datasets).toHaveAccessibleDescription(/not a table of this ontology: “work_orders”/i);
     expect(datasets).toHaveFocus();
     expect(within(dialog).getByRole('combobox', { name: /concepts/i })).toHaveAccessibleDescription(/not a concept of this ontology: “WorkOrder”/i);
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
@@ -349,12 +349,12 @@ describe('Answer review (DIAG2.3)', () => {
   it('keeps stored names that no longer exist, marked and removable', async () => {
     const { user } = setup({ ...review, expectedDatasets: ['work_orders', 'old_orders'], expectedConcepts: ['OldConcept'] });
     const dialog = await openEdit(user);
-    const datasets = within(dialog).getByRole('combobox', { name: /datasets/i });
+    const datasets = within(dialog).getByRole('combobox', { name: /tables/i });
     await waitFor(() => expect(datasets).toHaveAccessibleDescription(/no longer in this ontology: old_orders/i));
     await waitFor(() =>
       expect(within(dialog).getByRole('combobox', { name: /concepts/i })).toHaveAccessibleDescription(/no longer in this ontology: OldConcept/i),
     );
-    const chip = within(dialog).getByRole('button', { name: /^old_orders, not a dataset/i });
+    const chip = within(dialog).getByRole('button', { name: /^old_orders, not a table/i });
     fireEvent.click(within(chip).getByTestId('CancelIcon'));
     expect(within(dialog).queryByRole('button', { name: /^old_orders/i })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Save review' }));
@@ -366,7 +366,7 @@ describe('Answer review (DIAG2.3)', () => {
   it('offers no more names once 20 are chosen', async () => {
     const { user } = setup({ ...review, expectedDatasets: Array.from({ length: 20 }, (_, i) => `d_${i}`) });
     const dialog = await openEdit(user);
-    const datasets = within(dialog).getByRole('combobox', { name: /datasets/i });
+    const datasets = within(dialog).getByRole('combobox', { name: /tables/i });
     expect(datasets).toHaveAccessibleDescription(/20 is the most you can choose/i);
     await user.click(datasets);
     expect(await screen.findByRole('option', { name: /permits/i })).toHaveAttribute('aria-disabled', 'true');

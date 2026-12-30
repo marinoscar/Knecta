@@ -77,7 +77,7 @@ export interface ImportModelDialogProps {
 }
 
 const KIND_LABEL: Record<ElementKind, string> = {
-  dataset: 'Datasets',
+  dataset: 'Tables',
   field: 'Fields',
   relationship: 'Relationships',
   metric: 'Metrics',

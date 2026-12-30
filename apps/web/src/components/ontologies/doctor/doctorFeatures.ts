@@ -32,14 +32,14 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     no_rows: 'Another examination gives the same result until the source table has rows with a value in the joined columns.',
     sample_too_small: `Another examination gives the same result until the source table has at least 20 different keys. ${CHECK_JOIN}`,
     unsupported_type: `Another examination gives the same result while the joined columns have these types. ${CHECK_JOIN}`,
-    source_unresolved: 'Another examination gives the same result until the semantic model says which connection each dataset is on.',
-    column_missing: 'Another examination gives the same result until the relationship names columns that its datasets have. Correct it in the semantic model.',
+    source_unresolved: 'Another examination gives the same result until the semantic model says which connection each table is on.',
+    column_missing: 'Another examination gives the same result until the relationship names columns that its tables have. Correct it in the semantic model.',
   },
   metric_dry_run_inconclusive: {
     no_expression: 'Another examination gives the same result until the metric has a formula. Add one, or remove the metric.',
     parse_error: 'Another examination gives the same result until the formula can be read. Correct the formula of the metric.',
-    cross_source_metric: 'Another examination gives the same result while the metric uses datasets of several connections. Check by hand that the formula gives the right result.',
-    source_unresolved: 'Another examination gives the same result until the semantic model says which connection each dataset is on.',
+    cross_source_metric: 'Another examination gives the same result while the metric uses tables of several connections. Check by hand that the formula gives the right result.',
+    source_unresolved: 'Another examination gives the same result until the semantic model says which connection each table is on.',
     dry_run_not_built: 'Another examination gives the same result while no test query can be built. Check the formula of the metric and the relationships it needs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the formula gives the right result.',
     input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
@@ -50,7 +50,7 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     source_ambiguous: 'Another examination gives the same result until the SQL names the schema or the database of its tables, so that they are on one connection only.',
     dry_run_skipped: 'Another examination skips it again: this kind of statement has no dry run. Check by hand that the query runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
-    query_dataset_not_supported_yet: 'Another examination gives the same result while the SQL reads a dataset whose query reads tables of several connections. Check by hand that the query runs.',
+    query_dataset_not_supported_yet: 'Another examination gives the same result while the SQL reads a table from a query that joins tables of several connections. Check by hand that the query runs.',
     input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   query_dry_run_inconclusive: {
@@ -60,7 +60,7 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   query_key_inconclusive: {
-    no_primary_key: 'Another examination gives the same result until the dataset names a primary key. Choose one in the semantic model.',
+    no_primary_key: 'Another examination gives the same result until the table names a primary key. Choose one in the semantic model.',
     input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   examination_incomplete: {

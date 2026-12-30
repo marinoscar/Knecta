@@ -90,8 +90,8 @@ describe('relationshipFragment', () => {
 
   it('says what is missing, in order', () => {
     const full = newRelationshipFragment({ name: 'n', from: 'a', to: 'b', pairs: [{ from: 'x', to: 'y' }] });
-    expect(missingInRelationship(newRelationshipFragment(), [])).toBe('Choose the two datasets to save.');
-    expect(missingInRelationship(full, [], 'z')).toBe('One of the two datasets has to be z.');
+    expect(missingInRelationship(newRelationshipFragment(), [])).toBe('Choose the two tables to save.');
+    expect(missingInRelationship(full, [], 'z')).toBe('One of the two tables has to be z.');
     expect(missingInRelationship(withRelationshipValues(full, { pairs: [{ from: 'x', to: '' }] }), [])).toBe('Choose both columns of every pair to save.');
     expect(missingInRelationship(withRelationshipValues(full, { name: ' ' }), [])).toBe('Give it a name to save.');
     expect(missingInRelationship(full, ['N'])).toBe('Another relationship is named n. Choose another name.');

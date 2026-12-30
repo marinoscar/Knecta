@@ -57,7 +57,7 @@ describe('ConnectionsPage', () => {
 
     it('renders the page description', async () => {
       render(<ConnectionsPage />);
-      expect(screen.getByText('Manage your database connection configurations')).toBeInTheDocument();
+      expect(screen.getByText('Where is the data? The databases and file stores Knecta may read.')).toBeInTheDocument();
     });
 
     it('shows a loading skeleton initially', () => {
@@ -186,7 +186,7 @@ describe('ConnectionsPage', () => {
     it('offers no New connection when the API says this person cannot create one (ACC.8, #1382)', async () => {
       server.use(http.get('*/api/connections', () => HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 20, totalPages: 0, canCreate: false } })));
       render(<ConnectionsPage />);
-      expect(await screen.findByText('An administrator can add one or share one with you.')).toBeInTheDocument();
+      expect(await screen.findByText(/An administrator can add one or share one with you\./)).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: 'New connection' })).not.toBeInTheDocument();
     });
 

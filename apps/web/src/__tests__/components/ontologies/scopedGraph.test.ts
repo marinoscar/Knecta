@@ -132,7 +132,7 @@ describe('drawnAround', () => {
 
 describe('drawnPartText', () => {
   it('says how much is drawn', () => {
-    expect(drawnPartText({ visible: new Set(), datasets: 7, datasetsLeftOut: 0, metricsLeftOut: 0 }, 2000, 'orders')).toBe('Showing 7 of 2,000 datasets, around orders.');
+    expect(drawnPartText({ visible: new Set(), datasets: 7, datasetsLeftOut: 0, metricsLeftOut: 0 }, 2000, 'orders')).toBe('Showing 7 of 2,000 tables, around orders.');
   });
 
   it('says what was left out by the limits', () => {

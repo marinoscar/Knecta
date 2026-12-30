@@ -57,7 +57,7 @@ describe('a dataset from a query', () => {
 
 describe('what the API says about a query, in words', () => {
   it('names the word at the place of a problem', () => {
-    expect(problemSentence({ code: 'writes_data', line: 2, column: 1 }, 'SELECT 1;\nDELETE FROM t')).toBe('DELETE changes data. A dataset query can only read: one SELECT.');
+    expect(problemSentence({ code: 'writes_data', line: 2, column: 1 }, 'SELECT 1;\nDELETE FROM t')).toBe('DELETE changes data. A table from a query can only read: one SELECT.');
     expect(problemSentence({ code: 'unknown_table', table: 'custmers', suggestion: 'public.customers' }, '')).toContain('Did you mean public.customers?');
   });
 

@@ -126,7 +126,7 @@ describe('Domains view: editing (SMQ.21)', () => {
     expect(posts).toHaveLength(0);
     await user.click(within(confirm).getByRole('button', { name: 'Use these domains' }));
     await waitFor(() => expect(posts.find((p) => p.path === 'seed')?.body).toEqual({ mode: 'fill_domains' }));
-    expect(await screen.findByText('4 concepts took the domain of their dataset. 1 concept already had a domain. 2 concepts have no dataset domain.')).toBeInTheDocument();
+    expect(await screen.findByText('4 concepts took the domain of their table. 1 concept already had a domain. 2 concepts have no table domain.')).toBeInTheDocument();
     expect(onDomainsChanged).toHaveBeenCalled();
   });
 

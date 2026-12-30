@@ -38,7 +38,7 @@ describe('Datasets tab', () => {
     listed();
     const user = setup();
     const onAdd = tab(true);
-    await user.click(screen.getByRole('button', { name: 'Add dataset' }));
+    await user.click(screen.getByRole('button', { name: 'Add table' }));
     expect(onAdd).toHaveBeenCalled();
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(await screen.findByRole('dialog', { name: 'Edit orders' })).toBeInTheDocument();
@@ -90,7 +90,7 @@ describe('Datasets tab', () => {
     listed();
     tab(false);
     await screen.findByRole('region', { name: 'orders' });
-    expect(screen.queryByRole('button', { name: 'Add dataset' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add table' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add field' })).not.toBeInTheDocument();
   });
@@ -171,7 +171,7 @@ describe('?addDataset=1', () => {
 
   it('opens "Add dataset", and writes nothing', async () => {
     const api = page();
-    const dialog = await screen.findByRole('dialog', { name: 'Add dataset' });
+    const dialog = await screen.findByRole('dialog', { name: 'Add table' });
     expect(within(dialog).getByText('Retail · connection Warehouse')).toBeInTheDocument();
     expect(button('Continue')).toBeInTheDocument();
     expect(api.writes()).toEqual([]);
@@ -181,6 +181,6 @@ describe('?addDataset=1', () => {
     mockCanWrite = false;
     page();
     expect(await screen.findByText(/Changing it needs “Can edit” access/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add dataset' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add table' })).not.toBeInTheDocument());
   });
 });

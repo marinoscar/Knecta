@@ -12,6 +12,7 @@ import type { TokenBudget } from '../../types/aiUsage';
 import { AiBudgetNotice } from '../ai-usage/AiBudgetNotice';
 import { ASK_AGAIN_TEXT } from '../ai-usage/budgetText';
 import { AskComposer } from '../ask';
+import { FLOW } from '../shell/flowText';
 
 /** How often the summary is fetched again while a semantic model run is under way. */
 export const SETUP_POLL_MS = 10_000;
@@ -420,7 +421,7 @@ export function FirstRun({ setup, budget = null, welcomeLine, onRefresh, notifyW
             detail={
               ontologyState === 'pending'
                 ? 'Knecta drafts your business concepts and how they relate. Starts when step 2 ends.'
-                : 'Knecta drafts your business concepts and how they relate; you review them.'
+                : `Knecta drafts your business concepts and how they relate; you review them. Then the ${FLOW.dataAgent.name} can answer.`
             }
           >
             {ontologyState === 'current' && canAct ? <StepButton to="/ontologies">Create the ontology</StepButton> : null}
@@ -441,7 +442,7 @@ export function FirstRun({ setup, budget = null, welcomeLine, onRefresh, notifyW
             color="text.secondary"
             sx={{ fontWeight: 600, mb: 1 }}
           >
-            Then you ask here
+            Then you ask the {FLOW.dataAgent.name}
           </Typography>
           <AiBudgetNotice budget={budget} sx={{ mb: 1 }} />
           <AskComposer

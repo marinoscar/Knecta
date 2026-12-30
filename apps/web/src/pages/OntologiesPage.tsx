@@ -62,6 +62,7 @@ import {
 } from '../ui';
 import { getOntology } from '../services/api';
 import type { Ontology, OntologyStatus } from '../types';
+import { FLOW, flowSubtitle } from '../components/shell/flowText';
 
 const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed', 'deleting'];
 
@@ -367,7 +368,7 @@ export default function OntologiesPage() {
     <PageContainer width="wide">
       <PageHeader
         title="Ontologies"
-        subtitle="Browse and manage knowledge graph ontologies"
+        subtitle={flowSubtitle(FLOW.ontology)}
         primary={newOntology}
       />
 
@@ -410,7 +411,7 @@ export default function OntologiesPage() {
         <EmptyState
           Icon={AccountTreeIcon}
           title={filtered ? 'No ontologies found matching your filters' : 'No ontologies found'}
-          body={filtered ? 'Try another search, status or owner.' : canWrite ? 'Create one from a semantic model, or start from the business.' : undefined}
+          body={filtered ? 'Try another search, status or owner.' : `${flowSubtitle(FLOW.ontology)} ${canWrite ? FLOW.ontology.next : 'An administrator can create one or share one with you.'}`}
           action={filtered ? undefined : newOntology}
         />
       ) : (

@@ -37,23 +37,23 @@ export function DatasetsOnlyGuardForm({ settings, onSave, disabled }: DatasetsOn
         Tables the Data Agent may read
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '80ch' }}>
-        A query that reads anything but the datasets of the semantic model is not run, even when the database login could read it. The agent
+        A query that reads anything but the tables of the semantic model is not run, even when the database login could read it. The agent
         corrects the query once; the answer says what was not run.
       </Typography>
       <FormControlLabel
         control={<Switch checked={enabled} onChange={(e) => setEnabled(e.target.checked)} disabled={disabled} inputProps={{ role: 'switch' }} />}
-        label="Read datasets only"
+        label="Read tables only"
         sx={{ minHeight: 44 }}
       />
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '80ch' }}>
         Off, a query of the agent may read every table its login can read. Verified queries, corrected SQL in answer reviews and models with a
-        dataset from a query are always checked.
+        table from a query are always checked.
       </Typography>
       <Button
         variant="contained"
         onClick={() => void handleSave()}
         disabled={disabled || enabled === stored || saving}
-        aria-label="Save the datasets setting"
+        aria-label="Save the tables setting"
         sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
       >
         {saving ? 'Saving...' : 'Save Changes'}

@@ -110,7 +110,7 @@ export type ModelTab = (typeof MODEL_TABS)[number];
 
 const TAB_LABEL: Record<ModelTab, string> = {
   overview: 'Overview',
-  datasets: 'Datasets',
+  datasets: 'Tables',
   domains: 'Domains',
   relationships: 'Relationships',
   metrics: 'Metrics',
@@ -590,7 +590,7 @@ export default function SemanticModelDetailPage() {
     ) : null;
     return (
       <PageContainer width="wide">
-        <PageHeader title={model.name} subtitle={`${model.tableCount.toLocaleString('en-US')} datasets · ${model.fieldCount.toLocaleString('en-US')} fields`} back={BACK}>
+        <PageHeader title={model.name} subtitle={`${model.tableCount.toLocaleString('en-US')} tables · ${model.fieldCount.toLocaleString('en-US')} fields`} back={BACK}>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
             <StatusChip status={modelJobStatus(model).status} size="medium" />
             {deletion && (

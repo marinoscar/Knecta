@@ -84,7 +84,7 @@ describe('domain chips of the Datasets tab', () => {
       }),
     );
     render(<DatasetsReviewTab modelId="m1" document={doc()} modelVersion={7} lastRun={null} canWrite onChanged={vi.fn()} onReload={vi.fn()} />, { route: '/semantic-models/m1/datasets' });
-    const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+    const list = await screen.findByRole('list', { name: 'Tables of the model' });
     expect(within(list).getByTitle('Domain: Sales')).toHaveTextContent('Sales');
     // vendors has no domain: no chip
     expect(within(list).getAllByTitle(/^Domain:/)).toHaveLength(1);

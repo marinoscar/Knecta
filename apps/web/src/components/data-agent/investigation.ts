@@ -8,7 +8,7 @@ import type { MessageResearchMetadata, ResearchInvestigation } from '../../types
 /** Why a statement or a refusal was sent back, or a sub-question ended, in words. The one table of these codes. */
 export const INVESTIGATION_CODE_TEXT: Record<string, string> = {
   not_read_only: 'not read-only',
-  not_a_dataset: 'reads something that is not a dataset',
+  not_a_dataset: 'reads something that is not a table',
   cross_connection: 'needs another connection',
   join_not_declared: 'join not declared',
   join_not_checked: 'join could not be checked',
@@ -39,7 +39,7 @@ export function investigationStep(kind: unknown, detail: Record<string, unknown>
   switch (kind) {
     case 'retrieve_done': {
       const added = countOf(d.datasetsAdded);
-      return { main: 'Looked for more data', detail: added === null ? undefined : added === 0 ? 'no new datasets' : `${count(added, 'dataset')} added` };
+      return { main: 'Looked for more data', detail: added === null ? undefined : added === 0 ? 'no new tables' : `${count(added, 'table')} added` };
     }
     case 'probe_done': {
       const rows = countOf(d.rowCount);

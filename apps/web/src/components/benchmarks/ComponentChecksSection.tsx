@@ -63,7 +63,7 @@ export function checkTiles(results: BenchmarkCheckRunResults | null): Tile[] {
       label: 'Context-pack recall',
       value: formatShare(metric(cp, 'strictRecall')),
       caption: cp
-        ? `${cp.passed} of ${cp.total} questions had every needed dataset in the pack${meanDatasets !== null ? ` · mean pack ${meanDatasets.toFixed(1)} datasets` : ''}`
+        ? `${cp.passed} of ${cp.total} questions had every needed table in the pack${meanDatasets !== null ? ` · mean pack ${meanDatasets.toFixed(1)} tables` : ''}`
         : 'Not run',
       outcome: cp?.outcome ?? null,
       reason: cp?.reason,

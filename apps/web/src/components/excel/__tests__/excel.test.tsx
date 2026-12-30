@@ -703,7 +703,7 @@ describe('a new model from a workbook: what the API can answer', () => {
     expect(within(dialog).queryByRole('button', { name: /^Import/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('list', { name: 'Rows to fix' })).not.toBeInTheDocument();
     // Datasets without a source state nothing: the person chooses their connection
-    await user.click(within(dialog).getByRole('combobox', { name: 'Connection for datasets without a source' }));
+    await user.click(within(dialog).getByRole('combobox', { name: 'Connection for tables without a source' }));
     await user.click(screen.getByRole('option', { name: /sales/ }));
     await waitFor(() => expect(again).toBeEnabled());
     await user.click(again);
@@ -755,7 +755,7 @@ describe('a new model from a workbook: what the API can answer', () => {
     const user = userEvent.setup();
     const dialog = await checkFile(user);
     const importButton = await within(dialog).findByRole('button', { name: 'Import 3 changes' });
-    expect(within(dialog).getByText('2 datasets will read the database prod in place of dev.')).toBeInTheDocument();
+    expect(within(dialog).getByText('2 tables will read the database prod in place of dev.')).toBeInTheDocument();
     const name = within(dialog).getByRole('textbox', { name: /Name of the model/ });
     await user.clear(name);
     await user.type(name, 'Ventas 2');

@@ -32,8 +32,8 @@ describe('activity labels (one map from kind to words)', () => {
   it.each<[string, DataAgentStreamEvent, { main: string; detail?: string; tone?: string }]>([
     ['context_read, follow-up', act(100, 'context_read', { followUp: true }), { main: 'Reading the conversation', detail: 'follow-up of your last question' }],
     ['context_read, new question', act(100, 'context_read', { followUp: false }), { main: 'Reading the conversation', detail: undefined }],
-    ['datasets_found', act(300, 'datasets_found', { count: 12, names: ['sales'], more: 11 }, 'grounding'), { main: 'Searching the ontology', detail: '12 datasets match' }],
-    ['datasets_found, one', act(300, 'datasets_found', { count: 1 }, 'grounding'), { main: 'Searching the ontology', detail: '1 dataset matches' }],
+    ['datasets_found', act(300, 'datasets_found', { count: 12, names: ['sales'], more: 11 }, 'grounding'), { main: 'Searching the ontology', detail: '12 tables match' }],
+    ['datasets_found, one', act(300, 'datasets_found', { count: 1 }, 'grounding'), { main: 'Searching the ontology', detail: '1 table matches' }],
     ['joins_resolved', act(500, 'joins_resolved', { count: 3 }, 'grounding'), { main: 'Resolving joins', detail: '3 join paths between them' }],
     ['examples_matched', act(550, 'examples_matched', { count: 2 }, 'grounding'), { main: 'Checking verified examples', detail: '2 match' }],
     [
@@ -44,13 +44,13 @@ describe('activity labels (one map from kind to words)', () => {
     ['llm_first_token', act(900, 'llm_first_token', { callIndex: 0, waitedMs: 300 }), { main: 'Model is replying', detail: undefined }],
     [
       'llm_thinking',
-      act(3200, 'llm_thinking', { callIndex: 0, text: 'No dataset holds stores; territory is the closest match' }),
-      { main: 'Model is thinking', detail: '“No dataset holds stores; territory is the closest match”' },
+      act(3200, 'llm_thinking', { callIndex: 0, text: 'No table holds stores; territory is the closest match' }),
+      { main: 'Model is thinking', detail: '“No table holds stores; territory is the closest match”' },
     ],
     ['llm_field write request', act(6800, 'llm_field', { callIndex: 0, field: 'route', summary: 'write_request' }), { main: 'Model decided', detail: 'it asks to change data, and data can only be read' }],
     ['llm_field decision', act(6800, 'llm_field', { callIndex: 0, field: 'route', summary: 'simple' }), { main: 'Model decided', detail: 'one query answers this' }],
     [
-      'llm_field datasets',
+      'llm_field tables',
       act(7400, 'llm_field', { callIndex: 0, field: 'datasets', summary: { names: ['territory', 'orders', 'order_lines', 'product'], more: 2 } }),
       { main: 'Model picked the data', detail: 'territory, orders, order_lines, product +2 more' },
     ],
@@ -66,11 +66,11 @@ describe('activity labels (one map from kind to words)', () => {
       act(400, 'concept_lookup', { tool: 'search_concepts', concept: 'Sales', used: 6, limit: 15 }, 'research_scope'),
       { main: 'Exploring business concepts', detail: 'Sales · 6 of 15 lookups used' },
     ],
-    ['data_located', act(11_000, 'data_located', { datasets: 5, concepts: 3, unmapped: 0 }, 'research_locate'), { main: 'Locating the data', detail: '5 datasets mapped from 3 concepts' }],
+    ['data_located', act(11_000, 'data_located', { datasets: 5, concepts: 3, unmapped: 0 }, 'research_locate'), { main: 'Locating the data', detail: '5 tables mapped from 3 concepts' }],
     [
       'data_located with unmapped concepts',
       act(11_000, 'data_located', { datasets: 5, concepts: 3, unmapped: 2 }, 'research_locate'),
-      { main: 'Locating the data', detail: '5 datasets mapped from 3 concepts · 2 concepts have no data yet' },
+      { main: 'Locating the data', detail: '5 tables mapped from 3 concepts · 2 concepts have no data yet' },
     ],
     ['combine_started', act(80_000, 'combine_started', { inputs: 3, engine: 'duckdb' }, 'research_combine'), { main: 'Combining results', detail: '3 inputs · in DuckDB' }],
     ['combine_started in the warehouse', act(80_000, 'combine_started', { inputs: 2, engine: 'warehouse' }, 'research_combine'), { main: 'Combining results', detail: '2 inputs · in the warehouse' }],

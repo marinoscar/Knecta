@@ -70,7 +70,7 @@ describe('the line while an answer runs', () => {
     const rows = within(log).getAllByTestId('activity-entry');
     expect(rows.map((r) => r.textContent?.replace(/ \((in progress|done)\)$/, ''))).toEqual([
       '0.1 sReading the conversation · follow-up of your last question',
-      '0.3 sSearching the ontology · 12 datasets match',
+      '0.3 sSearching the ontology · 12 tables match',
       '0.5 sResolving joins · 3 join paths between them',
       '0.6 sSent to the model · model-a · medium effort · 8,400 tokens of context',
       '0.9 sModel is replying',

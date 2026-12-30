@@ -39,6 +39,7 @@ import { problemLines } from './draftProblems';
 import { READ_ONLY_MODEL } from '../../access/useItemAccess';
 import { AiButton, AiDraftNote, CheckChip, type AiButtonProps } from './EditorParts';
 import type { EditorTab, ElementEditor } from './useElementEditor';
+import { kindWord } from '../../shell/flowText';
 
 /** Pause before typed YAML is checked: longer than elsewhere, because these checks are limited per minute. */
 export const YAML_CHECK_DEBOUNCE_MS = 1500;
@@ -77,7 +78,7 @@ type Hint = { text: string; tone: 'info' | 'passed' | 'problem' };
 /** The footer's sentence: what stands between this draft and a save or an acceptance. */
 function hintOf<R extends CheckElementResult>(e: ElementEditor<R>, notCheckedHint: string): Hint {
   if (e.step) return { text: STEP_TEXT[e.step], tone: 'info' };
-  if (e.gone) return { text: `This ${e.kind} is no longer in the model, so it cannot be saved.`, tone: 'problem' };
+  if (e.gone) return { text: `This ${kindWord(e.kind)} is no longer in the model, so it cannot be saved.`, tone: 'problem' };
   if (e.reloading) return { text: 'Loading the latest version...', tone: 'info' };
   if (e.stale) return { text: 'Load the latest version to save.', tone: 'problem' };
   if (e.busy === 'check') return { text: 'Checking the draft. Nothing is stored.', tone: 'info' };
@@ -94,7 +95,7 @@ function hintOf<R extends CheckElementResult>(e: ElementEditor<R>, notCheckedHin
   const keeps = !e.element || e.element.reviewStatus === 'needs_review' ? 'Save keeps it as Needs review.' : 'Save keeps its review status.';
   if (e.textsOnly) return { text: `You can change the name, descriptions and synonyms. The rest: ${e.textsOnly.charAt(0).toLowerCase()}${e.textsOnly.slice(1)}. ${keeps}`, tone: 'info' };
   const status = e.result?.check?.status;
-  if (status === 'passed' && !e.dirty && e.element?.reviewStatus === 'accepted') return { text: `The check passed. This ${e.kind} is already accepted, and nothing changed.`, tone: 'passed' };
+  if (status === 'passed' && !e.dirty && e.element?.reviewStatus === 'accepted') return { text: `The check passed. This ${kindWord(e.kind)} is already accepted, and nothing changed.`, tone: 'passed' };
   if (status === 'passed') return { text: `The check passed on this draft. ${keeps}`, tone: 'passed' };
   if (status === 'failed') return { text: 'Can be saved, cannot be accepted until the check passes.', tone: 'problem' };
   if (status === 'inconclusive') return { text: 'Could not be checked. It can be saved, and accepted later from the review list.', tone: 'problem' };
@@ -239,7 +240,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
             isOwnProblem={isOwnFragmentProblem}
             readOnly={e.readOnly}
             debounceMs={YAML_CHECK_DEBOUNCE_MS}
-            note={yamlNote ?? `One ${e.kind} in Ossie 0.1.1. A change here is also in the form.`}
+            note={yamlNote ?? `One ${kindWord(e.kind)} in Ossie 0.1.1. A change here is also in the form.`}
             aria-label={`YAML of ${e.name}`}
           />
         ) : (

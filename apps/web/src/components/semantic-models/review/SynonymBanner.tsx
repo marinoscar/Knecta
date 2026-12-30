@@ -74,7 +74,7 @@ export function SynonymBanner({ coverage, document, jobs, onOpen, onHide }: Syno
   } else {
     text = {
       label: 'Fields without synonyms',
-      title: `${plural(coverage.fields, 'field', 'fields')} in ${plural(coverage.datasets, 'dataset', 'datasets')} ${coverage.fields === 1 ? 'has' : 'have'} no synonyms`,
+      title: `${plural(coverage.fields, 'field', 'fields')} in ${plural(coverage.datasets, 'table', 'tables')} ${coverage.fields === 1 ? 'has' : 'have'} no synonyms`,
       body: 'The Data Agent finds a field by its name, description and synonyms. Get suggestions for all of them, then keep the ones you want.',
       action: 'Suggest synonyms',
     };

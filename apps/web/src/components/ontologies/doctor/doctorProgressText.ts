@@ -11,7 +11,7 @@ const STEPS: Record<string, { title: string; detail: string }> = {
   loading: { title: 'Read the ontology', detail: 'With its semantic model, business concepts and verified queries' },
   catalog: { title: 'Read the tables and columns', detail: 'As they are in the source today' },
   warehouse: { title: 'Check the warehouse', detail: 'What was removed, changed or added since' },
-  semantic_model: { title: 'Check the semantic model', detail: 'Datasets, fields, relationships and metrics' },
+  semantic_model: { title: 'Check the semantic model', detail: 'Tables, fields, relationships and metrics' },
   business_ontology: { title: 'Check the business ontology', detail: 'Concepts and their links to data' },
   verified_queries: { title: 'Check the verified queries', detail: 'Whether the tables and columns they use still exist' },
   proving_relationships: { title: 'Prove relationships', detail: 'Each join is run on the warehouse, read-only' },

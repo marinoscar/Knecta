@@ -18,11 +18,11 @@ const ids = (f: DoctorFinding) => treatmentSteps(f).map((s) => s.id);
 const STEPS: Record<TreatmentAction, { title: string | null; rest: string[] }> = {
   remap_field: { title: 'Point the field amt at amount', rest: ['rebuild', 'confirm'] },
   remove_field: { title: 'Remove the field amt', rest: ['rebuild', 'confirm'] },
-  remove_dataset: { title: 'Remove the dataset orders', rest: ['rebuild', 'confirm'] },
+  remove_dataset: { title: 'Remove the table orders', rest: ['rebuild', 'confirm'] },
   edit_field: { title: 'Correct the field amt', rest: ['rebuild', 'confirm'] },
   edit_metric: { title: 'Correct the metric net', rest: ['rebuild', 'confirm'] },
   edit_model: { title: 'Correct the semantic model', rest: ['rebuild', 'confirm'] },
-  regenerate_datasets: { title: 'Regenerate the dataset orders', rest: ['rebuild', 'confirm'] },
+  regenerate_datasets: { title: 'Regenerate the table orders', rest: ['rebuild', 'confirm'] },
   add_tables: { title: 'Add the new table', rest: ['rebuild', 'confirm'] },
   review_relationship: { title: 'Review the relationship o_to_c', rest: ['confirm'] },
   rebuild_ontology: { title: 'Rebuild the ontology', rest: ['confirm'] },
@@ -98,7 +98,7 @@ describe('treatmentSteps: per action', () => {
   it('says that a removed table stays open while its dataset is in the model, when only the concept is remapped', () => {
     const confirm = (f: DoctorFinding) => treatmentSteps(f).at(-1)!.body;
     const table = { code: 'table_removed' as const, subject: { kind: 'table' as const, key: 'public.orders', dataset: 'orders' } };
-    expect(confirm(treat('open_concept_mapping', table))).toContain('It stays open while the dataset orders is in the model');
+    expect(confirm(treat('open_concept_mapping', table))).toContain('It stays open while the table orders is in the model');
     expect(confirm(treat('remove_dataset', table))).not.toContain('stays open');
   });
 });
@@ -222,7 +222,7 @@ describe('a model with several connections (#648)', () => {
     const [state] = treatmentSteps(
       finding({ code: 'table_unreadable', evidence: { reason: 'source_unresolved' }, treatment: { action: 'edit_model', params: { dataset: 'invoices' }, alternatives: [] } }),
     );
-    expect(state.title).toBe('State the connection of the dataset invoices');
+    expect(state.title).toBe('State the connection of the table invoices');
     expect(state.body).not.toMatch(/relationship/);
   });
 

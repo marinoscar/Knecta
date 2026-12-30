@@ -153,8 +153,8 @@ export function withEndsSwapped(fragment: Fragment, taken: string[], rename: boo
 /** What the draft still lacks, in a sentence; null when it can be saved. */
 export function missingInRelationship(fragment: Fragment, taken: string[], fixed?: string): string | null {
   const v = relationshipValues(fragment);
-  if (!v.from || !v.to) return 'Choose the two datasets to save.';
-  if (fixed && v.from !== fixed && v.to !== fixed) return `One of the two datasets has to be ${fixed}.`;
+  if (!v.from || !v.to) return 'Choose the two tables to save.';
+  if (fixed && v.from !== fixed && v.to !== fixed) return `One of the two tables has to be ${fixed}.`;
   if (v.pairs.some((p) => !p.from || !p.to)) return 'Choose both columns of every pair to save.';
   if (v.name.trim() === '') return 'Give it a name to save.';
   if (taken.some((n) => lower(n) === lower(v.name))) return `Another relationship is named ${v.name}. Choose another name.`;

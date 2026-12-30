@@ -305,10 +305,10 @@ describe('stored fields', () => {
     expect(button('Remove status')).toBeDisabled();
     expect(button('Add relationship')).toBeDisabled();
     expect(button('Edit relationship items_to_orders')).toBeDisabled();
-    expect(screen.getByText(/Save the dataset first to rename or remove a field/)).toBeInTheDocument();
+    expect(screen.getByText(/Save the table first to rename or remove a field/)).toBeInTheDocument();
     await user.click(button('Edit status'));
     expect(input(/^Name/)).toHaveAttribute('readonly');
-    expect(screen.getByText('Save the dataset first to rename this field')).toBeInTheDocument();
+    expect(screen.getByText('Save the table first to rename this field')).toBeInTheDocument();
     type(/^Description/, 'Where the order is.');
     await user.click(button('Apply'));
     await gone('Apply');
@@ -347,7 +347,7 @@ describe('stored fields', () => {
     for (const name of ['channel', 'dropped']) {
       await user.click(button('Add field'));
       type(/^Name/, name);
-      await user.click(button('Add to the dataset'));
+      await user.click(button('Add to the table'));
       await screen.findByRole('button', { name: `Edit ${name}` });
     }
     await user.click(button('Remove dropped'));
@@ -463,11 +463,11 @@ describe('relationships of a stored dataset', () => {
       'POST elements/id-orders_to_items/recheck': () => ok({ modelVersion: 9, element: row('relationship', 'orders_to_items', { checkStatus: 'passed' }) }),
     });
     const user = setup();
-    const list = await screen.findByRole('list', { name: 'Relationships of the dataset' });
+    const list = await screen.findByRole('list', { name: 'Relationships of the table' });
     expect(list).toHaveTextContent('items.order_id = orders.id · Many to one');
     expect(api.to('GET elements')[0].query.get('dataset')).toBe('orders');
     await user.click(button('Add relationship'));
-    await pick(user, /To dataset/, 'items');
+    await pick(user, /To table/, 'items');
     await pick(user, /Column of orders/, 'id');
     await pick(user, /Column of items/, 'order_id');
     await user.click(button('Save'));
@@ -559,7 +559,7 @@ describe('read-only and phone', () => {
   it('shows the dataset without any way to change it', async () => {
     const { api, onClose } = open({}, { canWrite: false });
     const user = setup();
-    await screen.findByRole('list', { name: 'Relationships of the dataset' });
+    await screen.findByRole('list', { name: 'Relationships of the table' });
     expect(screen.getByText(/You can read this model/)).toBeInTheDocument();
     expect(input(/^Name/)).toHaveAttribute('readonly');
     expect(input(/^Source/)).toHaveAttribute('readonly');
@@ -576,10 +576,10 @@ describe('read-only and phone', () => {
   it('is full screen on a phone, with stored fields as cards', async () => {
     restoreViewport = mockViewportWidth(390);
     open();
-    await screen.findByRole('list', { name: 'Relationships of the dataset' });
+    await screen.findByRole('list', { name: 'Relationships of the table' });
     expect(screen.getByRole('dialog', { name: 'Edit orders' }).className).toContain('MuiDialog-paperFullScreen');
     expect(getComputedStyle(button('Edit status')).height).toBe('44px');
     expect(getComputedStyle(button('Edit relationship items_to_orders')).height).toBe('44px');
-    expect(screen.queryByRole('table', { name: 'Fields of the dataset' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Fields of the table' })).not.toBeInTheDocument();
   });
 });
