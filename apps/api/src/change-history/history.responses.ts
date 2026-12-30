@@ -66,7 +66,7 @@ export const ElementSideSchema = component(
   'HistoryElementState',
   z.object({
     fragment: openObject(
-      'The element as Ossie writes it, without its own elements. A context part has `kind`, `title`, `blob`, and its `text` cut at 20,000 characters (null when it is not stored), `textLength` and `textTruncated`. Null when the element is not in the document.',
+      'The element as Ossie writes it, without its own elements. A context part has `kind`, `title`, `blob`, for a file Knecta read `file` (its name, size, pages and how it was read), and its `text` cut at 20,000 characters (null when it is not stored), `textLength` and `textTruncated`. Null when the element is not in the document.',
     ).nullable(),
     row: openObject('Its review state: origin, reviewStatus, checkStatus, reasonCode, inModel, editedByUser, proposal, evidence, decidedByUserId, decidedAt. Null for an element without one.').nullable(),
   }),

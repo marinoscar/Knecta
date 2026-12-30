@@ -32,6 +32,8 @@ const logger = new Logger('CheckMetrics');
 
 export interface CheckMetricsSettings {
   dryRunEnabled: boolean;
+  /** `dataAgent.valueIndex.denyPatterns`: no value of a column they name is looked up. */
+  denyPatterns?: readonly string[];
 }
 
 /** #563: the model of the one repair call; without it nothing is repaired. */
@@ -68,22 +70,23 @@ export function createCheckMetricsNode(
     /** A metric is run in the source of its datasets (the checks let none of two sources through). */
     const connectionOf = (datasets: string[]) =>
       connectionOfDataset(state.datasets.find((d) => datasets.includes(d.name)), state.sources);
-    const dryRunInOwnSource: MetricDryRunner = async (sql, datasets) => {
+    const dryRunInOwnSource: MetricDryRunner = async (sql, datasets, onRow) => {
       const at = connectionOf(datasets);
       if (!at) throw new Error('The source of the metric is not known');
       return reads.run({ key: at.sourceKey, connectionId: at.connectionId }, () =>
-        createValidatedMetricDryRunner(discoveryService!, at.connectionId, at.database)(sql),
+        createValidatedMetricDryRunner(discoveryService!, at.connectionId, at.database, onRow)(sql),
       );
     };
     // Warehouse errors stay in this map, for the repair prompt only
     const errors = new Map<string, string>();
     const opts: CheckMetricsOptions = {
       dryRunEnabled: settings.dryRunEnabled,
+      denyPatterns: settings.denyPatterns,
       dryRun: canDryRun ? dryRunInOwnSource : undefined,
       // #676: a formula over a dataset whose query reads several sources runs in DuckDB
       dryRunInEngine:
         canDryRun && state.sources && typeof (discoveryService as Partial<CrossSourceDiscovery>).openReadOnlySession === 'function'
-          ? (sql) => createEngineMetricDryRunner(discoveryService as typeof discoveryService & CrossSourceDiscovery, { semantic_model: [{ name: 'check', datasets: state.datasets }] }, state.sources!)(sql)
+          ? (sql, _datasets, onRow) => createEngineMetricDryRunner(discoveryService as typeof discoveryService & CrossSourceDiscovery, { semantic_model: [{ name: 'check', datasets: state.datasets }] }, state.sources!, {}, onRow)(sql)
           : undefined,
       onQueryFailed: (name, error) => errors.set(name, error),
     };

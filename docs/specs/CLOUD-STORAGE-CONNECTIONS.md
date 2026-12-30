@@ -1080,22 +1080,21 @@ The Semantic Model agent works with cloud storage connections through the existi
 
 ```
 1. User opens the "New semantic model" wizard
-2. Choose tables: picks an S3 or Azure Blob source, then its bucket or container
+2. Names the model, adds context (optional) and ticks connections; step Tables then picks an S3 or Azure Blob source, then its bucket or container
    (skipped when there is one)  GET /api/catalog/connections/:id/tree
                                 → buckets / containers, then folders (`_root` reads "Top folder")
 3. Opens a folder, or searches, and ticks Parquet files and partitioned folders
                                 GET /api/catalog/tables
-4. Name and context
-5. Generate:                    POST /api/semantic-models/runs (with `selection`)
-6. Agent stream starts the run
-7. Agent - Per-table loop:
+4. Generate:                    POST /api/semantic-models/runs (with `draftId`)
+5. The run starts and works in the background
+6. Agent - Per-table loop:
    a. listColumns → DuckDB DESCRIBE on Parquet → ColumnInfo[]
    b. listForeignKeys → returns [] (no FKs in Parquet)
    c. getSampleData → DuckDB SELECT LIMIT 10
    d. getColumnStats → DuckDB aggregates per column
    e. LLM generates OSI table spec from column metadata + sample data + stats
-8. Agent - Relationship discovery:
-   a. No FK candidates from step 7b (empty)
+7. Agent - Relationship discovery:
+   a. No FK candidates from step 6b (empty)
    b. Heuristic naming analysis over column names (unchanged)
    c. Value-overlap validation via getColumnValueOverlap → DuckDB cross-table query
 9. Agent - Assemble, validate, persist OSI model
@@ -1166,7 +1165,7 @@ The flow is the same as for any connection ([DATA_AGENT.md](DATA_AGENT.md)): gro
 
 ### SQL Builder Dialect Mapping
 
-The SQL dialect is derived from the connection's `dbType` by `sqlDialectOf` (`apps/api/src/data-agent/agent/sql/sql-analysis.ts`): `s3` and `azure_blob` are `duckdb`; `postgresql`, `snowflake`, `mysql`, `sqlserver` and `databricks` keep their own name.
+The SQL dialect is derived from the connection's `dbType` by `sqlDialectOf` (`apps/api/src/common/sql/sql-analysis.ts`): `s3` and `azure_blob` are `duckdb`; `postgresql`, `snowflake`, `mysql`, `sqlserver` and `databricks` keep their own name.
 
 ### DuckDB Dialect Hints for SQL Builder
 

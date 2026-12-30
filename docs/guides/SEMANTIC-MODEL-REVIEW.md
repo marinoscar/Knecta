@@ -79,13 +79,13 @@ Every AI step of generation runs, regeneration runs, suggestions and drafts read
 
 ### Write it when you create the model
 
-The second step of the new model wizard is **Name and context**.
+The first step of the new model wizard is **Name**, the second **Context**. The wizard is saved as a draft, which is deleted 7 days after its last change.
 
 Give the model a name that no other model has. Capital letters and spaces at the start or end do not make a name different. If the name is taken, the wizard says so and you choose another one. A short description is optional.
 
-Then write the **Generation context** (optional). Knecta saves it as the model's context.
+Then, in **Context**, write the **Generation context** (optional; **Skip for now**) or add files. Knecta saves it as the model's context.
 
-<img src="../ux/screenshots/web-semantic-model-wizard-context-desktop-dark.png" alt="Name and context step with the model name, the context editor, the added files and the size of the context" width="100%">
+<img src="../ux/screenshots/web-semantic-model-wizard-context-desktop-dark.png" alt="The Context step with the context editor, the added files and the size of the context" width="100%">
 
 ### Write, add files and check the size
 
@@ -93,7 +93,7 @@ The editor is the same in the wizard and in the **Context** dialog.
 
 - **Write** is for typing plain text or Markdown. **Preview** shows it formatted.
 - **Insert outline** adds four headings to fill in: Business, How the connections relate, Rules and Ignore.
-- **Add text file** adds one or several files: `.txt`, `.md`, `.csv`, `.yaml`, `.yml` or `.json`. Each is listed with its word count and can be removed. Other kinds of file, such as Word, PDF or Excel, are not accepted, nor is an empty file or one that is not UTF-8 text.
+- **Add files** (or dropping them on **Your files**) adds one or several files. On a saved model: PDF up to 50 MB, and Markdown, text, CSV, YAML, JSON or SQL up to 20 MB. Knecta reads the text in the background and does not keep the file. Each row shows its pages or words and whether it was **Read**, **Read in part** or **Cannot be read**, with the reason (a scanned PDF holds no text); **Save** waits until every file is read, and can be done without the ones that cannot be. For a change used for one request only, only Markdown, text, CSV, YAML and JSON are read, in your browser. Word and Excel files are not accepted.
 
 There is no length limit, and Knecta never cuts the text. Below the editor, Knecta shows about how large the context is and how much of what the AI model can read at once it takes. A very large text costs more on every AI call.
 

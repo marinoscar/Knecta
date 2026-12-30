@@ -21,10 +21,41 @@ export interface ContextUser {
   name: string | null;
 }
 
-export type ContextPartKind = 'text' | 'file';
+export type ContextPartKind = 'text' | 'file' | 'sql';
 
-/** One stored part of a generation context. */
-export interface ContextPart {
+export type ContextReadStatus = 'read' | 'partial' | 'unreadable';
+
+/** Why nothing, or not all, of a file could be read (#1337). */
+export type ContextReadCode =
+  | 'NO_TEXT'
+  | 'ENCRYPTED'
+  | 'TOO_LARGE'
+  | 'TOO_MANY_PAGES'
+  | 'READ_TOO_SLOW'
+  | 'READER_STOPPED'
+  | 'UNSUPPORTED_TYPE'
+  | 'NOT_TEXT';
+
+/** What Knecta knows of a file it read; all null for a typed text and for a part from before #1337. */
+export interface ContextFileFacts {
+  fileName: string | null;
+  mime: string | null;
+  bytes: number | null;
+  /** Of a PDF. */
+  pages: number | null;
+  pagesWithoutText: number | null;
+  /** Characters of its text. */
+  chars: number | null;
+  /** Words of its text; null when they were not counted. */
+  words: number | null;
+  /** Null while it is being read. */
+  readStatus: ContextReadStatus | null;
+  /** A code this version does not know may come from a newer API. */
+  readCode: ContextReadCode | (string & {}) | null;
+}
+
+/** One stored part of a generation context. An older API leaves the facts of a file out. */
+export interface ContextPart extends Partial<ContextFileFacts> {
   id: string;
   kind: ContextPartKind;
   /** The file name, or empty. */
@@ -42,6 +73,20 @@ export interface ContextPartInput {
   text: string;
 }
 
+/**
+ * A part of a `PUT`. With an id and no text the part stays as it is stored:
+ * so a file travels, whose text is never sent back, and so an uploaded file
+ * that waits (`staged`) is saved.
+ */
+export type ContextPartWrite = ContextPartInput | { id: string };
+
+/** What the API takes as files of a context; an administrator can change it. */
+export interface ContextLimits {
+  maxPdfMb: number;
+  maxPages: number;
+  maxFiles: number;
+}
+
 /** `GET`/`PUT /semantic-models/:id/context`. */
 export interface GenerationContext {
   semanticModelId: string;
@@ -54,6 +99,8 @@ export interface GenerationContext {
   updatedBy: ContextUser | null;
   updatedAt: string | null;
   modelVersion: number;
+  /** An older API leaves it out. */
+  limits?: ContextLimits;
   /** PUT only: false when the text was already stored. */
   changed?: boolean;
 }
@@ -63,7 +110,7 @@ export function getGenerationContext(modelId: string): Promise<GenerationContext
 }
 
 /** Replaces the whole context: a string is one text part (`""` clears), an array is the new list of parts (`[]` clears). */
-export function saveGenerationContext(modelId: string, context: string | ContextPartInput[], modelVersion: number): Promise<GenerationContext> {
+export function saveGenerationContext(modelId: string, context: string | ContextPartWrite[], modelVersion: number): Promise<GenerationContext> {
   const body = typeof context === 'string' ? { context } : { parts: context };
   return api.put<GenerationContext>(`/semantic-models/${modelId}/context`, body, { headers: { 'If-Match': `"${modelVersion}"` } });
 }

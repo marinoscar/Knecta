@@ -13,6 +13,8 @@ import {
 } from './helpers/auth-mock.helper';
 import { createMockConnection } from './fixtures/test-data.factory';
 import { randomBytes } from 'crypto';
+import { NoWarehouseError, UnityCatalogRequiredError } from '../src/connections/drivers/warehouse-error';
+import { DiscoveryService } from '../src/discovery/discovery.service';
 
 describe('Discovery (Integration)', () => {
   let context: TestContext;
@@ -282,6 +284,43 @@ describe('Discovery (Integration)', () => {
   // ==========================================================================
   // Invalid UUID Format
   // ==========================================================================
+
+  // SCE.10: Databricks discovery, not verified on a real workspace
+  describe('Databricks', () => {
+    const ID = '123e4567-e89b-12d3-a456-426614174001';
+    const ROUTES = ['', '/c/schemas', '/c/schemas/s/tables', '/c/schemas/s/tables/t/columns'].map((tail) => `/api/connections/${ID}/databases${tail}`);
+    const get = async (url: string) => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.dataConnection.findUnique.mockResolvedValue(
+        createMockConnection({ id: ID, dbType: 'databricks', createdByUserId: contributor.id, encryptedCredential: null }),
+      );
+      return request(context.app.getHttpServer()).get(url).set(authHeader(contributor.accessToken));
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('refuses every discovery route while it is switched off', async () => {
+      for (const url of ROUTES) {
+        const response = await get(url);
+        expect([response.status, response.body.message]).toEqual([400, expect.stringContaining('not yet implemented for databricks')]);
+      }
+    });
+
+    it.each([
+      [new NoWarehouseError(), 503, 'CATALOG_UNAVAILABLE', 'no_warehouse'],
+      [new UnityCatalogRequiredError(), 422, 'SOURCE_NOT_DISCOVERABLE', 'unity_catalog_required'],
+    ])('answers %s from the driver with %d', async (error, status, code, reason) => {
+      const discovery = context.module.get(DiscoveryService);
+      for (const method of ['listDatabases', 'listSchemas', 'listTables', 'listColumns'] as const) {
+        jest.spyOn(discovery, method).mockRejectedValue(error);
+      }
+      for (const url of ROUTES) {
+        const response = await get(url);
+        expect([response.status, response.body.code]).toEqual([status, code]);
+        expect(JSON.stringify(response.body)).toContain(reason);
+      }
+    });
+  });
 
   describe('Invalid UUID Format', () => {
     it('should return 400 for invalid UUID format', async () => {

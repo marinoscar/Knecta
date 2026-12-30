@@ -317,14 +317,25 @@ export interface SemanticModelLlmSettings {
   maxOutputTokens: number;
 }
 
+/** `semanticModel.context.files` (#1337): the largest PDF (1-50 MB) and the most pages (10-5000) that are read. */
+export interface SemanticModelContextFilesSettings {
+  maxPdfMb: number;
+  maxPages: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
+  /** `randomSample` (#1345): random rows are profiled where the data source can give them; an older API does not know it. */
+  profiling?: { randomSample?: boolean };
   /** A limit an older API does not know is absent. */
   llm?: Partial<SemanticModelLlmSettings>;
+  context?: { files?: Partial<SemanticModelContextFilesSettings> };
+  /** #1347: learning from view definitions and SQL files; an older API does not know it. */
+  evidence?: { enabled?: boolean; views?: { enabled?: boolean } };
   [key: string]: unknown;
 }
 
@@ -755,14 +766,8 @@ export interface TableReference {
 }
 
 export interface CreateRunPayload {
-  name: string;
-  /** 1 to 2,000 tables of at most 20 connections. */
-  selection: TableReference[];
-  /** At most 1,000 characters; without one the generated description is stored. */
-  description?: string;
-  /** The generation context, in order; no length limit. */
-  contextParts?: ContextPartInput[];
-  dataImportId?: string;
+  /** Its name, tables and context become those of the run; the draft is deleted when the run starts. */
+  draftId: string;
 }
 
 // ==========================================
@@ -888,6 +893,8 @@ export interface OntologyBuildReport {
   verifiedQueries?: { checked?: number; disabled?: string[]; notChecked?: string[] };
   /** `gaps`: names of the concepts mapped to a table or field the semantic model no longer has. */
   concepts?: { checked?: number; gaps?: string[] };
+  /** `heldBack`: relationships left out of answers because their check could not tell (#1345). Absent when there is none. */
+  relationships?: { heldBack?: number };
 }
 
 /** The five steps of a deletion, in order (#744). */

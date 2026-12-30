@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import {
   DirectionLabels,
@@ -6,6 +7,7 @@ import {
   JoinTree,
   OntologyTopology,
   ResolveOptions,
+  StoredTopology,
   TopologyEdge,
   labelDirections,
   resolveJoinTree,
@@ -39,12 +41,44 @@ function parseColumns(value: unknown): string[] {
 export class JoinPathResolverService {
   private readonly logger = new Logger(JoinPathResolverService.name);
   /** Insertion order is recency order: the first key is the least recently used. */
-  private readonly cache = new Map<string, Promise<OntologyTopology>>();
+  private readonly cache = new Map<string, Promise<StoredTopology>>();
 
-  constructor(private readonly neoGraphService: NeoGraphService) {}
+  constructor(
+    private readonly neoGraphService: NeoGraphService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
 
-  /** Dataset names and RELATES_TO edges of an ontology, cached. */
+  /**
+   * Dataset names and the RELATES_TO edges an answer may join on. An edge held
+   * back because its check was inconclusive (#1345) is left out until a person
+   * accepts the relationship, or a later check proves it; that is read each
+   * time, so the decision counts at once and needs no rebuild.
+   */
   async getTopology(ontologyId: string): Promise<OntologyTopology> {
+    const { heldBack, ...topology } = await this.storedTopology(ontologyId);
+    if (!heldBack) return topology;
+    const released = await this.released(ontologyId, heldBack.map((e) => e.relationshipName));
+    return { ...topology, edges: [...topology.edges, ...heldBack.filter((e) => released.has(e.relationshipName))] };
+  }
+
+  /** The names among these that a person accepted, or that a check proved, since the graph was built. */
+  private async released(ontologyId: string, names: string[]): Promise<Set<string>> {
+    if (!this.prisma) return new Set();
+    const rows = await this.prisma.semanticModelElement.findMany({
+      where: {
+        kind: 'relationship',
+        key: { in: names },
+        inModel: true,
+        semanticModel: { ontologies: { some: { id: ontologyId } } },
+        OR: [{ checkStatus: 'passed', reviewStatus: { not: 'rejected' } }, { reviewStatus: 'accepted', decidedAt: { not: null } }],
+      },
+      select: { key: true },
+    });
+    return new Set(rows.map((r) => r.key));
+  }
+
+  /** The graph's own topology, cached. */
+  private async storedTopology(ontologyId: string): Promise<StoredTopology> {
     const cached = this.cache.get(ontologyId);
     if (cached) {
       this.cache.delete(ontologyId);
@@ -103,7 +137,7 @@ export class JoinPathResolverService {
     }
   }
 
-  private async loadTopology(ontologyId: string): Promise<OntologyTopology> {
+  private async loadTopology(ontologyId: string): Promise<StoredTopology> {
     const started = Date.now();
     const topology = await this.neoGraphService.readTransaction(async (tx) => {
       const result = await tx.run(
@@ -118,7 +152,8 @@ export class JoinPathResolverService {
                  fromColumns: r.fromColumns,
                  toColumns: r.toColumns,
                  aiContext: r.aiContext,
-                 crossSource: r.crossSource
+                 crossSource: r.crossSource,
+                 heldBack: r.heldBack
                } END) AS rels
         `,
         { ontologyId },
@@ -126,6 +161,7 @@ export class JoinPathResolverService {
 
       const datasets: string[] = [];
       const edges: TopologyEdge[] = [];
+      const heldBack: TopologyEdge[] = [];
       const sourceKeys: Record<string, string> = {};
       for (const record of result.records) {
         const name = record.get('name') as string;
@@ -147,14 +183,14 @@ export class JoinPathResolverService {
           }
           // Usable only once the connections of the run and the review state say so (`AnswerSources`)
           if (r.crossSource === true) Object.assign(edge, { crossSource: true, usable: false, blockedBy: 'not_checked' });
-          edges.push(edge);
+          (r.heldBack === true ? heldBack : edges).push(edge);
         }
       }
-      return { datasets: datasets.sort(), edges, ...(Object.keys(sourceKeys).length > 0 ? { sourceKeys } : {}) };
+      return { datasets: datasets.sort(), edges, ...(Object.keys(sourceKeys).length > 0 ? { sourceKeys } : {}), ...(heldBack.length > 0 ? { heldBack } : {}) };
     });
 
     this.logger.debug(
-      `Loaded join topology for ontology ${ontologyId}: ${topology.datasets.length} datasets, ${topology.edges.length} relationships in ${Date.now() - started} ms`,
+      `Loaded join topology for ontology ${ontologyId}: ${topology.datasets.length} datasets, ${topology.edges.length} relationships (${topology.heldBack?.length ?? 0} held back) in ${Date.now() - started} ms`,
     );
     return topology;
   }

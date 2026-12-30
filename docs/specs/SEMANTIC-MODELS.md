@@ -43,7 +43,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 ### Current Limitations
 
-- **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred
+- **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred. The Databricks driver is written and [switched off](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off), not verified on a workspace
 
 ---
 
@@ -56,7 +56,7 @@ A run is a background job of the API. The web app polls it; the stream only show
 │                       Frontend Layer                        │
 │  React + Material UI                                        │
 │                                                               │
-│  NewSemanticModelPage (3-step wizard)                       │
+│  NewSemanticModelPage (5-step wizard)                       │
 │         ↓                                                    │
 │  RunProgressView (progress card, polled)                    │
 │         ↓                                                    │
@@ -110,11 +110,11 @@ Before each run the agent fetches the OSI specification of a pinned release from
 ### Layer Responsibilities
 
 #### Frontend
-- **NewSemanticModelPage**: wizard of 3 steps (Choose tables → Name and context → Generate) over tables of any connection, see [NewSemanticModelPage](#2-newsemanticmodelpage)
+- **NewSemanticModelPage**: wizard of 5 steps (Name → Context → Connections → Tables → Generate) over tables of any connection, saved as a draft on the server, see [NewSemanticModelPage](#2-newsemanticmodelpage)
 - **RunProgressView**: The one view of a run, a progress card fed by polling, with a collapsed Activity log (`AgentLog`) fed by the stream
 - **SemanticModelDetailPage**: tabbed view (Overview, Datasets, Domains, Relationships, Metrics, History, Run report, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
-- **Hooks**: `useSemanticModels`; the wizard's state is in `components/semantic-models/wizard/`
+- **Hooks**: `useSemanticModels`; the wizard is in `components/semantic-models/wizard/`, its draft in `draftSession.ts` there
 
 #### Backend
 - **SemanticRunJobs** (`runs/`): runs a generation or regeneration as a background job, see [Background runs](#background-runs-821)
@@ -128,7 +128,7 @@ Before each run the agent fetches the OSI specification of a pinned release from
 #### Agent Graph Flow
 
 ```
-START → profile_tables → describe_datasets → discover_relationships → generate_relationships → prove_relationships
+START → profile_tables → collect_evidence → describe_datasets → discover_relationships → generate_relationships → prove_relationships
       → [cross_source_relationships, only with several sources] → suggest_domains → propose_metrics → check_metrics → assemble_model → verify_model ─┬→ fail_run (fatal issue or no model) → END
                                                                          ├→ persist_model → END (nothing repairable, or verifier off)
                                                                          └→ repair_model ─┬→ verify_model (second pass; no second repair) → persist_model | fail_run
@@ -136,17 +136,18 @@ START → profile_tables → describe_datasets → discover_relationships → ge
 ```
 
 1. **profile_tables** (SMQ.6, #314): deterministic evidence per table, no LLM call (see "profile_tables and describe_datasets" below)
-2. **describe_datasets** (SMQ.6): structured-output LLM calls that describe each dataset and its columns; code decides structure
-3. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
-4. **generateRelationships** (SMQ.7): the model picks from numbered candidates built in code; it never writes a join from nothing, and proposes no metrics (SMQ.8). The call asks for structured output with every provider that has it; plain text is only the fallback when the structured call fails. A field of the answer that is null or missing reads as its default: an empty list, or no model `ai_context` (the default one is used)
-5. **prove_relationships** (SMQ.7, #315): proves every relationship against the data in SQL before it enters the model (see "Relationship proof" below)
-6. **suggest_domains** (SMQ.19, #482): a business domain for every dataset, from the database schemas and one model call (see "Domains" below). Skipped when `semanticModel.domains.enabled` is off or the model has fewer than two datasets
-7. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics over the relationships that were kept (see "Proven metrics" below)
-8. **assemble_model**: Pure programmatic JSON assembly; writes the suggested domains into the Knecta extension
-9. **verify_model** (SMQ.9, #317): structural checks, then the Ossie schema check (SMQ.4; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then deterministic consistency checks and one structured reviewer call (see "Verifier and one repair pass" below). Anything fatal goes to `fail_run` without a review
-10. **repair_model** (SMQ.9): at most one repair pass over findings that carry a suggested fix; a second `verify_model` pass follows and never triggers a second repair
-11. **persist_model**: Save model to database with statistics, element rows (with review findings and repair evidence) and the run report
-12. **fail_run** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
+2. **collect_evidence** (#1347): reads the view definitions and the SQL files of the context and stores what they claim about the run's tables, no LLM call. Step label "Learn from how the data is used". Settings `semanticModel.evidence.enabled` and `evidence.views.enabled`. A source that fails is recorded with a code and the run goes on. **The claims are only collected; no later node reads them yet.** See [Context and evidence](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run)
+3. **describe_datasets** (SMQ.6): structured-output LLM calls that describe each dataset and its columns; code decides structure
+4. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
+5. **generateRelationships** (SMQ.7): the model picks from numbered candidates built in code; it never writes a join from nothing, and proposes no metrics (SMQ.8). The call asks for structured output with every provider that has it; plain text is only the fallback when the structured call fails. A field of the answer that is null or missing reads as its default: an empty list, or no model `ai_context` (the default one is used)
+6. **prove_relationships** (SMQ.7, #315): proves every relationship against the data in SQL before it enters the model (see "Relationship proof" below)
+7. **suggest_domains** (SMQ.19, #482): a business domain for every dataset, from the database schemas and one model call (see "Domains" below). Skipped when `semanticModel.domains.enabled` is off or the model has fewer than two datasets
+8. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics over the relationships that were kept (see "Proven metrics" below)
+9. **assemble_model**: Pure programmatic JSON assembly; writes the suggested domains into the Knecta extension
+10. **verify_model** (SMQ.9, #317): structural checks, then the Ossie schema check (SMQ.4; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then deterministic consistency checks and one structured reviewer call (see "Verifier and one repair pass" below). Anything fatal goes to `fail_run` without a review
+11. **repair_model** (SMQ.9): at most one repair pass over findings that carry a suggested fix; a second `verify_model` pass follows and never triggers a second repair
+12. **persist_model**: Save model to database with statistics, element rows (with review findings and repair evidence) and the run report
+13. **fail_run** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
 
 #### Fatal structural checks (SMQ.2)
 
@@ -313,7 +314,7 @@ model SemanticModelRun {
 | `llmProvider` | String | No | Provider type the run used (the default provider unless one was given) |
 | `llmModel` | String | No | Model the run used, so its tokens can be priced (`src/llm/pricing.ts`) |
 | `cachedTokens` | Int | No | Prompt tokens read from the provider's prompt cache, part of `promptTokens`; null when the provider reports none |
-| `contextParts` | JSONB | No | Context parts of a run whose model does not exist yet; `persist_model` copies them to the model. Returned by `GET /semantic-models/runs/:runId` only, not by the run lists or the creation answer |
+| `contextParts` | JSONB | No | Read only for runs from before drafts (#1340); no longer written. The parts of a run are rows of `semantic_model_context_parts` with `run_id` ([Parts](#parts)) |
 | `startedAt` | Timestamp | No | When agent execution began |
 | `completedAt` | Timestamp | No | When agent execution finished |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking) |
@@ -1372,7 +1373,7 @@ POST /api/semantic-models/runs
 
 **Permissions:** `semantic_models:generate` and `connections:read`
 
-**Request Body:**
+**Request Body:** `{ "draftId": "uuid" }` alone starts from a [draft](#drafts-of-the-wizard), or:
 ```json
 {
   "name": "Sales Analytics Model",
@@ -1385,17 +1386,17 @@ POST /api/semantic-models/runs
 ```
 
 **Validation Rules:**
-- `name`: Required, at most 255 characters. No semantic model may already have it, compared trimmed and without case (409 `SEMANTIC_MODEL_NAME_TAKEN`). Checked at run creation only, with no database constraint: renames and existing duplicates are not affected, and two runs started at the same time can still end with one name. The benchmark's generated variant is exempt, since it is built next to the one of the same name it replaces
+- `name`: Required without `draftId`, at most 255 characters. No semantic model may already have it, compared trimmed and without case (409 `SEMANTIC_MODEL_NAME_TAKEN`). Checked at run creation only, with no database constraint: renames and existing duplicates are not affected, and two runs started at the same time can still end with one name. The benchmark's generated variant is exempt, since it is built next to the one of the same name it replaces
 - `selection`: The tables, see [Sources of a model](#sources-of-a-model-638)
 - `description`: Optional, at most 1,000 characters. It becomes the model's description; without one the generated description is stored
-- The generation context: optional, at most one of `contextParts` (`[{ kind: text|file, title, text }]`), `context` and `instructions` (the older name). No length limit (see [Generation context](#generation-context-sms1))
+- The generation context: optional, at most one of `contextParts` (`[{ kind: text|file|sql, title, text }]`), `context` and `instructions` (the older name). No length limit (see [Generation context](#generation-context-sms1))
 - `dataImportId`: Optional. The import must be `ready` and its connection must be one of the selected ones (400)
 
 The older body (`connectionId`, `databaseName`, `selectedSchemas`, `selectedTables` as `schema.table`, all four required) is deprecated, still accepted and converted to a `selection`. Each table name splits at its first dot. A body with `selection` and any of the four is 400.
 
 **Response (201):** the run, already started, with `selection`, `description` (null when none was given), `status: "executing"`, `progress` ([progress view](#progress-of-a-run)) and the deprecated `connectionId` and `databaseName` of its first source.
 
-**Errors:** 400 invalid body; 403 missing permission; 404 connection or data import not found; 409 `SEMANTIC_MODEL_NAME_TAKEN` or `RUN_IN_PROGRESS` (`details.runId`, see [One live run per new model](#background-runs-821); no run is created); 413 `PAYLOAD_TOO_LARGE` over 20 MB; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
+**Errors:** 400 invalid body or `DRAFT_INCOMPLETE`; 403 missing permission; 404 connection, data import or draft (`DRAFT_NOT_FOUND`) not found; 409 `SEMANTIC_MODEL_NAME_TAKEN`, `CONTEXT_FILE_READING`, `DRAFT_CHANGED` or `RUN_IN_PROGRESS` (`details.runId`, see [One live run per new model](#background-runs-821); no run is created); 413 `PAYLOAD_TOO_LARGE` over 20 MB; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
 
 **Side Effects:**
 - Creates a `SemanticModelRun` record and starts it as a [background job](#background-runs-821). No stream request is needed
@@ -1423,7 +1424,7 @@ GET /api/semantic-models/runs/:runId
       "status": "running",
       "percent": 41,
       "stepIndex": 2,
-      "stepCount": 6,
+      "stepCount": 7,
       "steps": [{ "key": "profile_tables", "state": "done", "done": 4, "total": 4, "errorCode": null }]
     },
     "startedAt": "2026-01-15T10:00:00Z"
@@ -1445,10 +1446,10 @@ Every run response carries `selection` (derived for runs that stored none) and `
 ```
 
 - `sources` (`sources/run-source-views.ts`): one per connection and database, in the order of the run's tables. `key` is that of the source of the run's model, `null` without a model or a matching source. `connectionName` and `dbType` are `null` for a deleted connection. Names only, under `semantic_models:read` like the `sources` of a model.
-- `contextSummary` (`context/run-context-summary.ts`): counts, never the text. Zeros without a context. `parts` and `files` are `null` for a run that recorded one text only (a regeneration, or a run from before #642). The lists count the parts in the database and do not read them.
+- `contextSummary` (`context/run-context-summary.ts`): counts, never the text. Zeros without a context. The counts are recorded in the run's `plan` at the start, so they stay when the parts move to the model. `parts` and `files` are `null` for a run that recorded one text only (a regeneration, or a run from before #642). The lists count the parts in the database and do not read them.
 - A list reads the connections of all its runs with one query, and the sources of their models with one more.
 
-This route also returns the context, as one text in `instructions` and as `contextParts` (`[{ kind: text|file, title, text }]`, `null` when the run stored none). The run lists and the creation answer leave `contextParts` out.
+This route also returns the context, as one text in `instructions` and as `contextParts` (`[{ id, kind: text|file|sql, title, text, fileName, mime, bytes, pages, pagesWithoutText, chars, readStatus, readCode }]`; `id` is null on an older run; a file that could not be read is listed with its `readCode`). A run that saved its model answers the model's parts while the model's context is still what the run read, else `null`; `null` also when the run stored none. The run lists and the creation answer leave `contextParts` out.
 
 Once the run has ended it also carries `report` (the run report, `null` on runs recorded before SMQ.2). The same field is returned by the run list of a model (`GET /semantic-models/:id/runs`).
 
@@ -1723,7 +1724,8 @@ POST /api/semantic-models/runs/:runId/stream
 | Step `key` | `done` of `total` | Weight |
 |---|---|---|
 | `profile_tables` | tables profiled, failed ones included | 15 |
-| `describe_datasets` | tables described | 45 |
+| `collect_evidence` | statements of views and SQL files read ([#1347](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run)) | 5 |
+| `describe_datasets` | tables described | 40 |
 | `prove_relationships` | relationships checked of candidates | 12 |
 | `cross_source_relationships` | pairs proven of candidates; absent with one connection | 10 |
 | `suggest_domains` | none | 3 |
@@ -1775,17 +1777,19 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
   "profile": { "sampleRows": 1000, "tables": [{ "table": "public.orders", "status": "profiled", "rowCountEstimate": 5200, "sampledRows": 1000, "columns": 14, "inconclusiveColumns": 0, "hasComment": true, "commentedColumns": 3, "uniqueColumns": ["id"], "allEmptyColumns": [], "dateFormatColumns": [], "uniqueKeys": [{ "columns": ["order_no"], "basis": "declared" }, { "columns": ["invoice_id"], "basis": "full" }], "uniqueKeysLeftOut": [{ "column": "parent_id", "reason": "not_unique" }] }] },
   "domains": { "answer": "suggested", "suggested": 5, "fromSchema": 3, "fromAi": 2, "unassignedDatasets": 1, "droppedNames": 0 },
   "describe": { "calls": 14, "batches": 14, "retries": 1, "droppedNames": 0, "needsReview": [{ "elementKey": "orders.legacy_flag", "reasonCode": "all_empty" }], "fieldsWithoutSynonyms": 12 },
+  "evidence": { "statementsRead": 9, "statementsParsed": 8, "claims": { "table_use": 6, "join": 3, "filter": 2 }, "sources": [{ "sourceKind": "view", "sourceKey": "shop", "partId": null, "status": "partial", "code": "permission_denied", "read": 4, "parsed": 4, "failed": {}, "claims": { "join": 2 }, "claimsLeftOut": 0, "unreadable": 1, "leftOut": 0, "databasesFailed": 0, "durationMs": 120 }] },
   "phases": [{ "name": "profile_tables", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
 }
 ```
 
 - **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`. `interrupted` and `abandoned` are written by the [sweep](#interrupted-and-abandoned-runs-819) on a `failed` run.
 - **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout, after one retry), `invalid_response` (the answer did not match the output schema, after one retry with the error fed back), `unknown_error`.
-- **profile** (SMQ.6): present when tables were profiled. Counts, flags and column names only, never a sample value. Table `status` is `profiled`, `inconclusive` or `failed`; `reasonCode` is `query_failed`, `no_rows` or `timeout` (#756: a statement on the table ran out of time and nothing more was read of it). `uniqueKeys` gives each key its basis, and `uniqueKeysLeftOut` (absent when empty) names the columns that were unique in the sample and are no key, with a reason ([unique keys](#unique-keys-775)); neither changes the table `status`. Phases are named `profile_tables` and `describe_datasets` (the latter maps to the `describe` model phase).
+- **profile** (SMQ.6): present when tables were profiled. Counts, flags and column names only, never a sample value. Each table has `sampleKind` `random` or `first_rows` (#1345; absent in older reports, which read the first rows). Table `status` is `profiled`, `inconclusive` or `failed`; `reasonCode` is `query_failed`, `no_rows` or `timeout` (#756: a statement on the table ran out of time and nothing more was read of it). `uniqueKeys` gives each key its basis, and `uniqueKeysLeftOut` (absent when empty) names the columns that were unique in the sample and are no key, with a reason ([unique keys](#unique-keys-775)); neither changes the table `status`. Phases are named `profile_tables` and `describe_datasets` (the latter maps to the `describe` model phase).
 - **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed), `needsReview` (`all_empty` or `not_described`), capped like the validation lists, and `fieldsWithoutSynonyms` (fields of the described datasets left with no synonym after sanitizing; SMS.5, absent in older reports).
 - **relationships** (SMQ.7): `kept` and `rejected` as before, plus the selection and proof counts: `candidates` built in code, `declared` keys, `picked` and `modelProposed` relationships, `unknownIds` and `droppedNames` (invented ids or names removed), `duplicateProposals`, `notPicked`, `retried`, `selectionFailed`, `proofEnabled`, `checks` (`passed`, `inconclusive`, `failed`, `notChecked`), `reasons` (count per reason code) and `junctionDatasets`. Counts only, never a value. The phase `prove_relationships` is `skipped` when the setting is off or there is nothing to prove, `partial` when a statement could not run.
 - **metrics** (SMQ.8): `kept` and `rejected` as before, plus `proposed` (entries after dropping unusable ones and truncating), `answer` (`proposed`, `empty`, `failed`, `skipped`), `answerReason` (`llm_error`, `invalid_response`, `no_datasets`), `dropped` (no usable name, expression or question), `truncated` (over `maxPerModel`), `inconclusive` (kept metrics whose dry run could not run), `dryRunEnabled`, `repairAttempted` and `repaired` (#563: metrics sent to the one repair call and how many it repaired; absent without a call), `rejectedByReason` (counts per reason code), `defaultAggregations` (`dataset.field` names) and `items` (name, kept or rejected, check status, reason code; capped). Names and codes only, never an expression, SQL, warehouse value or error text. A failed answer leaves a valid model with no metrics and outcome `completed_with_warnings`.
 - **domains** (SMQ.19): `answer` (`suggested`, `schema_only`, `failed`, `skipped`), `suggested` (domains this run suggested), `fromSchema` (schema domains kept as they were), `fromAi` (named, split or merged by the model), `unassignedDatasets`, `droppedNames` (dataset names the model does not hold, removed), `fallback` (`llm_error` or `invalid_response`, when the schema domains were used instead of the answer) and `skippedReason` (`domains_disabled`, `fewer_than_two_datasets`, `nothing_to_assign`, `model_has_no_domains`). Counts and codes only, never a domain name, description or reason. The phase `suggest_domains` is `skipped`, `partial` (schema fallback), `failed` or `done`; a fallback lowers the outcome to `completed_with_warnings`, a skip does not.
+- **evidence** (#1347): what `collect_evidence` read from views and SQL files, per source; absent when the step was skipped. Ids, codes and counts only, never a view name or SQL. A `partial` or `failed` source makes its phase `partial` and does not lower the outcome. The claims are only collected ([spec](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run)). `GET /semantic-models/:id/evidence/summary` answers the same counts for the model.
 - **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`, `verifier_disabled` (SMQ.9: `semanticModel.verifier.enabled` is off).
 - **review** (SMQ.9): `findings[]` holds `elementKey`, `elementKind`, `source` (`consistency` or `reviewer`), `kind`, a short `message`, `status` (`open` or `repaired`), `pass` and `hasSuggestedFix`. The suggested fix text is never stored. `passes[]` has one entry per verify pass (at most two): `reviewer` (`ran`, `partial`, `skipped`), `skippedReason`, `calls`, `groups`, `groupsSkipped`, `failedCalls`, finding counts, `droppedFindings` (a key not in the document), `invalidFindings` (did not match the finding schema) and `inconclusiveChecks` (a consistency check that could not run for want of a profile). Older reports have `{ message }` only.
 - **repairs** (SMQ.9): top-level block, present when a repair was attempted: `attempted`, `ran` (the call answered), `skippedReason`, `applied`, `notApplied`, `dropped` and `items[]` (`elementKey`, `elementKind`, `status`, the property names changed, a refusal `reason` code, `notAppliedFields` for the refused properties of an edit that was otherwise applied). Property names, keys and reason codes only, never a description or fix text. Phases `verify_model` and `repair_model` appear in `phases` (`skipped` when the verifier is off or nothing was repairable).
@@ -1847,7 +1851,7 @@ Keys are **never** exposed to frontend or logged.
 
 The agent executes autonomously with read-only access and safety guardrails:
 
-1. User chooses tables, then a name and context, in the 3-step wizard and starts the run
+1. User gives a name, context, connections and tables in the 5-step wizard and starts the run
 2. Agent executes table-by-table discovery and generation automatically
 3. All queries are read-only with timeouts, row limits, and keyword blocking
 4. The web polls the run for its progress; the event stream only feeds the activity log
@@ -2130,9 +2134,9 @@ These two nodes replace `discover_and_generate`. Design: `docs/research/semantic
 **profile_tables** (`agent/nodes/profile-tables.ts`, `agent/profile/table-profile.ts`, `discovery/table-profile-sql.ts`; 0 LLM calls). Per selected table, deterministic and read-only:
 - Per column: distinct count, empty share, `isUnique`, `allEmpty`, min and max, a rule-based date format for text dates, and up to `maxSampleValues` sample values of at most 25 characters, only for low-cardinality text columns. Columns matching `dataAgent.valueIndex.denyPatterns` get no sample values.
 - Table and column comments (`getTableComment`) and declared UNIQUE constraints (`listUniqueConstraints`) from the driver. Both are implemented for PostgreSQL; Snowflake and data lake drivers return `null` and `[]`.
-- Statistics come from one query per 50 columns over a sample of `sampleRows` rows, with a per-column fallback when the batch fails. A column whose query fails is `inconclusive` with `query_failed`; an empty table is `no_rows`. Sample-value omissions carry a reason (`deny_pattern`, `not_text`, `high_cardinality`, `values_query_failed`, `timeout`, or that of the statistics).
+- Statistics come from one query per 50 columns over a sample of about `sampleRows` rows ([random where the engine can](#random-profile-sample-1345)), with a per-column fallback when the batch fails. A column whose query fails is `inconclusive` with `query_failed`; an empty table is `no_rows`. Sample-value omissions carry a reason (`deny_pattern`, `not_text`, `high_cardinality`, `values_query_failed`, `timeout`, or that of the statistics).
 - Sample values come from one query per 50 eligible columns (#756; `buildTopValuesOfColumnsSql`), not one per column: a view with heavy joins takes as long to read for one column as for all. The query names the relation once and selects only the eligible columns, so a denied column is nowhere in it. If it fails, each of its columns is read with a query of its own, and only the column at fault gets `values_query_failed`.
-- All columns share one sample, the first `sampleRows` rows, as the statistics do. Before #756 each column had its own first `sampleRows` non-null rows, so a mostly empty column can now give fewer sample values, or no date format. The time flag probe (`time-flags/time-flag-probe.ts`) still reads one column that way.
+- All columns share one sample, the rows the statistics read. Before #756 each column had its own first `sampleRows` non-null rows, so a mostly empty column can now give fewer sample values, or no date format. The time flag probe (`time-flags/time-flag-probe.ts`) still reads one column that way.
 - After a statement that runs out of time, no further statement on the table's data is sent (#756). Columns with no statistics yet are `inconclusive` with `timeout`; columns that have them keep them; text columns with no values read yet get none, reason `timeout`. The table continues to `describe_datasets`. `isWarehouseTimeout` (`connections/drivers/warehouse-error.ts`) decides what a time limit is, for the profile and for relationship proofs.
 - Statements run on pooled sessions kept for profiling ([DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md), "Lanes"), with a limit of 60 s each on PostgreSQL and Snowflake (`PROFILE_STATEMENT_TIMEOUT_MS`) and the driver's 120 s on a data lake. A dataset from a query is profiled with the same statements on its own read-only session, limited by `semanticModel.queryDatasets.testTimeoutSeconds`.
 - `DiscoveryService.profileColumnStats`, `getTopValuesOfColumns`, `getTopColumnValues` and `countUniqueColumns` call `validateReadOnly` before any connection.
@@ -2140,7 +2144,7 @@ These two nodes replace `discover_and_generate`. Design: `docs/research/semantic
 <a id="unique-keys-775"></a>**Unique keys (#775).** A column that is not declared unique enters `unique_keys` only when it is unique over the whole table or view, not over the sample.
 
 - *Candidates*, from the sample: no repeat and no empty value over at least 50 sampled rows; a text or integer type; not the primary key on its own, not the source of a foreign key, not declared already. A number also needs a name that reads like a key (`isKeyLikeName`): its last word is `id`, `key`, `code`, `no`, `number`, `num`, `nr`, `seq`, `sk`, `pk`, `uuid` or similar (`order_id`, `orderId`, `CUSTOMER_NO`, `custkey`), or its first word is `id`, `sk`, `pk` or `uuid`. So an amount that differs in every row is no key. An `id` written without a separator (`ORDERID`) is not recognised, since it cannot be told from `PAID`. Declared constraints are never dropped.
-- *The sample held the whole table* (fewer rows than `sampleRows`): the candidates are keys, basis `sample`, and nothing more is read.
+- *The sample held the whole table* (first rows, and fewer of them than `sampleRows`): the candidates are keys, basis `sample`, and nothing more is read.
 - *Otherwise* one statement counts, over the whole table, the rows and the distinct and non-null values of each candidate (`buildUniqueColumnsSql`, `countUniqueColumns`), on the same sessions and time limit as the rest of the profile, or on the session of a query dataset. A column is a key, basis `full`, when both counts equal the row count.
 - *Left out*, with a reason in `uniqueKeysLeftOut`: `not_unique`, `has_nulls`, `timeout` (this statement ran out of time, or an earlier one did and this one was not sent), `check_failed`, `too_many_candidates` (more than the 50 one statement takes). There is no retry per column. The table is described as usual.
 - A column that repeats in the table also loses the flag `isUnique`, which otherwise speaks for the sample: no prompt and no candidate between sources then takes it for unique. A column that was only not checked keeps it. The metric check still refuses `SUM` and `AVG` of every column in `uniqueKeysLeftOut` (`aggregates_key`, basis `profiled_unique`): a ticket number that repeats is still no amount.
@@ -2150,6 +2154,22 @@ These two nodes replace `discover_and_generate`. Design: `docs/research/semantic
 | `declared` | A UNIQUE constraint of the catalog |
 | `full` | Checked over the whole table |
 | `sample` | The sample held the whole table. In runs before #775: unique in the sample only, whatever the size of the table |
+
+<a id="random-profile-sample-1345"></a>**Random sample (#1345).** The first rows of a table are often its oldest, or all of one kind. With `semanticModel.profiling.randomSample` (default true) the statistics and sample values read random rows (`randomSampleOf`, `discovery/table-profile-sql.ts`). The seed is fixed, so the statements on one table read the same rows.
+
+| Engine | Clause | Needs a row estimate |
+|---|---|---|
+| PostgreSQL | `TABLESAMPLE BERNOULLI` up to 100,000 estimated rows (by row; reads the whole table), else `TABLESAMPLE SYSTEM` (by page) | Yes |
+| Snowflake | `SAMPLE BERNOULLI (p) SEED (n)`. Not verified on a Snowflake account | Yes |
+| DuckDB (data lake) | `TABLESAMPLE reservoir(n ROWS)`: exactly `sampleRows` rows; reads the whole file | No |
+
+The share asked for is `sampleRows` of the estimate, and at most three times `sampleRows` rows are taken. So a sample can hold somewhat more or fewer rows than `sampleRows`. The first rows are read instead when:
+
+- the setting is off, or the estimate says the table is no larger than the sample (it is then read whole);
+- the engine needs an estimate and there is none (a view, a table never analysed);
+- the first statistics statement over the random sample fails or runs out of time, or returns fewer than half of `sampleRows` (a stale estimate). The whole table is then profiled from its first rows.
+
+Each profiled table records `sampleKind`: `random` or `first_rows`.
 
 **describe_datasets** (`agent/nodes/describe-datasets.ts`, `agent/describe/`, `agent/prompts/describe-dataset-prompt.ts`; phase `describe`):
 - One structured-output call per batch of `describe.columnsPerCall` columns per table (default 40). The Zod schema is read from the tool-call arguments, not from free text. Each call gets one retry with the validation error fed back; a table that still fails is `llm_error` or `invalid_response` in the run report.
@@ -2167,6 +2187,7 @@ Metrics are no longer produced by `describe_datasets` or `generate_relationships
 - One structured-output call per model, over the described datasets, their relationships and the profile evidence. A prompt above about 30k estimated tokens, the generation context not counted, is split per connected group of datasets (one call per group).
 - At most `semanticModel.metrics.maxPerModel` metrics (default 15; 0 turns proposing off; excess entries are counted as `truncated`). Zero metrics is a valid answer.
 - The prompt names the source engine (from the connection's `dbType`, `agent/metrics/warehouse-engine.ts`; data lakes are DuckDB), asks for SQL that it runs, and forbids `FILTER (WHERE ...)`; a condition goes inside the aggregate as `CASE WHEN` (#563).
+- #1345: a text column with few values is listed with the sample values the profile kept (at most `profiling.maxSampleValues`), and the prompt asks to take a filter's text from them and never to guess one. Columns matching `dataAgent.valueIndex.denyPatterns` have none; a value that may have been cut at 25 characters is left out. No model key was available, so the effect of this prompt change on real metrics and answers is not measured.
 - Each metric carries a name, a description, an expression and a business question, stored in `ai_context.examples`. Entries without a usable name, expression or question are dropped and counted. Names are made snake_case and unique.
 - A failed call (`llm_error`, `invalid_response`) is not fatal: the model is valid with no metrics, the report says why, and the outcome is `completed_with_warnings`.
 
@@ -2183,8 +2204,30 @@ Metrics are no longer produced by `describe_datasets` or `generate_relationships
 | `duplicate` | Same expression as a kept metric |
 | `dry_run_failed` | The dry run raised an error |
 | `returns_null` | The dry run returned one row with a NULL value |
+| `fan_out` | The joins of the formula repeat rows of the dataset it measures ([below](#metric-checks-that-count-rows-1345)) |
+| `filter_value_unknown` | The formula filters on a text its column does not hold. It fails the metric only when the dry run also returned no value; otherwise the metric is kept, `inconclusive` |
 
 The dry run (last) builds the SQL with `buildMetricSql` and runs it through `runValidatedQuery` (read-only validator, one row, no per-query repair). A timeout, a permission error or the dry run being off makes the check `inconclusive`, never `passed`; the metric is kept and marked needs review. `semanticModel.metrics.dryRun.enabled` (default true) switches the dry run.
+
+<a id="metric-checks-that-count-rows-1345"></a>**Checks that count rows (#1345).** A dry run proves that a metric runs, not that its number is right. After it, two more checks send one statement each, read-only, through the same path as the dry run.
+
+*Fan-out* (`fan_out`; after a dry run that passed, formula over several datasets). A metric whose join repeats the rows it measures is not kept: generation rejects it, with `measuredRows` and `joinedRows` as evidence. For each measured dataset the statement (`buildFanOutSql`, `benchmarks/generated/semantic-model-score.ts`) joins the other datasets to it with `LEFT JOIN`, along the metric's joins, and compares the joined rows (`joinedRows`) with the dataset's own rows (`measuredRows`). No row is dropped, so a join that drops some rows and repeats others is still found. One limit remains: a row is flagged even when the metric's inner join would then drop every copy of it (rare). `measuredDatasets` (`metric-data-reads.ts`) says which datasets an aggregate measures. An aggregate that a repeated row does not change (`MIN`, `MAX`, `COUNT(DISTINCT ...)`) is left out.
+
+*Filter values* (`filter_values`; after a dry run that passed or returned no value). The texts the formula compares a column with by `=`, `<>`, `!=`, `IN` or `CASE column WHEN` (also inside `lower`, `upper`, `trim`) are counted over the whole table, not the sample. A missing value is no proof of a mistake, since the data may not hold it yet, so the metric stays `inconclusive`. Limits:
+
+- At most 40 different values of one metric are looked up.
+- Not looked up (`notChecked`): a column matching `dataAgent.valueIndex.denyPatterns` (all columns when no patterns are given), a column that is not text, a column of a query dataset, a value holding a backslash, and values over the limit.
+- `LIKE`, ranges and comparisons between columns are not looked at.
+
+A statement that cannot run makes the check and the metric `inconclusive` (`fan_out_not_checked`, `filter_values_not_checked`), never `passed`. A metric over several connections is not run, so neither check is made. The same checks run for `elements/check` and `recheck`; the Ontology Doctor runs the dry run only.
+
+| Evidence key | Shape |
+|---|---|
+| `checks.fan_out`, `checks.filter_values` | `passed`, `failed` (fan-out only), `inconclusive` or `not_run` |
+| `fanOut` (only when a statement was needed, or for several datasets) | `{ outcome, reason?, dataset?, measuredRows?, joinedRows?, ms? }` |
+| `filterValues` (only when the formula filters on a text) | `{ outcome, reason?, checked, unknown, fields?: ["dataset.field"], notChecked?, ms? }`; never a value |
+
+A failed `fan_out` does not block a person's **Accept**: only `dry_run_failed` does ([accept rules](#element-review-state-smq5)).
 
 **Portable form and repair** (#563).
 
@@ -2295,6 +2338,17 @@ See "profile_tables and describe_datasets" above. The text below describes the n
 
 ---
 
+#### Candidates onto proven unique columns (#1345)
+
+A warehouse often declares no keys, and the name rules need a primary key. So a column the profile [proved unique](#unique-keys-775) over its whole table is also a target, when the table declares no key (`agent/utils/proven-unique-candidates.ts`; `CandidateSource` `proven_unique_column`).
+
+- A column refers to it when their names say the same: the same words (`account_no`, `AccountNo`), the words with the table name in front (`region_code`, `regions.code`), or either of them behind a role (`origin_location_id`, `location_id`). The types must be compatible, and both tables in the same source.
+- Of several targets only the best named are kept, and at most 20 such candidates per table.
+- An older copy of a table (its name with a suffix such as `_old` or `_2024`, mostly the same columns) takes no part in these candidates. The name rules can still give it one.
+- A candidate is proven like any other, and counts as having name evidence. It waits for nothing else: the model may leave it out.
+
+A join whose names say nothing alike (`bill_to` to `AccountNo`, `booked_by` to `badge`) is not found this way.
+
 #### Relationship proof (SMQ.7, #315)
 
 `generate_relationships` and `prove_relationships` replace the old overlap-only review. Code builds the numbered candidates (declared foreign keys, naming matches, type-only matches only when the target is a declared unique key). The model may only pick candidate ids or propose a relationship as an exact pair of dataset and column names; an invented id or name is dropped and counted (`unknownIds`, `droppedNames`). An empty answer is retried once; if the call fails, only declared keys continue and `selectionFailed` is set. Declared foreign keys are always kept and proven.
@@ -2313,7 +2367,7 @@ Declared or name evidence waives the dense-integer guard. When no decoy column e
 
 **Copies of the key (#758).** A column that repeats the key, such as a natural key beside it, matches as well as the key does and says nothing about chance. So when a decoy would fail the join, one more statement counts, in the target, the rows with a key and those where the decoy equals the key in the same row (counts only; an empty value differs). The decoy is a copy when at least 2 rows are equal and at most 5% of the rows, or 1 row in a small table, differ. A copy is left out, counted in `evidence.decoys.copiesLeftOut`, and the next column of the same type takes its place, for at most 6 columns in all. When no decoy is left, the rule for no decoy column applies. A decoy that matches as well and is not a copy fails the join, and no further column is read. When the count cannot run, the proof is `inconclusive` with the reason (`timeout`, for example). Relationships stored before this rule keep their result until a person runs the proof again.
 
-Result: `passed` is stored `accepted` only when the relationship is declared, fully matching and has no orphans, otherwise `needs_review`; `inconclusive` is kept as `needs_review`; `failed` is stored `rejected`, outside the model, with its proposal so a person can review it. Cardinality (`one_to_one`, `many_to_one`) is stored in the Knecta extension. A junction table becomes two many-to-one relationships and its dataset is marked `junction: true`. With `semanticModel.proveRelationships.enabled` off, the old overlap path runs, every relationship inside a source is `not_checked` and the phase is `skipped`. Relationships between connections have [their own proof](#relationships-between-connections-645).
+Result: `passed` is stored `accepted` only when the relationship is declared, fully matching and has no orphans, otherwise `needs_review`; `inconclusive` is kept as `needs_review` and [held back from answers](DATA_AGENT.md#relationships-held-back-from-answers-1345) until a person accepts it; `failed` is stored `rejected`, outside the model, with its proposal so a person can review it. Cardinality (`one_to_one`, `many_to_one`) is stored in the Knecta extension. A junction table becomes two many-to-one relationships and its dataset is marked `junction: true`. With `semanticModel.proveRelationships.enabled` off, the old overlap path runs, every relationship inside a source is `not_checked` and the phase is `skipped`. Relationships between connections have [their own proof](#relationships-between-connections-645).
 
 ##### Proof statements and time limit (#759)
 
@@ -2705,7 +2759,7 @@ A person can also write elements by hand: see [Authoring by hand](#authoring-by-
 
 The same `POST .../elements/:elementId/recheck` also takes a metric (datasets and fields are 400 `NOT_A_RELATIONSHIP`). Code: `elements/metric-recheck.ts` (pure), `metric-source.ts` and `metric-recheck.service.ts`. The dry run uses the connection of the datasets the formula names; a formula over several sources is never run (`not_checked`, `cross_source_metric`).
 
-- The metric is read as stored now (document, or a rejected proposal's fragment), in the dialect of the warehouse, else ANSI SQL, else the first one. It gets the portable form, the checks of generation (a plain aggregate is only a warning for a metric of origin `user` or one a person edited) and the read-only dry run (`semanticModel.metrics.dryRun.enabled` applies). There is no model call and no repair.
+- The metric is read as stored now (document, or a rejected proposal's fragment), in the dialect of the warehouse, else ANSI SQL, else the first one. It gets the portable form, the checks of generation (a plain aggregate is only a warning for a metric of origin `user` or one a person edited), the [checks that count rows](#metric-checks-that-count-rows-1345) and the read-only dry run (`semanticModel.metrics.dryRun.enabled` applies). There is no model call and no repair.
 - It updates `check_status`, `reason_code` and `evidence` (plus `recheckedAt`), and stores the portable formula when that is what passed. It bumps `modelVersion`, and never moves the metric in or out of the model or changes `review_status`.
 - A recorded `dry_run_failed` is lifted only by a dry run that ran: when it could not run, or an earlier check failed, the row stays `dry_run_failed` (evidence `earlierDryRunFailed: true`).
 - Audit `semantic_model.metric_rechecked`: ids, key, check status, reason code, dry-run outcome, ms, `formulaChanged`, `documentChanged`, model version. Logs and audit never hold the formula, SQL, a value or a warehouse error.
@@ -2828,7 +2882,7 @@ A person adds, replaces or checks one element without sending the whole document
 | dataset | The table exists and every field that is not computed names one of its columns (`SOURCE_NOT_FOUND`, `COLUMN_NOT_FOUND` with `missingColumns`) |
 | field | Its column exists; the evidence holds the column and its catalog type. A computed field is `not_checked` (`computed_field`) |
 | relationship | The SMQ.7 proof, or the [proof across sources](#relationships-between-connections-645). With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows (across sources: sampled keys) without a match adds the `rows_without_match` warning |
-| metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
+| metric | The checks of generation, the dry run (`semanticModel.metrics.dryRun.enabled`) and the [checks that count rows](#metric-checks-that-count-rows-1345). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
 
 Each check runs on the connection of the dataset concerned ([table](#which-connection-a-read-or-check-uses-647)); `datasetSource` names it for a dataset that is not stored yet (a new dataset's `fragment`, or a relationship's `datasetFragment`; 400 elsewhere) and overrides its `source_key`. Without it, a `source_key` the model does not have, or a source that cannot be told, is 422 `SOURCE_REQUIRED`. A dataset from a query, and a field of one, are checked against the query instead ([Creating and checking a dataset from a query](#creating-and-checking-a-dataset-from-a-query-670)). Relationship proofs and metric dry runs read a query dataset through its query, here and in `recheck` ([Reading a query dataset](#reading-a-query-dataset-673)); only a metric that mixes a dataset over several connections with a table of a connection is `inconclusive` (`QUERY_DATASET_NOT_SUPPORTED_YET`).
 
@@ -2938,7 +2992,7 @@ A dialog for a new or a stored metric, built on the relationship editor's **Shar
 
 - **Form** (`MetricForm`): name, display name (Knecta `label`), formula, description, business question (the first of `ai_context.examples`; further examples are kept) and synonyms. The formula (`FormulaInput`) is a monospace ANSI SQL field with **Insert a field**, a searchable list of the model's fields by dataset that writes `dataset.field` (quoted where needed) at the caret; the list shows at most 100 matches. A name and a formula are needed to save.
 - **AI.** A new metric offers **Draft with AI** (`MetricDraftPanel`; on a phone it opens from the header): a sentence ("What should this metric measure?") and an optional dataset, sent to `POST elements/draft`. The draft fills the form, marked **Drafted by AI** until edited; the name and synonyms a person entered are kept. It asks before replacing a formula, description or business question a person wrote, is not applied if the form changed while the AI was writing, and lists what was left out. A stored metric has **Suggest** on description and synonyms instead. Both are hidden when no AI provider is configured.
-- **Check** (`POST elements/check`, stores nothing) shows all eight checks by name (`MetricCheckList`), each with its outcome and a sentence: parses, columns exist, join path, not a key, not a code, not a plain aggregate, not a duplicate and dry run. No value from the data is shown. A plain aggregate of one column is a **warning** here and counts as passed. A stored metric that is unchanged shows its stored checks ("When it was last checked"). The checks sit beside the form on a desktop and below it on narrower screens; on a phone the footer also shows the count and **See the checks**.
+- **Check** (`POST elements/check`, stores nothing) shows all ten checks by name (`MetricCheckList`), each with its outcome and a sentence: parses, columns exist, join path, not a key, not a code, not a plain aggregate, not a duplicate, dry run, joins repeat no rows and filter values exist in the data. No value from the data is shown. A plain aggregate of one column is a **warning** here and counts as passed. A stored metric that is unchanged shows its stored checks ("When it was last checked"). The checks sit beside the form on a desktop and below it on narrower screens; on a phone the footer also shows the count and **See the checks**.
 - **Save** creates (`POST elements`) or replaces (`PUT elements/:elementId`) the metric, then runs `recheck`. **Save and accept** needs a passed check, so from the editor every failed or unfinished check blocks acceptance, not only a failed dry run. Elsewhere the accept rule is narrower: the API refuses only a metric that failed its dry run (409 `METRIC_DOES_NOT_RUN`), so one with another failed or an unfinished check can still be accepted from the panel. A plain Save keeps the review status, also of an accepted metric whose new formula then fails.
 - **Read-only** (reached by **View YAML**): no Insert a field, Suggest or Draft with AI.
 
@@ -2993,32 +3047,65 @@ Each semantic model can hold a **generation context**: text written by a person 
 
 ### Parts
 
-The context is an ordered list of parts in `semantic_model_context_parts` (cascade with the model; positions are unique per model).
+The context is an ordered list of parts in `semantic_model_context_parts`. A part has exactly one owner: a model, a [draft](#drafts-of-the-wizard), or a run that has not saved its model yet (a check constraint; positions are unique among the saved parts of each owner; all cascade). `RunContextService.partsOf` (`context/run-context.service.ts`) is the one reader of what a run reads.
 
 | Field | Notes |
 |---|---|
-| `kind` | `text` or `file` |
+| `kind` | `text`, `file`, or `sql` (an uploaded `.sql` file; a run also [reads its statements](SEMANTIC-CONTEXT-AND-EVIDENCE.md#51-sources), #1347) |
 | `title` | The file name, or empty; at most 500 characters |
 | `text` | No length limit; stored as sent, not trimmed and never cut. A part with only white space is left out |
 | `addedBy`, `addedAt` | Set by the server. A part sent again with its `id` keeps both |
 
-A `file` part holds the text of a file; no file is stored.
+A `file` or `sql` part holds the text of a file; no file is stored. A file the API read also holds its name, type, size, SHA-256, page count, where each PDF page starts in the text, the pages without text, the character count and how the reading went (see [Context files](#context-files)). A part with `staged_at` set was uploaded and not yet saved: it is not part of the context, no AI step reads it and only its uploader sees it.
 
-**Joined text** (`context/context-parts.ts`, `joinContextParts`): the parts in order, separated by a blank line. A `file` part is preceded by the line `### File: <title>`. One text part joins to exactly its own text. `semantic_models.generation_context` keeps the joined text for one release.
+**Joined text** (`context/context-parts.ts`, `joinContextParts`): the parts in order, separated by a blank line. A `file` or `sql` part is preceded by the line `### File: <title>`, and a part without text (an unreadable file) is left out. One text part joins to exactly its own text. `semantic_models.generation_context` keeps the joined text for one release.
 
 A context given as one text (`{ context }`) is one untitled `text` part. Text with a NUL character or half of a surrogate pair cannot be stored and is refused with 400.
 
-- **Created by the wizard.** `POST /api/semantic-models/runs` takes at most one of `contextParts`, `context` and `instructions` (the older name). The run keeps the joined text in `instructions` and the parts in `context_parts`; `persist_model` stores the parts on the new model, with the run's user as their author.
+- **Created by the wizard.** A run started from a draft takes the draft's parts in the transaction that creates the run. A run started with `contextParts`, `context` or `instructions` (the older name; at most one of them) makes parts of its own. Either way the run keeps the joined text in `instructions`, and `persist_model` moves its parts to the new model, with their ids, authors, file facts and [sections](#sections). A failed or cancelled run keeps them, and a new draft can copy them (`fromRunId`).
 - **Read and edited** through `GET` and `PUT /api/semantic-models/:id/context`:
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (the joined text, or null), parts: [{ id, kind, title, text, addedBy: { id, name } \| null, addedAt }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
-| PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind, title, text }] }` (the whole list, in order) or `{ context }`, not both; `[]` or `""` clears. `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`. 200 the same shape plus `changed` |
+| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (the joined text, or null), parts: [{ id, kind, title, text, addedBy: { id, name } \| null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus, readCode, sections: { total, general, targeted } }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion, limits: { maxPdfMb, maxPages, maxFiles } }`; 404 unknown model |
+| PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind?, title?, text? }] }` (the whole list, in order) or `{ context }`, not both; `[]` or `""` clears. Without `id`, `kind` and `text` are required; `{ id }` alone keeps the stored part, or saves a file uploaded with `staged=true` (409 `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 404 `CONTEXT_FILE_NOT_FOUND`). `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`. 200 the same shape plus `changed` |
 
-- **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model, so two people editing the context cannot overwrite each other. Nothing changes (`changed: false`, same version, no audit) when the parts sent have the same kinds, titles and texts in the same order, or when `{ context }` equals the joined text already stored. Any other `{ context }` replaces all parts with one.
+- **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model, so two people editing the context cannot overwrite each other. Nothing changes (`changed: false`, same version, no audit) when the parts sent leave every stored row as it is, or when `{ context }` equals the joined text already stored. Any other `{ context }` replaces all parts with one.
 - **Audit and logs.** Audited `semantic_model.context_updated` with `{ semanticModelId, source: context_route | regeneration_run, parts, length, previousLength, cleared, modelVersion, runId? }`. The run create audit holds the number of parts and the length. The text is never logged or audited. `GET /api/semantic-models` and `GET /api/semantic-models/:id` carry only `hasGenerationContext`.
 - **Regeneration** reads the saved context unless the request overrides it; see `contextMode` under [Starting a run](#starting-a-run).
+
+### Context files
+
+#1337 (SCE.3). A person adds a file to the context of a stored model or of a [draft](#drafts-of-the-wizard); the API reads it and keeps the text, not the file. The routes are `POST /api/semantic-models/:id/context/files` (`?staged=true|false`), `GET` and `DELETE .../files/:fileId`; statuses and codes are in [`docs/API.md`](../API.md#context-files). A context edited for one request still reads text files in the browser.
+
+**Two ways into a model.** `staged=false` (default): the file joins the context when it has been read, as a change of the model (`withModelHistory`, action `context_updated`, one new model version, audit `semantic_model.context_file_added`). `staged=true`: the part waits, and a `PUT .../context` naming its id saves it; the screen uses this so that Cancel takes a file back. An unsaved file is deleted after 24 hours. `DELETE` cancels a running read; on a file of the context it writes one new version (`semantic_model.context_file_removed`).
+
+**Types and limits** (`common/documents/`): a PDF is told by its content (`%PDF-` in the first 1,024 bytes); `.md .txt .csv .yaml .yml .json` (kind `file`) and `.sql` (kind `sql`) by name, UTF-8 or UTF-16 with a byte order mark. PDF at most `semanticModel.context.files.maxPdfMb` (default 50 MB) and `maxPages` (default 1,000); text files at most 20 MB; at most 20,971,520 characters of text; 120 seconds; 50 files per model; 60 uploads per user per minute.
+
+**The reader.** `DocumentProcess` forks one process per file, two at a time per API process and one per person, with a heap limit, a kill when memory passes the heap limit plus 512 MB (at most 1,536 MB; checked on Linux), a minimal environment, no network, no writes, child processes or native code, and a kill after 120 seconds. PDFs are read by `pdfjs-dist` (6.5.438, exact), text layer only, no OCR; pages are joined by a blank line and `page_starts` records where each begins. Spike figures (Node 24 image, no canvas, no network): 500 text pages (1.76 million characters) 1.9 s and 221 MB; a 48 MB PDF of 500 pages with images 2.2 s and 282 MB; 51 MB of pure text in 1,000 pages 8.3 s and 842 MB.
+
+**The job** (`context_file`, table `semantic_model_context_file_jobs`): steps `read_file` (pages done of total), `save_text` and `split_sections` (see [Sections](#sections)), shown in Work in progress; while it waits for a reader all steps wait. A file that cannot be read ends the job `failed` with the lower-cased read code, and the part is `unreadable` with its `readCode`. A read lost to a restart ends `unreadable` `READER_STOPPED`, job code `interrupted`. An hourly task removes unsaved files and ended jobs older than 24 hours and leftover temporary files.
+
+**Privacy.** File names and text are never logged or audited; jobs hold ids, codes, counts and times. The temporary file (mode 0600) is removed once read.
+
+**Change history.** A file the API read is a context item with its facts (`fileName`, `mime`, `bytes`, `sha256`, `readStatus`, `readCode`, `pages`, `pagesWithoutText`, `chars`, `pageStarts`), so a restore brings them back. Unsaved files are not in history.
+
+### Drafts of the wizard
+
+#1340 (SCE.6). What a person prepares before a model is generated: `semantic_model_drafts` (owner, name, description, step, connection ids, selection of at most 2,000 tables from 20 connections), with its context parts and file jobs. Routes are in [`docs/API.md`](../API.md#drafts-of-new-models); code in `model-drafts/` and `context/draft-context.service.ts`.
+
+- **Own only.** Another person's draft is 404 `DRAFT_NOT_FOUND`. At most 10 per person (409 `DRAFT_LIMIT`).
+- **Writes.** Last write wins, with no `If-Match`. Every write and every finished file read moves `updated_at`.
+- **Context.** As a model's, without a version or change history. A file joins at once (no `staged`) and is read in the background; a list saved while it is read does not remove it.
+- **Start a run** with `{ draftId }`: the parts become the run's and the draft is deleted, in one transaction. A refused run leaves the draft as it was.
+- **Retention.** An hourly task deletes a draft 7 days after its last change, with its parts; one with a file being read waits.
+- **Audit and logs.** Creating and deleting a draft is not audited; logs hold ids and counts only.
+
+### Sections
+
+#1338 (SCE.4). The text of each part is split into sections (table `semantic_model_context_sections`), and code decides which tables of the model each section names. `GET .../context` gives the counts per part, `sections: { total, general, targeted }`; no route returns their text. A typed text is one general section. **Sections are not used in a prompt yet** (SCE.5): every AI step still reads the whole context.
+
+Sections are made when a file is read (job step `split_sections`), when the context of a model or a draft is saved and when a run starts with a context of its own. Parts that move from a draft to a run and to the model keep them. In a draft or a run no section is matched, so all of them count as `general`. A split that fails leaves the file usable, and the next read of the context splits it, as it does for parts stored earlier. The match with the model's tables is made again on the first read after the model version has risen. Sections are not in change history: they are made again from the text. Split and match rules: [`SEMANTIC-CONTEXT-AND-EVIDENCE.md`](SEMANTIC-CONTEXT-AND-EVIDENCE.md#34-sections).
 
 ### Transport limit
 
@@ -3027,10 +3114,13 @@ The context has no length limit. The request body of the routes that carry one i
 - `/api/semantic-models/runs`
 - `/api/semantic-models/context/measure`
 - `PUT /api/semantic-models/:id/context`
+- `PUT /api/semantic-models/drafts/:id/context`
 - `/api/semantic-models/:id/runs`
 - `/api/semantic-models/:id/elements/draft`
 - `/api/semantic-models/:id/elements/:elementId/suggestions`
 - `/api/semantic-models/:id/suggestions/synonyms`
+
+The file uploads, `/api/semantic-models/:id/context/files` and `/api/semantic-models/drafts/:id/context/files`, take up to 52 MB (`CONTEXT_FILE_BODY_LIMIT`, their own nginx location).
 
 Each is marked `@AcceptsLargeBody()` (`common/body-limit/`) and listed in `infra/nginx/nginx.conf`. A proxy in front of the stack must allow the same size.
 
@@ -3306,11 +3396,27 @@ const {
 
 File: `apps/web/src/pages/NewSemanticModelPage.tsx` (the permission gate, `semantic_models:generate`); the wizard is `components/semantic-models/wizard/NewSemanticModelWizard.tsx`.
 
-**Purpose:** create a semantic model from tables of one or several connections, data imports included. Step 1 picks a source, then a database, then tables. What it holds is kept while moving between the steps.
+**Purpose:** create a semantic model from tables of one or several connections, data imports included, in five steps: **Name, Context, Connections, Tables, Generate**. The title, the stepper, the main column, the side cards and Back and Next are the same on every step.
+
+**The draft.** Leaving Name creates a [draft](#drafts-of-the-wizard) on the server, and the address holds it (`?draft=<id>`), so a reload or another device shows the same one. Changes are saved as the person makes them (`draftSession.ts`; "Saving the draft..." then "Draft saved"), a failed save offers **Save again**, and leaving the page with something unsaved asks first. Nothing is put in browser storage. Opening `/semantic-models/new` with drafts offers **Continue your draft** or **Start again** (the drafts stay). At 10 drafts the wizard asks to delete the oldest.
 
 A run over more than one source (a connection and database, so also two databases of one connection) produces one model, with each table read on its own connection; see [Generation over several sources](#generation-over-several-sources-644).
 
-#### Step 1: Choose tables
+#### Step 1: Name
+
+`NameStep`: model name (required, at most 255 characters) and short description (optional, at most 1,000; without one the generated description is stored). The name is checked on blur and on **Next** with `GET /semantic-models?search=`; a taken one is marked and blocks **Next**. The check is advisory: the run creation decides.
+
+![Name: the model name and short description](../ux/screenshots/web-semantic-model-wizard-name-desktop-dark.png)
+
+#### Step 2: Context
+
+`ContextStep`: the shared `GenerationContextEditor` (notes and files of the draft) and `ContextSizeMeter` (see [Web: suggestions, context, bulk synonyms and Accept all](#web-suggestions-context-bulk-synonyms-and-accept-all-sms3-sms4-466)), with the side panels **Context is optional** and **What to write**. **Skip for now** goes on; what was added stays. **Next** is disabled while the context is larger than the model's known window; it is not blocked when the window is unknown or the size cannot be checked.
+
+#### Step 3: Connections
+
+`ConnectionsStep`: one card with a checkbox per connection, at most 20, with a search box from 10 connections. A chosen connection that was never tested, or failed its last test, says so and offers the test (`connections:test`); a type without discovery cannot be ticked. Taking out a connection with chosen tables asks first and removes them. With `connections:write`, **New connection** opens the [New connection page](DATABASE-CONNECTIONS.md#2-new-connection-page); after **Save and go back** the wizard returns to the draft with that connection picked.
+
+#### Step 4: Tables
 
 ![Choose tables: the tables of one database in a group per schema, with checkboxes, the selected tables in a panel on the right and the bar with Next](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
 
@@ -3318,8 +3424,8 @@ A run over more than one source (a connection and database, so also two database
 
 `ChooseTablesStep`: three screens inside one wizard step, the same on phone, tablet and desktop. One thing is done per screen and the page scrolls. **Cancel** is at the top of each screen.
 
-- **Sources** (`SourcesScreen`): one card per connection, with its name, type and "n selected". A connection that was never tested, or failed its last test, says so and offers **Test it** or **Test again** (`connections:test`). A type without discovery is greyed: "Knecta cannot list its tables yet". A source that cannot be listed says why, with **Try again**. The number of databases or buckets shows once the source has been opened. With `connections:write`, the last card is **New connection**, which opens the [New connection page](DATABASE-CONNECTIONS.md#2-new-connection-page).
-- **Find a table** (`FindTable`, under the cards): searches by name in every source, from 2 characters, in at most 20 connections. It reads each connection's default database (every database when none is saved). Sources that could not be searched are named.
+- **Sources** (`SourcesScreen`): one card per chosen connection, with its name, type and "n selected". A connection that was never tested, or failed its last test, says so and offers **Test it** or **Test again** (`connections:test`). A source that cannot be listed says why, with **Try again**. The number of databases or buckets shows once the source has been opened.
+- **Find a table** (`FindTable`, under the cards): searches by name in every chosen source, from 2 characters, in at most 20 connections. It reads each connection's default database (every database when none is saved). Sources that could not be searched are named.
 - **Databases** (`DatabasesScreen`): the databases (buckets or containers for files) the login can read, the saved one marked **default**, with a filter from 8 entries. The screen is skipped when there is exactly one database. When the databases cannot be listed, only the saved one is offered, with a warning.
 - **Tables** (`TablesScreen`): the source and database at the top change either one. Then one group per schema (`SchemaGroup`), the first one open, each with "n of m" selected. A group reads its tables when it first opens, 50 a page. At first 100 schemas show, then **Show more**. A schema that cannot be read says why, with **Try again**. The search box searches the whole database with one request and spreads its page over the groups. The columns button of a table opens its columns (`ColumnPreviewDrawer`: names and types, never a value), where the table can be selected or removed.
 
@@ -3331,37 +3437,24 @@ A run over more than one source (a connection and database, so also two database
 
 **Untested and unreadable connections.** A table of a connection that was never tested can be selected (data imports need no test), but the run is refused (`SOURCE_NOT_DISCOVERABLE`). A selected connection that no longer exists or cannot list its tables (possible on a retry) blocks **Next** until its tables are removed.
 
-**New connection and back.** The wizard's state is kept in memory (`wizardDraft.ts`) while the person is on another page, never in browser storage, so a full page reload loses it. After **Save and choose tables** the wizard opens the new connection and says it was saved. Starting a run, **Cancel** and sign-out clear the draft.
-
 **Estimate.** The columns reported for the selected tables, divided by the columns per AI call, at **about one minute per call**, shown as a range of ±20%. The minute per call is an assumption, not a measurement. The columns per call is `semanticModel.describe.columnsPerCall` for a user with `system_settings:read`, else the default 40. Tables whose source reports no column count are left out, and the panel says "more than".
 
-#### Step 2: Name and context
+#### Step 5: Generate
 
-`NameContextStep`, two cards and three side panels.
+`GenerateStep`: a summary (name, context, connections, tables, SQL files, the estimated tokens of the context and the estimated time), a warning for each file that will not be used, then **Generate**, which waits while a file is read or the context is over the window. It saves the draft and creates the run with `{ draftId }` (see [Drafts](#drafts-of-the-wizard)), then opens the [run view](#run-view-over-connections-646) (`RunProgressView`, fed by the [polled run](#following-a-run-816)), which says that the page can be left.
 
-- **Name**: model name (required, at most 255 characters) and short description (optional, at most 1,000; without one the generated description is stored). The name is checked on blur and on **Next** with `GET /semantic-models?search=`; a taken one is marked and blocks **Next**. The check is advisory: the run creation decides.
-- **Generation context**: the shared `GenerationContextEditor` and `ContextSizeMeter` (see [Web: suggestions, context, bulk synonyms and Accept all](#web-suggestions-context-bulk-synonyms-and-accept-all-sms3-sms4-466)), with the tables and columns of the selection for the per-run figures. There is no length limit. **Next** is disabled while the context is larger than the model's known window, with the numbers in a banner. It is not blocked when the window is unknown or the size cannot be checked.
-- **Side panels**: **Your selection** (tables, connections, columns, **Change tables**), **What to write** and **Where it is used**. Below `sm` they are closed accordions under the editor.
+**The address holds the run** (`?run=<id>`, #816). A reload, or coming back to that address, reads the run and shows the same one; no new run is created. A completed run with a model goes to that model's **Run report** tab instead. A run that cannot be read shows the error with **Try again**.
 
-Going back and forth keeps the name, description and context.
+If the run cannot be created, the step says why and offers **Test the connection** or the step that can solve it (the name, context, connections or tables). A 409 `RUN_IN_PROGRESS` is not an error: the wizard follows the run named in `details.runId`, as the regeneration dialog does.
 
-#### Step 3: Generate
-
-The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection`, the name, the description and the context as `contextParts` (with `dataImportId` when the whole selection is the connection of one data import) and opens the [run view](#run-view-over-connections-646) (`RunProgressView`, fed by the [polled run](#following-a-run-816)), which says that the page can be left.
-
-**The address holds the run** (`?run=<id>`, #816). A reload, or coming back to that address, reads the run and shows the same one at step 3; no new run is created. A completed run with a model goes to that model's **Run report** tab instead. A run that cannot be read shows the error with **Try again**. **Retry** in the run view is offered only for a run that ended `failed` or `cancelled`; it goes back to the start button and clears `?run`.
-
-If the run cannot be created, the step says why and offers **Test the connection**, **Change the name** (409 `SEMANTIC_MODEL_NAME_TAKEN`), **Change the context** (413 or `CONTEXT_EXCEEDS_MODEL_WINDOW`) or **Change tables** where they help. A 409 `RUN_IN_PROGRESS` is not an error: the wizard follows the run named in `details.runId`, as the regeneration dialog does.
-
-**Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the run's `selection` (for an older run, its connection, database and `schema.table` names), the model name, the description and the context. Both read the run with `GET /semantic-models/runs/:runId`, so its `contextParts` come back as parts and files stay files (the list itself carries no parts). It opens at step 2, or at step 1 if a connection of the selection is gone or cannot list its tables.
-
+**Retry (SMQ.14).** Retry on the Runs list, and **Start again** on a run page or in the wizard, open the wizard with router state `{ fromRunId }` (`fromRunState` in `services/semanticModelRuns.ts`): it creates a draft with `fromRunId`, so the name, description, tables and context parts of the run come back, at step Generate.
 **Shared table parts** (`components/semantic-models/tables/`): `TableList`, `TablePager`, `TableSearchField` and `ColumnPreviewDrawer`. The wizard and the dataset editor's table picker (`authoring/dataset/TablePicker.tsx`) use them; the editor's picker chooses one table of one [chosen connection](#adding-and-editing-datasets-web-sma5-623).
 
-**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `sources`, `databases`, `tables`, `search`, `selection`, `find`, `problems`, `problems-tables` and `columns` (step 1) on desktop, tablet and phone; `context`, `context-empty` and `context-over` (step 2) on desktop and phone. `web-connection-new-*.png` and `web-connection-new-from-wizard-*.png` are the New connection page; `web-semantic-model-run-connections-*.png` is the run view. Tests: `src/__tests__/components/semantic-models/wizard/` and `src/__tests__/pages/NewSemanticModelPage.test.tsx`.
+**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `name`, `name-taken`, `context`, `context-empty`, `context-over`, `connections`, `generate`, `generate-reading`, `resume`, and of step Tables `sources`, `databases`, `tables`, `search`, `selection`, `find`, `problems`, `problems-tables` and `columns`. `web-connection-new-*.png` and `web-connection-new-from-wizard-*.png` are the New connection page; `web-semantic-model-run-connections-*.png` is the run view. Tests: `src/__tests__/components/semantic-models/wizard/` and `src/__tests__/pages/NewSemanticModelPage.test.tsx`.
 
 #### Run view over connections (#646)
 
-`RunProgressView` (`components/semantic-models/runs/`, #822) is the one view of a run: the same in step 3 of the wizard, on the [run page](#reopening-a-run-smq14) and Run report tab, and in the dialog of a [regeneration](#regenerating-part-of-a-model-web-smq16-324). It reads the run's `progress`; every word is in `runs/runText.ts`.
+`RunProgressView` (`components/semantic-models/runs/`, #822) is the one view of a run: the same in the wizard after **Generate**, on the [run page](#reopening-a-run-smq14) and Run report tab, and in the dialog of a [regeneration](#regenerating-part-of-a-model-web-smq16-324). It reads the run's `progress`; every word is in `runs/runText.ts`.
 
 - **Status line** (`RunStatusLine`; in the page header on the run page): the chip, "Started by … at …" and "Running for …" (`Elapsed`, on a phone the time only), counted from the start the server recorded.
 - **Card** (`RunProgressCard`, the `StepProgressCard` of `docs/UX-DESIGN-SYSTEM.md`, "Long-running work"): "Step 2 of 6", the percentage, and the steps with their counts ("46 of 120, 2 failed") as Done, Working, Waiting, Skipped, Stopped or Failed. With several sources the steps are seven: **Relationships inside each connection** and the separate step **Relationships across connections**. The foot says that the page can be left and the browser closed; it promises nothing about a restart of Knecta.
@@ -3485,7 +3578,7 @@ Components in `apps/web/src/components/semantic-models/runs/`. It reads the mode
 
 **Endpoints used:** `GET /semantic-models/:id/runs`, `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel`, `GET /semantic-models/runs/:runId/traces`, `GET /semantic-models/:id/elements` (rejected and unproven elements of the newest run).
 
-**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-running-*.png`, `run-connection-lost` and `run-stopped` (the run page), `web-semantic-model-regeneration-running-*.png` (the dialog of a regeneration), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's Choose tables step). Over two connections (dark): `web-semantic-model-run-connections-*.png`, `runs-connections`, `run-report-connections` and `overview-connections`.
+**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-running-*.png`, `run-connection-lost` and `run-stopped` (the run page), `web-semantic-model-regeneration-running-*.png` (the dialog of a regeneration), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's Tables step). Over two connections (dark): `web-semantic-model-run-connections-*.png`, `runs-connections`, `run-report-connections` and `overview-connections`.
 
 #### Metrics review screen (`MetricsReviewTab`)
 
@@ -3583,9 +3676,9 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides/SEMANTIC-MODEL-REVIEW.md). Design mocks: [docs/ux/mocks/semantic-model-suggestions/](../ux/mocks/semantic-model-suggestions/README.md). Components are in `apps/web/src/components/semantic-models/` (`suggestions/`, `context/`, `review/`); API calls in `services/semanticModelSuggestions.ts`, `semanticModelBulkSynonyms.ts` and `semanticModelElements.ts`.
 
 - **Suggest** (`SuggestButton`, `SuggestionPanel`): next to Description and Synonyms in the field panel (hidden when read-only), in the dataset editor for a stored dataset and in the metric editor for a stored metric. It asks at once, and again on **Again** or a change of Grounded/Creative or context. Synonyms: one checkbox each, none ticked at first; a conflict or a synonym already in the form is disabled. Descriptions: three cards, the chosen one editable (2,000 characters). The result only fills the form; the form's Save writes the model (`PATCH`, or `PUT elements/:elementId` from the dataset and metric editors; the element is marked edited, its review status unchanged). Bottom sheet on a phone.
-- **Context editor** (`GenerationContextEditor`, `contextDraft.ts`): one editor for the wizard's step 2 and the Context dialog. A plain text area with **Write** and **Preview** (Markdown; raw HTML stays text and images are not loaded; a long text is shown in pieces). **Insert outline** adds the headings Business, How the connections relate, Rules and Ignore that the text lacks. **Add text file** takes several `.md`, `.txt`, `.csv`, `.yaml`, `.yml` or `.json` files, read in the browser as `file` parts, each listed with its word count and who added it, with **Remove**. A file that is not UTF-8 text, is empty or is over 20 MB is refused with a message; a second file of the same name is renamed, and the same content is not added twice. There is no character counter or limit while editing.
+- **Context editor** (`GenerationContextEditor`, `contextDraft.ts`): one editor for the wizard's step Context and the Context dialog, in two sections. **Your notes**: a plain text area with **Write** and **Preview** (Markdown; raw HTML stays text and images are not loaded; a long text is shown in pieces) and **Insert outline**, which adds the headings Business, How the connections relate, Rules and Ignore that the text lacks; other typed parts are listed under it with **Remove**. **Your files**: a drop area with **Add files** and one row per file (name, pages for a PDF or words, who added it, state, **Remove**). On a stored model the files are [uploaded](#context-files) with `staged=true`, in the wizard to the [draft](#drafts-of-the-wizard) (at most 3 at a time), each row shows upload percent, "Reading page n of m", and **Read**, **Read in part** or **Cannot be read** with a sentence per code; the file types are PDF, Markdown, text, CSV, YAML, JSON and SQL. For a request-only edit, Markdown, text, CSV, YAML and JSON files (20 MB) are read in the browser. There is no character counter or limit while editing.
 - **Size meter** (`ContextSizeMeter`, `useContextMeasure`): calls `POST /semantic-models/context/measure` when typing rests, and shows the estimated tokens, the share of the model's window as a bar and, when the tables are known (the wizard), the calls and context tokens of a run. Over the window it shows an error banner with the numbers. An unknown window or a failed check blocks nothing.
-- **Context dialog** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. It opens read-only with the text (parts joined), its authors and the character count; **Edit** shows the editor and meter. In the header, **Save** sends `PUT .../context` with `{ parts }` and `If-Match`; a context over the window can still be saved. In a request it offers **Use for this request only** (the parts, files included, are joined into one text) or **Save as the model's context**. Suggestions (single and bulk) save at once with `{ parts }`. A regeneration sends `contextMode: override`, `context` and `saveContext` with the run, which carries one text, so it offers the save only when neither the saved context nor the edit has files or several parts. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
+- **Context dialog** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. It opens read-only with the text (parts joined), its authors and the character count; **Edit** shows the editor and meter. In the header, **Save** sends `PUT .../context` with `{ parts }` and `If-Match` (files by `id` alone) and waits until every file is read; **Cancel**, closing or leaving takes the unsaved uploads back. A context over the window can still be saved. The read view warns when a file of the context cannot be read. In a request it offers **Use for this request only** (the parts, files included, are joined into one text) or **Save as the model's context**. Suggestions (single and bulk) save at once with `{ parts }`. A regeneration sends `contextMode: override`, `context` and `saveContext` with the run, which carries one text, so it offers the save only when neither the saved context nor the edit has files or several parts. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
 - **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
 - **Bulk synonyms** (`SynonymBanner`, `BulkSynonymsDialog`, `SynonymJobCard`; the job is held by `DatasetsReviewTab` through `review/useSynonymJob.ts`; words and rules in `review/synonymJob.ts`), with write access:
   - **Banner** on the Datasets tab, from the person's latest job (`latest`, read when the tab opens). While a job runs: its step and percentage, with **See progress**. Suggestions waiting: "Synonyms for N fields are waiting for your review", with **Review suggestions**; N counts the fields with a usable suggestion that are in the model document and still have no synonym. A job that failed with nothing: the reason, with **Open**. Otherwise the number of fields with no synonym (`review/synonymCoverage.ts`), with **Suggest synonyms**. **Hide for now** (not offered while a job runs) lasts for the visit; for a job, this browser also remembers its id, so its banner stays away while the suggestions stay available.
@@ -4116,7 +4209,7 @@ apps/web/
     │   └── semantic-models/
     │       ├── AgentLog.tsx                    # The Activity section under a run, fed by the stream
     │       ├── runs/                           # The view of a run (RunProgressView, RunProgressCard, runText) and the run report
-    │       ├── wizard/                         # New semantic model: the three steps and their state
+    │       ├── wizard/                         # New semantic model: the five steps and the draft
     │       ├── tables/                         # Table list, search, pager, column preview (shared)
     │       ├── authoring/                      # Editors of one element: shared shell, relationship, metric, dataset and field editors
     │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12), relationships (SMQ.13)
@@ -4124,7 +4217,7 @@ apps/web/
     │   └── useSemanticModels.ts                # State + API integration
     ├── pages/
     │   ├── SemanticModelsPage.tsx              # List page
-    │   ├── NewSemanticModelPage.tsx            # 3-step wizard (permission gate)
+    │   ├── NewSemanticModelPage.tsx            # 5-step wizard (permission gate)
     │   └── SemanticModelDetailPage.tsx         # 8-tab detail view
     ├── services/
     │   ├── catalog.ts                          # Catalog API client

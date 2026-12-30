@@ -22,6 +22,7 @@
 import { createHash } from 'crypto';
 import { attachDomain, attachDomainList, detachDomain, detachDomainList } from '../semantic-models/domains/domain-document';
 import { definitionOf, ELEMENT_KINDS, metricKey, splitChildKey, type ElementKind } from '../semantic-models/elements/element-document';
+import { CONTEXT_FILE_SELECT, type ContextFileFacts } from '../semantic-models/context/context-file-facts';
 import {
   HistoryStateError,
   type ElementRowSide,
@@ -77,13 +78,15 @@ export interface ModelElementRow {
 }
 
 /** The columns of `semantic_model_context_parts` that a state reads, to be ordered by `position`. */
-export const MODEL_CONTEXT_SELECT = { id: true, kind: true, title: true, text: true } as const;
+export const MODEL_CONTEXT_SELECT = { id: true, kind: true, title: true, text: true, ...CONTEXT_FILE_SELECT } as const;
 
 export interface ModelContextPart {
   id: string | null;
   kind: string;
   title: string;
   text: string;
+  /** Absent for a part that is no file Knecta read. */
+  file?: ContextFileFacts | null;
 }
 
 /** The fragment of a `context` item. The text itself is in `change_blobs`. */
@@ -92,6 +95,8 @@ export interface ContextFragment {
   title: string;
   /** SHA-256 (hex) of the text. */
   blob: string;
+  /** Of a file Knecta read (#1337); absent for any other part, whose state is as it was before. */
+  file?: ContextFileFacts;
 }
 
 /** The fragment of the `domains` item, as stored in the document; assignments by dataset name. */
@@ -215,7 +220,7 @@ function readModel(document: unknown, rows: readonly ModelElementRow[], parts: r
   }
 
   const context = parts.map((p) => {
-    const fragment: ContextFragment = { kind: p.kind, title: p.title, blob: blobHash(p.text) };
+    const fragment: ContextFragment = { kind: p.kind, title: p.title, blob: blobHash(p.text), ...(p.file ? { file: p.file } : {}) };
     return add('context', contextKey(p), fragment as unknown as Obj, null, null, p.id);
   });
   lists.push({ owner: null, name: 'context', members: context });

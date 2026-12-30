@@ -13,7 +13,7 @@ import { supportsDiscovery } from '../../connections/drivers';
 import type { QueryColumn, QueryResult, WarehouseSession } from '../../connections/drivers/driver.interface';
 import { classifyThrownDryRunError, classifyWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
 import { sourceNotDiscoverable } from '../../connections/source-discoverable';
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
@@ -94,7 +94,7 @@ const sameTable = (a: { schema: string; table: string }, b: { schema: string; ta
 /** The SQL dialect of an engine with a catalog (the only engines a dataset query runs on); file connections are read by DuckDB. */
 function dialectOf(dbType: string | null): SqlDialect {
   if (dbType === 's3' || dbType === 'azure_blob') return 'duckdb';
-  return dbType === 'snowflake' ? 'snowflake' : 'postgresql';
+  return dbType === 'snowflake' || dbType === 'databricks' ? dbType : 'postgresql';
 }
 
 /** Runs one more statement in the session of an inspection, on the driver's read-only path, under the same time limit. */

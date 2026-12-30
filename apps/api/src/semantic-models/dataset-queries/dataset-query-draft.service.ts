@@ -13,7 +13,7 @@ import type { Prisma } from '@prisma/client';
 import { itemNotFound } from '../../access/access-items';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
-import { sqlDialectOf, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
@@ -25,6 +25,7 @@ import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 import {
   CATALOG_CONCURRENCY,
+  catalogReadFailed,
   catalogUnavailable,
   readCatalog,
   readSchemas,
@@ -465,7 +466,7 @@ export class DatasetQueryDraftService {
     const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
 
     const schemasRead = await readSchemas(this.discovery, target, options);
-    if (schemasRead.status !== 'checked') throw catalogUnavailable(schemasRead.reasonCode);
+    if (schemasRead.status !== 'checked') throw catalogReadFailed(source.connectionId, schemasRead.reasonCode);
     const schemaNames = schemasRead.items.map((s) => s.name);
     const queryTables = new Set(want.queryReads.map(draftTableKey));
     const modelTables = new Set(want.modelTables.map(draftTableKey));
@@ -488,7 +489,7 @@ export class DatasetQueryDraftService {
     );
     const reads = [...listed.values()];
     if (reads.length > 0 && reads.every((r) => r.status !== 'checked')) {
-      throw catalogUnavailable(reads[0].status === 'inconclusive' ? reads[0].reasonCode : 'discovery_failed');
+      throw catalogReadFailed(source.connectionId, reads[0].status === 'inconclusive' ? reads[0].reasonCode : 'discovery_failed');
     }
     // In the order of the schemas, whatever order the listings came back in
     const tables: DraftCatalogTable[] = schemas.flatMap((schema) => {
@@ -591,7 +592,8 @@ export class DatasetQueryDraftService {
 /** `database.` as a query of the engine writes it: quoted when the bare name would mean another one. */
 function databasePrefix(database: string, dialect: SqlDialect): string {
   const bare = /^[A-Za-z_][A-Za-z0-9_]*$/.test(database) && foldName(database, false, dialect) === database;
-  return `${bare ? database : `"${database.replace(/"/g, '""')}"`}.`;
+  const quoted = dialect === 'databricks' ? `\`${database.replace(/`/g, '``')}\`` : `"${database.replace(/"/g, '""')}"`;
+  return `${bare ? database : quoted}.`;
 }
 
 function datasetsOf(doc: unknown): unknown[] {

@@ -33,7 +33,7 @@ import { DuckDBSession, mapDuckDBType } from '../../connections/drivers/duckdb.u
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { classifyThrownDryRunError, classifyWarehouseError } from '../../connections/drivers/warehouse-error';
 import { dryRunErrorKind } from '../agent/metrics/dry-run-error-kind';
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { analyzeDatasetQuery, datasetRelationSql, prefixedCrossSourcePlan, type CrossSourceInput, type CrossSourcePlan, type DatasetQueryRead } from './dataset-query';
 import { DatasetQueryNotSupportedError, DatasetQueryRefusedError, datasetQueryDialect, type DatasetRelation } from './dataset-relation';
 import { formatDatasetSource, parseDatasetSource, setSourceKey, type SourceRef } from './dataset-source';
@@ -299,7 +299,8 @@ export interface CrossSourceSession extends CrossSourceStatements {
 }
 
 const RELATION_ALIAS = 'knecta_relation';
-const quote = (name: string): string => `"${name.replace(/"/g, '""')}"`;
+/** A name on the engine of an input: `"col"`, in backticks for Databricks. */
+const quote = (name: string, dialect: SqlDialect): string => (dialect === 'databricks' ? `\`${name.replace(/`/g, '``')}\`` : `"${name.replace(/"/g, '""')}"`);
 const lc = (text: string): string => text.toLowerCase();
 
 /** `schema.table` of an input, with its database where the source covers several. */
@@ -321,9 +322,9 @@ export function inputStatement(
   kinds: readonly InputKind[] = [],
 ): string {
   const select = columns.map((c, i) => {
-    const column = `t.${quote(c)}`;
+    const column = `t.${quote(c, input.dialect)}`;
     const expression = kinds[i] ? selectExpression(input.dialect, kinds[i], column) : column;
-    return expression === column ? column : `${expression} AS ${quote(c)}`;
+    return expression === column ? column : `${expression} AS ${quote(c, input.dialect)}`;
   });
   return `SELECT ${select.join(', ')} FROM ${inputRelation(input, sources)}${rows === 'none' ? ' LIMIT 0' : ''}`;
 }
@@ -341,7 +342,7 @@ function inputRelation(input: PreparedInput, sources: readonly SourceRef[]): str
  * tells a name that is gone from one the login may not read.
  */
 function probeStatement(input: PreparedInput, sources: readonly SourceRef[], column?: string): string {
-  const name = column === undefined ? '1' : `t.${/^[A-Za-z_][A-Za-z0-9_]*$/.test(column) ? column : quote(column)}`;
+  const name = column === undefined ? '1' : `t.${/^[A-Za-z_][A-Za-z0-9_]*$/.test(column) ? column : quote(column, input.dialect)}`;
   return `SELECT ${name} FROM ${inputRelation(input, sources)} LIMIT 0`;
 }
 

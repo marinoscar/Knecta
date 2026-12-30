@@ -99,7 +99,7 @@ interface DeriveInput {
 - **Relationships** are the declared relationships of the evidence joins, by name.
 - **Metrics.** The formulas are compared with the SQL (`usage/extra-calculation.ts`), the longest first: a shorter formula counts only if it still occurs in what is left. So a metric that occurs only inside another, such as the revenue in an average order value, is not recorded. A metric counts as applied as defined only when its formula is in the SQL and each column that can be traced comes from the dataset the metric names; aliases, subqueries and CTEs are followed (`usage/column-places.ts`). The evidence ignores the dataset, so a usage record can say less than the evidence of the same answer.
 - **Never copied:** `filters[].value`, `timeWindow`, a definition, a rule, an expression. A filter of `declared` evidence has no column and is left out.
-- **Group-by, grain and conditions** come from parsing the final SQL (`finalSql`) with `agent/sql/sql-analysis.ts`; `evidence.grain` is display text and is not parsed. A position number or a select alias is resolved through the select list. No expression text is stored.
+- **Group-by, grain and conditions** come from parsing the final SQL (`finalSql`) with `apps/api/src/common/sql/sql-analysis.ts`; `evidence.grain` is display text and is not parsed. A position number or a select alias is resolved through the select list. No expression text is stored.
 - **With `model: null`** the gaps are `time_fields_unknown` and `sql_not_parsed` (group-by not read), `time` is null and column names stay as evidence writes them.
 - **Metadata that cannot be read** gives status `none`, with gap `unreadable` when the outcome is `answer`.
 

@@ -1,4 +1,4 @@
-import type { SqlDialect } from '../../sql/sql-analysis';
+import type { SqlDialect } from '../../../../common/sql/sql-analysis';
 import { findSubtotalRows } from '../subtotal-rows';
 
 const COLUMNS = ['LVL', 'MAKER', 'MODEL', 'N'];

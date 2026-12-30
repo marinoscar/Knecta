@@ -34,7 +34,7 @@
  * This file also says what the graph, the prompts and the MCP tools may show
  * of a query dataset: its kind and the tables it reads, never the query.
  */
-import { ident as identOf, parseSelect, readStatement, sqlDialectOf, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { ident as identOf, parseSelect, readStatement, sqlDialectOf, subqueryAst, type SqlDialect } from '../../common/sql/sql-analysis';
 import { definitionOf } from '../elements/element-document';
 import {
   LexicalDisagreementError,

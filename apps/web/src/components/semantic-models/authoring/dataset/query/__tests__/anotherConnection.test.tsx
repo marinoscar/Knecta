@@ -407,6 +407,15 @@ describe('back, and another connection', () => {
   }, 40000);
 });
 
+it('says what to do when the tables are not in Unity Catalog, or no warehouse runs', () => {
+  const unity = new ApiError('x', 422, 'SOURCE_NOT_DISCOVERABLE', { reason: 'unity_catalog_required' });
+  for (const chosen of [true, false]) {
+    expect(queryTestErrorMessage(unity, chosen)).toMatch(/only from Unity Catalog/);
+    expect(queryDraftErrorMessage(unity, chosen)).toMatch(/only from Unity Catalog/);
+    expect(queryDraftErrorMessage(new ApiError('x', 503, 'CATALOG_UNAVAILABLE', { reason: 'no_warehouse' }), chosen)).toMatch(/SQL warehouse of the connection is not running/);
+  }
+});
+
 describe('errors about the connection the person chose', () => {
   const NAMING = 'Naming a connection needs the permission connections:read';
   const MISSING = 'Connection with ID c9 not found';

@@ -5,7 +5,7 @@ import { http } from 'msw';
 import { server } from '../../../mocks/server';
 import {
   ALL_PERMISSIONS, LAKE, WAREHOUSE, bar, card, click, fail, findCard, findDatabase, ok, openWarehouse, ref, renderWizard,
-  retryOf, serveCatalog, tableBox, type, type FakeConnection,
+  draftOf, serveCatalog, tableBox, type, type FakeConnection,
 } from './fixtures';
 
 const without = (permission: string) => ALL_PERMISSIONS.filter((p) => p !== permission);
@@ -93,7 +93,9 @@ describe('moving between the screens', () => {
     fireEvent.click(await screen.findByLabelText('Select stock, Branches, norte / public'));
     // Two databases of one connection are two sources
     expect(bar()).toHaveTextContent('2 tables from 2 sources');
-    click('Add from another source');
+    // One connection is chosen: the way back is the source's own button
+    expect(screen.queryByRole('button', { name: 'Add from another source' })).not.toBeInTheDocument();
+    click('All sources, from Branches');
     expect(card('Branches')).toHaveAccessibleName('Branches, PostgreSQL, 8 databases, 2 selected');
   });
 
@@ -112,15 +114,15 @@ describe('moving between the screens', () => {
     renderWizard();
     await openWarehouse();
     fireEvent.click(tableBox('orders'));
-    click('Next: name and context');
-    click('Back to tables');
+    click('Next: generate');
+    click('Back');
     expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeChecked();
 
     click('Add from another source');
     fireEvent.click(card('Branches'));
     await findDatabase('sur');
-    click('Next: name and context');
-    click('Back to tables');
+    click('Next: generate');
+    click('Back');
     expect(heading('Branches: choose a database')).toBeInTheDocument();
     expect(bar()).toHaveTextContent('1 table from 1 source');
   });
@@ -155,30 +157,16 @@ describe('an answer that comes late', () => {
   it('does not move the screen after the person went on to the next step and came back', async () => {
     serveCatalog({ connections: [WAREHOUSE, LAKE] });
     const release = hold('lake', ['raw', 'curated']);
-    renderWizard({ state: retryOf([ref('orders')]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    renderWizard({ draft: draftOf([ref('orders')], { connectionIds: ['wh', 'lake'] }) });
     fireEvent.click(await findCard('Lake'));
-    click('Next: name and context');
+    click('Next: generate');
     await release();
-    click('Back to tables');
+    click('Back');
     expect(heading(SOURCES)).toBeInTheDocument();
   });
 });
 
 describe('what a card says', () => {
-  it('cannot open a source without discovery, and says why', async () => {
-    const log = serveCatalog({ connections: [{ ...WAREHOUSE, id: 'erp', name: 'ERP', dbType: 'mysql', discovery: false }, WAREHOUSE] });
-    renderWizard();
-    await findCard('Warehouse');
-    const erp = screen.getByRole('group', { name: 'ERP' });
-    expect(erp).toHaveTextContent('Knecta cannot list its tables yet.');
-    expect(erp).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.queryByRole('button', { name: /ERP/ })).not.toBeInTheDocument();
-    fireEvent.click(erp);
-    expect(heading(SOURCES)).toBeInTheDocument();
-    expect(log.tree).toEqual([]);
-  });
-
   it('says that a source was not tested, that a test failed, and tests it again', async () => {
     const log = serveCatalog({ connections: [{ ...WAREHOUSE, lastTestedAt: null }, LAKE] });
     server.use(http.post('*/api/connections/:id/test', () => ok({ success: false, message: 'password refused', latencyMs: 1 }), { once: true }));
@@ -223,17 +211,13 @@ describe('what a card says', () => {
 });
 
 describe('no connections', () => {
-  it('offers to add one, or names who can', async () => {
+  it('leads back to "Connections" when none is chosen', async () => {
     serveCatalog({ connections: [] });
-    const { unmount } = renderWizard();
-    expect(await screen.findByText('There are no connections yet')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'New connection' })).toHaveLength(1);
+    renderWizard();
+    expect(await screen.findByText('No connection is chosen')).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: /find a table/ })).not.toBeInTheDocument();
-    unmount();
-
-    renderWizard({ permissions: without('connections:write') });
-    expect(await screen.findByText('Ask an administrator to add one.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'New connection' })).not.toBeInTheDocument();
+    click('Choose connections');
+    expect(await screen.findByText('There are no connections yet')).toBeInTheDocument();
   });
 });
 
@@ -267,6 +251,15 @@ describe('the databases', () => {
     await waitFor(() => expect(log.tree.filter((t) => t.refresh)).toHaveLength(1));
     fireEvent.click(await findDatabase('sales'));
     expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeInTheDocument();
+  });
+
+  it('says that the others need a running warehouse', async () => {
+    serveCatalog({ connections: [only('no_warehouse')] });
+    renderWizard();
+    fireEvent.click(await findCard('Warehouse'));
+    expect(
+      await screen.findByText('Only the saved database could be listed: the SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again.'),
+    ).toBeInTheDocument();
   });
 
   it('goes to the tables when Knecta reads only one on this type', async () => {

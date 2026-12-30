@@ -1,6 +1,6 @@
 /**
- * Step 1 of "New semantic model" (#893): pick a source, then a database, then
- * tables, one screen at a time and the same on every size. The page scrolls,
+ * The step "Tables" of "New semantic model" (#893): pick a source among the
+ * chosen connections, then a database, then tables, one screen at a time and the same on every size. The page scrolls,
  * nothing inside it does; the bar at the bottom always shows the selection and Next.
  * The selection opens as a sheet, and from `lg` it is a panel beside the screens (#894).
  */
@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Drawer, Paper, useMediaQuery, useTheme } from '@mui/material';
 import { APP_BAR_HEIGHT } from '../../../ui';
 import { DatabasesScreen } from './DatabasesScreen';
+import { useColumnCounts } from './runSize';
 import { SelectedPanel } from './SelectedPanel';
 import { SelectionBar } from './SelectionBar';
 import { SelectionNotice } from './SelectionNotice';
@@ -17,12 +18,14 @@ import type { TablePicker } from './useTablePicker';
 
 export interface ChooseTablesStepProps {
   picker: TablePicker;
+  onBack: () => void;
   onNext: () => void;
-  onCancel: () => void;
 }
 
-export function ChooseTablesStep({ picker, onNext, onCancel }: ChooseTablesStepProps) {
+export function ChooseTablesStep({ picker, onBack, onNext }: ChooseTablesStepProps) {
   const { place, cancelOpening } = picker;
+  // A resumed draft holds no column counts, which the panel of the selection shows
+  useColumnCounts(picker.selection);
   const beside = useMediaQuery(useTheme().breakpoints.up('lg'));
   const [reviewing, setReviewing] = useState(false);
   const review = beside ? undefined : () => setReviewing(true);
@@ -58,18 +61,13 @@ export function ChooseTablesStep({ picker, onNext, onCancel }: ChooseTablesStepP
           Some tables come from a connection Knecta cannot read. Remove them to go on.
         </Alert>
       )}
-      {picker.saved && (
-        <Alert severity="success" role="status" onClose={picker.dismissSaved} sx={{ mb: 2, overflowWrap: 'anywhere' }}>
-          {picker.saved.name} was saved{picker.saved.tested && ' and tested'}.{picker.saved.kept && ' Your earlier selection is kept.'}
-        </Alert>
-      )}
       <Box sx={beside ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', gap: 3, alignItems: 'start' } : undefined}>
         {/* What takes the focus scrolls clear of the bar */}
         <Box ref={screens} sx={{ minWidth: 0, '& button, & input': { scrollMarginBottom: 150 } }}>
-          {place.screen === 'sources' && <SourcesScreen picker={picker} onCancel={onCancel} />}
-          {place.screen === 'databases' && <DatabasesScreen key={place.connectionId} picker={picker} connectionId={place.connectionId} onCancel={onCancel} />}
+          {place.screen === 'sources' && <SourcesScreen picker={picker} onChangeConnections={onBack} />}
+          {place.screen === 'databases' && <DatabasesScreen key={place.connectionId} picker={picker} connectionId={place.connectionId} />}
           {place.screen === 'tables' && (
-            <TablesScreen key={JSON.stringify([place.connectionId, place.database])} picker={picker} connectionId={place.connectionId} database={place.database} onCancel={onCancel} />
+            <TablesScreen key={JSON.stringify([place.connectionId, place.database])} picker={picker} connectionId={place.connectionId} database={place.database} />
           )}
         </Box>
         {beside && (
@@ -78,7 +76,7 @@ export function ChooseTablesStep({ picker, onNext, onCancel }: ChooseTablesStepP
           </Paper>
         )}
       </Box>
-      <SelectionBar picker={picker} onReview={review} onNext={onNext} />
+      <SelectionBar picker={picker} onReview={review} onBack={onBack} onNext={onNext} />
       <Drawer
         anchor="bottom"
         open={reviewing && !beside}

@@ -7,9 +7,14 @@ import {
   ConnectionTestResult,
   DatabaseInfo,
   SchemaInfo,
+  SchemaTableCounts,
+  ViewDefinition,
+  ViewDefinitionsResult,
   TableAccess,
   TableColumn,
   TableInfo,
+  TableSearch,
+  TableSearchResult,
   ColumnInfo,
   ForeignKeyInfo,
   SampleDataResult,
@@ -51,19 +56,14 @@ export interface TableListingRow {
 }
 
 /**
- * Tables and views of a schema with their row estimates, column counts and
- * comments, in one query.
- * `information_schema.tables` decides what is listed (what the login has a
- * privilege on); `pg_class` gives the estimate. Autovacuum never analyses a
- * partitioned table itself, so its estimate is the sum of its leaf partitions:
- * unknown when one of them is, unless that one is empty.
+ * CTEs that estimate the rows of partitioned tables; `roots` is the FROM and
+ * WHERE of those tables, with `pg_class` columns as `c`. Autovacuum never
+ * analyses a partitioned table itself, so its estimate is the sum of its leaf
+ * partitions: unknown when one of them is, unless that one is empty.
  */
-export function buildListTablesQuery(schema: string): { text: string; values: string[] } {
-  return {
-    text: `WITH RECURSIVE parts AS (
+const partitionedCtes = (roots: string) => `parts AS (
            SELECT c.oid AS root, c.oid AS relid, c.relkind, c.reltuples
-           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE n.nspname = $1 AND c.relkind = 'p'
+           ${roots}
            UNION ALL
            SELECT p.root, c.oid, c.relkind, c.reltuples
            FROM parts p
@@ -79,17 +79,31 @@ export function buildListTablesQuery(schema: string): { text: string; values: st
          ), partitioned AS (
            SELECT root, CASE WHEN count(*) = count(estimate) THEN sum(estimate) END AS estimate
            FROM leaves GROUP BY root
-         )
-         SELECT t.table_name::text AS name, t.table_schema::text AS "schema",
-                CASE WHEN t.table_type = 'BASE TABLE' THEN 'TABLE' ELSE 'VIEW' END AS type,
-                CASE WHEN c.relkind = 'p' THEN COALESCE(pt.estimate, NULLIF(c.reltuples, 0))
+         )`;
+
+/** Row estimate, column count and comment of a relation `c`, with `partitioned` joined as `pt`. */
+const TABLE_DETAILS = `CASE WHEN c.relkind = 'p' THEN COALESCE(pt.estimate, NULLIF(c.reltuples, 0))
                      WHEN c.relkind = 'r' THEN c.reltuples
                 END::bigint AS estimate,
                 (SELECT count(*)::int FROM pg_attribute a
                  WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
                    AND (pg_has_role(c.relowner, 'USAGE')
                         OR has_column_privilege(c.oid, a.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))) AS "columnCount",
-                obj_description(c.oid, 'pg_class') AS comment
+                obj_description(c.oid, 'pg_class') AS comment`;
+
+/**
+ * Tables and views of a schema with their row estimates, column counts and
+ * comments, in one query.
+ * `information_schema.tables` decides what is listed (what the login has a
+ * privilege on); `pg_class` gives the estimate.
+ */
+export function buildListTablesQuery(schema: string): { text: string; values: string[] } {
+  return {
+    text: `WITH RECURSIVE ${partitionedCtes(`FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = $1 AND c.relkind = 'p'`)}
+         SELECT t.table_name::text AS name, t.table_schema::text AS "schema",
+                CASE WHEN t.table_type = 'BASE TABLE' THEN 'TABLE' ELSE 'VIEW' END AS type,
+                ${TABLE_DETAILS}
          FROM information_schema.tables t
          JOIN pg_namespace n ON n.nspname = t.table_schema
          JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.table_name
@@ -97,6 +111,68 @@ export function buildListTablesQuery(schema: string): { text: string; values: st
          WHERE t.table_schema = $1 AND t.table_type IN ('BASE TABLE', 'VIEW')
          ORDER BY t.table_name`,
     values: [schema],
+  };
+}
+
+/**
+ * The tables and views `listSchemas` and `listTables` list, over all schemas of
+ * the database, with `c` and `n` for the relation and its schema (#1342). The
+ * privileges are those of `information_schema.tables`, written out: that view
+ * joined back to `pg_class` takes some thirty times as long on 20,000 tables.
+ */
+const VISIBLE_TABLES = `pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE c.relkind IN ('r', 'p', 'v') AND c.relpersistence <> 't'
+             AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+             AND has_schema_privilege(n.oid, 'USAGE')
+             AND (pg_has_role(c.relowner, 'USAGE')
+                  OR has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+                  OR has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))`;
+
+/** Text as a pattern that finds it anywhere, with every character plain. */
+const containsPattern = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+
+/**
+ * One page of a search over all schemas of a database, and how many tables it
+ * matches, in one statement (#1342). The page is chosen from names alone; what
+ * is shown of a table is read for the page only. Names sort in the C collation,
+ * the same on every server, and the cursor is the last name and schema, which
+ * together are unique: no page repeats or skips a table. The text is compared
+ * in the collation of the database, so that letters outside ASCII match in
+ * either case. Reads one row more than the limit, to tell whether there is one.
+ */
+export function buildSearchTablesQuery(search: TableSearch): { text: string; values: unknown[] } {
+  const [name, schema] = search.after === undefined ? [null, null] : (JSON.parse(search.after) as [string, string]);
+  const types = search.types ?? ['TABLE', 'VIEW'];
+  return {
+    text: `WITH RECURSIVE found AS (
+           SELECT c.oid, c.relkind, c.reltuples, c.relowner,
+                  c.relname::text COLLATE "C" AS name, n.nspname::text COLLATE "C" AS "schema"
+           FROM ${VISIBLE_TABLES}
+             AND c.relkind = ANY($1::"char"[])
+             AND ($2::text IS NULL OR c.relname::text COLLATE "default" ILIKE $2
+                  OR ($3::text IS NULL AND n.nspname::text COLLATE "default" ILIKE $2))
+             AND ($3::text IS NULL OR n.nspname = $3
+                  OR (lower(n.nspname::text) = lower($3) AND NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $3)))
+         ), page AS (
+           SELECT * FROM found
+           WHERE $4::text IS NULL OR (lower(name), name, "schema") > (lower($4::text COLLATE "C"), $4::text, $5::text)
+           ORDER BY lower(name), name, "schema"
+           LIMIT $6
+         ), ${partitionedCtes("FROM page c WHERE c.relkind = 'p'")}
+         SELECT c.name, c."schema", CASE WHEN c.relkind = 'v' THEN 'VIEW' ELSE 'TABLE' END AS type,
+                ${TABLE_DETAILS},
+                (SELECT count(*)::int FROM found) AS total
+         FROM page c
+         LEFT JOIN partitioned pt ON pt.root = c.oid
+         ORDER BY lower(c.name), c.name, c."schema"`,
+    values: [
+      [...(types.includes('TABLE') ? ['r', 'p'] : []), ...(types.includes('VIEW') ? ['v'] : [])],
+      search.q ? containsPattern(search.q) : null,
+      search.schema ?? null,
+      name,
+      schema,
+      search.limit + 1,
+    ],
   };
 }
 
@@ -115,6 +191,8 @@ export function toTableInfo(row: TableListingRow, database: string): TableInfo {
 }
 
 export class PostgreSQLDriver implements DiscoveryDriver {
+  readonly catalogReach = 'database';
+
   async testConnection(params: ConnectionParams): Promise<ConnectionTestResult> {
     const start = Date.now();
     let client: Client | undefined;
@@ -192,9 +270,27 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     return client;
   }
 
-  async listDatabases(params: ConnectionParams): Promise<DatabaseInfo[]> {
-    const client = await this.connectToServer(params);
+  /**
+   * Runs catalog statements of this class, whose text no caller gives, on the
+   * session of the pool, which is read-only and already on the database, or on
+   * a client of their own.
+   */
+  private async onClient<T>(session: WarehouseSession | undefined, open: () => Promise<Client>, work: (client: Client) => Promise<T>): Promise<T> {
+    if (session instanceof PostgreSQLSession) return work(session.catalogClient);
+    const client = await open();
     try {
+      return await work(client);
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  async listDatabases(params: ConnectionParams, session?: WarehouseSession): Promise<DatabaseInfo[]> {
+    return this.onClient(session, () => this.connectToServer(params), async (client) => {
       const result = await client.query(
         `SELECT datname AS name FROM pg_database
          WHERE datistemplate = false AND datallowconn = true
@@ -202,18 +298,11 @@ export class PostgreSQLDriver implements DiscoveryDriver {
          ORDER BY datname`
       );
       return result.rows;
-    } finally {
-      try {
-        await client.end();
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
+    });
   }
 
-  async listSchemas(params: ConnectionParams, database: string): Promise<SchemaInfo[]> {
-    const client = await this.createClient(params, database);
-    try {
+  async listSchemas(params: ConnectionParams, database: string, session?: WarehouseSession): Promise<SchemaInfo[]> {
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
       const result = await client.query(
         `SELECT schema_name AS name
          FROM information_schema.schemata
@@ -221,32 +310,86 @@ export class PostgreSQLDriver implements DiscoveryDriver {
          ORDER BY schema_name`
       );
       return result.rows.map(row => ({ name: row.name, database }));
-    } finally {
-      try {
-        await client.end();
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
+    });
   }
 
-  async listTables(params: ConnectionParams, database: string, schema: string): Promise<TableInfo[]> {
-    const client = await this.createClient(params, database);
-    try {
+  async listTables(params: ConnectionParams, database: string, schema: string, session?: WarehouseSession): Promise<TableInfo[]> {
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
       const result = await client.query<TableListingRow>(buildListTablesQuery(schema));
       return result.rows.map((row) => toTableInfo(row, database));
-    } finally {
-      try {
-        await client.end();
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
+    });
   }
 
-  async listColumns(params: ConnectionParams, database: string, schema: string, table: string): Promise<ColumnInfo[]> {
-    const client = await this.createClient(params, database);
-    try {
+  /** One statement, whatever the number of schemas. */
+  async searchTables(params: ConnectionParams, search: TableSearch, session?: WarehouseSession): Promise<TableSearchResult> {
+    const database = search.database ?? params.databaseName;
+    if (!database) throw new Error('A search for tables needs a database');
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
+      const { rows } = await client.query<TableListingRow & { total: number }>(buildSearchTablesQuery(search));
+      const page = rows.slice(0, search.limit);
+      const last = page.at(-1);
+      return {
+        items: page.map((row) => toTableInfo(row, database)),
+        next: last && rows.length > search.limit ? JSON.stringify([last.name, last.schema]) : null,
+        // Without a row there is none to carry the count: nothing matches, or the pages before this one had it
+        ...(last ? { total: last.total } : search.after === undefined ? { total: 0 } : {}),
+      };
+    });
+  }
+
+  async countTables(params: ConnectionParams, database: string, session?: WarehouseSession): Promise<SchemaTableCounts> {
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
+      const { rows } = await client.query<{ schema: string; tables: number }>(
+        `SELECT n.nspname::text AS "schema", count(*)::int AS tables
+         FROM ${VISIBLE_TABLES}
+         GROUP BY n.nspname
+         ORDER BY n.nspname`,
+      );
+      return { schemas: rows };
+    });
+  }
+
+  /**
+   * The views and materialized views of some schemas (#1347): what `pg_views`
+   * and `pg_matviews` hold, with a query only for a view the login may select
+   * from. The search path is emptied for the statement, because PostgreSQL
+   * leaves out the schema of a name that the path finds.
+   */
+  async listViewDefinitions(
+    params: ConnectionParams,
+    database: string,
+    schemas: readonly string[],
+    limit: number,
+    session?: WarehouseSession,
+  ): Promise<ViewDefinitionsResult> {
+    const listed = `SELECT c.oid, n.nspname::text COLLATE "C" AS "schema", c.relname::text COLLATE "C" AS name,
+                           has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT') AS readable
+                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE c.relkind IN ('v', 'm') AND c.relpersistence <> 't' AND n.nspname = ANY($1::text[])`;
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
+      await client.query('BEGIN READ ONLY');
+      try {
+        await client.query(`SET LOCAL search_path = pg_catalog`);
+        const { rows: counts } = await client.query<{ readable: number; unreadable: number }>(
+          `SELECT count(*) FILTER (WHERE readable)::int AS readable, count(*) FILTER (WHERE NOT readable)::int AS unreadable FROM (${listed}) v`,
+          [schemas],
+        );
+        const { rows } = await client.query<ViewDefinition>(
+          `SELECT p."schema", p.name, pg_get_viewdef(p.oid) AS definition
+           FROM (SELECT * FROM (${listed}) v WHERE readable ORDER BY "schema", name LIMIT $2) p
+           ORDER BY p."schema", p.name`,
+          [schemas, limit],
+        );
+        return { views: rows, unreadable: counts[0].unreadable, leftOut: Math.max(0, counts[0].readable - rows.length) };
+      } finally {
+        // A connection that broke has nothing to end, and the error of the read is the one to see
+        await client.query('ROLLBACK').catch(() => undefined);
+      }
+    });
+  }
+
+  async listColumns(params: ConnectionParams, database: string, schema: string, table: string, session?: WarehouseSession): Promise<ColumnInfo[]> {
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
       const result = await client.query(
         `SELECT c.column_name AS name,
                 c.data_type AS "dataType",
@@ -270,20 +413,19 @@ export class PostgreSQLDriver implements DiscoveryDriver {
         [schema, table]
       );
       return result.rows;
-    } finally {
-      try {
-        await client.end();
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
+    });
   }
 
   /** The view and the names of `listColumns`, without the joins only its key and comment need. */
-  async listColumnsOfTables(params: ConnectionParams, database: string, schema: string, tables: readonly string[]): Promise<TableColumn[]> {
+  async listColumnsOfTables(
+    params: ConnectionParams,
+    database: string,
+    schema: string,
+    tables: readonly string[],
+    session?: WarehouseSession,
+  ): Promise<TableColumn[]> {
     if (tables.length === 0) return [];
-    const client = await this.createClient(params, database);
-    try {
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
       const result = await client.query<TableColumn>(
         `SELECT c.table_name::text AS "table", c.column_name::text AS name, c.data_type::text AS "dataType"
          FROM information_schema.columns c
@@ -292,13 +434,7 @@ export class PostgreSQLDriver implements DiscoveryDriver {
         [schema, tables],
       );
       return result.rows;
-    } finally {
-      try {
-        await client.end();
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
+    });
   }
 
   /**
@@ -418,9 +554,8 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     }
   }
 
-  async listForeignKeys(params: ConnectionParams, database: string, schema: string): Promise<ForeignKeyInfo[]> {
-    const client = await this.createClient(params, database);
-    try {
+  async listForeignKeys(params: ConnectionParams, database: string, schema: string, session?: WarehouseSession): Promise<ForeignKeyInfo[]> {
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
       const result = await client.query(
         // SMQ.7: from the catalog, one row per constraint with its columns in
         // key order as text[] (information_schema returned sql_identifier[],
@@ -449,13 +584,7 @@ export class PostgreSQLDriver implements DiscoveryDriver {
         [schema]
       );
       return result.rows;
-    } finally {
-      try {
-        await client.end();
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
+    });
   }
 
   async getSampleData(params: ConnectionParams, database: string, schema: string, table: string, limit = 5): Promise<SampleDataResult> {
@@ -631,7 +760,10 @@ export class PostgreSQLDriver implements DiscoveryDriver {
   async openSession(params: ConnectionParams, options: SessionOptions = {}): Promise<WarehouseSession> {
     const timeoutMs = statementTimeoutMs(options);
     // The client's own limit sits behind the server's, so the server's error (57014) is the one seen.
-    const client = await this.createClient(params, undefined, timeoutMs + PG_CLIENT_TIMEOUT_MARGIN_MS);
+    const clientLimitMs = timeoutMs + PG_CLIENT_TIMEOUT_MARGIN_MS;
+    const client = options.serverWide
+      ? await this.connectToServer(params, clientLimitMs)
+      : await this.createClient(params, undefined, clientLimitMs);
     const session = new PostgreSQLSession(client, timeoutMs);
     try {
       await session.setUp();
@@ -765,6 +897,11 @@ export class PostgreSQLSession implements WarehouseSession {
     });
   }
 
+  /** For the catalog statements of `PostgreSQLDriver` only; agent SQL goes through `query`. */
+  get catalogClient(): Client {
+    return this.client;
+  }
+
   async setUp(): Promise<void> {
     await this.client.query(`SET statement_timeout = ${this.timeoutMs}`);
     await this.client.query('SET default_transaction_read_only = on');
@@ -875,10 +1012,23 @@ export class PostgreSQLSession implements WarehouseSession {
     }
   }
 
-  async isAlive(): Promise<boolean> {
+  isAlive(): Promise<boolean> {
+    return this.answers('SELECT 1');
+  }
+
+  /**
+   * A login that was dropped, also when one of the same name was created since,
+   * is `invalid role OID` (42704) here. Nothing else tells: `SELECT 1` works,
+   * the `information_schema` views are empty and `has_*_privilege` is false.
+   */
+  loginExists(): Promise<boolean> {
+    return this.answers('SELECT session_user');
+  }
+
+  private async answers(statement: string): Promise<boolean> {
     if (this.broken) return false;
     try {
-      await this.client.query('SELECT 1');
+      await this.client.query(statement);
       return true;
     } catch {
       this.broken = true;

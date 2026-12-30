@@ -6,19 +6,22 @@ import { changeHistoryTables } from '../../../../test/helpers/change-history-tab
  * In-memory stand-in for the Prisma calls of the SMQ.5 element service:
  * semanticModel, semanticModelElement, semanticModelRun, auditEvent and an
  * interactive $transaction (rolled back on a throw). The context parts of a
- * model (SMC.7) and its sources (#638) are tables too, joined by `select` or
+ * model (SMC.7) with their sections (#1338) and its sources (#638) are tables too, joined by `select` or
  * `include`; a model created without sources gets one for its connection.
  * Supports the where
- * operators the service uses: equality, in, not, lt, startsWith, contains
+ * operators the service uses: equality, in, not, lt, gt, startsWith, contains
  * (insensitive), AND, OR and a JSON path equals.
  */
 type Row = Record<string, any>;
 
 function matchValue(value: any, cond: any): boolean {
-  if (cond === null || typeof cond !== 'object' || cond instanceof Date) return value === cond;
+  // A column a test row does not name is null, as in the database
+  if (cond === null) return value === null || value === undefined;
+  if (typeof cond !== 'object' || cond instanceof Date) return value === cond;
   if ('in' in cond) return cond.in.includes(value);
   if ('not' in cond) return value !== cond.not;
-  if ('lt' in cond) return value instanceof Date && value < cond.lt;
+  if ('lt' in cond) return value !== null && value !== undefined && value < cond.lt;
+  if ('gt' in cond) return value !== null && value !== undefined && value > cond.gt;
   if ('startsWith' in cond) return typeof value === 'string' && value.startsWith(cond.startsWith);
   if ('contains' in cond) {
     return typeof value === 'string' && (cond.mode === 'insensitive'
@@ -145,6 +148,11 @@ function table(rows: Row[], defaults: () => Row, unique?: (a: Row, b: Row) => bo
   };
 }
 
+/** The columns of a file (#1337) of a context part that is none. */
+const NO_FILE = {
+  fileName: null, mime: null, bytes: null, sha256: null, readStatus: null, readCode: null, pages: null, pagesWithoutText: null, chars: null, pageStarts: null, stagedAt: null, sectionsSplitterVersion: null,
+};
+
 export function createFakePrisma() {
   const models: Row[] = [];
   const elements: Row[] = [];
@@ -152,6 +160,7 @@ export function createFakePrisma() {
   const audits: Row[] = [];
   const sources: Row[] = [];
   const contextParts: Row[] = [];
+  const contextSections: Row[] = [];
   const suggestionJobs: Row[] = [];
   const ontologies: Row[] = [];
   const modelTable = table(models, () => ({ modelVersion: 1 }));
@@ -168,7 +177,7 @@ export function createFakePrisma() {
         const relation = args.select?.[name] ?? args.include?.[name];
         if (!relation) continue;
         out[name] = rows
-          .filter((p) => p.semanticModelId === id)
+          .filter((p) => p.semanticModelId === id && matches(p, relation.where))
           .sort((a, b) => a.position - b.position)
           .map((p) => pick(p, relation.select));
       }
@@ -181,6 +190,16 @@ export function createFakePrisma() {
     for (const [position, source] of given.entries()) await sourceTable.create({ data: { semanticModelId: model.id, position, ...source } });
     return model;
   };
+  const history: any = changeHistoryTables();
+  /** Besides that of the change history, the one raw write of these services: the matches of a batch of sections, unless a newer version has matched them. */
+  history.$executeRaw.mockImplementation(async (sql: any, version: number, batch: string) => {
+    if (!(Array.isArray(sql) && sql.join('').includes('UPDATE semantic_model_context_sections'))) return 0;
+    for (const { id, scope, targets } of JSON.parse(batch)) {
+      const row = contextSections.find((s) => s.id === id && (s.matchedAtModelVersion ?? 0) < version);
+      if (row) Object.assign(row, { scope, targets, matchedAtModelVersion: version });
+    }
+    return 0;
+  });
   const fake: any = {
     models,
     elements,
@@ -188,15 +207,17 @@ export function createFakePrisma() {
     audits,
     sources,
     contextParts,
+    contextSections,
     suggestionJobs,
     ontologies,
     ontology: table(ontologies, () => ({ sourceModelHash: null, sourceModelVersion: null })),
     semanticModel: { ...modelTable, create: createModel, findUnique: withParts(modelTable.findUnique), findFirst: withParts(modelTable.findFirst) },
     semanticModelContextPart: table(
       contextParts,
-      () => ({ title: '', addedById: null, addedAt: new Date() }),
+      () => ({ title: '', addedById: null, addedAt: new Date(), ...NO_FILE }),
       (a, b) => a.id === b.id || (a.semanticModelId === b.semanticModelId && a.position === b.position),
     ),
+    semanticModelContextSection: table(contextSections, () => ({ scope: 'general', targets: [], matchedAtModelVersion: null })),
     semanticModelElement: table(
       elements,
       () => ({
@@ -218,15 +239,15 @@ export function createFakePrisma() {
     semanticModelRun: table(runs, () => ({})),
     semanticModelSuggestionJob: table(suggestionJobs, () => ({ startedAt: new Date(), finishedAt: null, cancelRequestedAt: null })),
     auditEvent: table(audits, () => ({})),
-    ...changeHistoryTables(),
+    ...history,
     /** The one raw query of these services: the lock of a model, which reads its status (#826). */
     $queryRaw: async (_sql: unknown, id: string) => models.filter((m) => m.id === id).map((m) => ({ status: m.status ?? 'ready' })),
     $transaction: async (fn: (tx: any) => Promise<unknown>) => {
-      const snapshot = [models, elements, runs, audits, contextParts, sources, suggestionJobs].map((t) => t.map((r) => ({ ...r })));
+      const snapshot = [models, elements, runs, audits, contextParts, contextSections, sources, suggestionJobs].map((t) => t.map((r) => ({ ...r })));
       try {
         return await fn(fake);
       } catch (e) {
-        [models, elements, runs, audits, contextParts, sources, suggestionJobs].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
+        [models, elements, runs, audits, contextParts, contextSections, sources, suggestionJobs].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
         throw e;
       }
     },

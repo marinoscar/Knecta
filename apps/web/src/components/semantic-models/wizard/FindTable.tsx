@@ -1,7 +1,7 @@
 /**
  * Under the cards of the Sources screen (#895): finds a table by its name in
  * every source, for a person who does not know where it is. It asks for names
- * only, in the saved database of each connection that has one.
+ * only: in every database where one search reaches them, else in the saved one.
  */
 import { useEffect, useState } from 'react';
 import { Alert, Box, Button, Checkbox, LinearProgress, Paper, TextField, Typography } from '@mui/material';
@@ -18,16 +18,9 @@ const LABEL_ID = 'wizard-find-table';
 const counted = (v: number, one: string) => `${v.toLocaleString('en-US')} ${one}${v === 1 ? '' : 's'}`;
 
 export function FindTable({ picker }: { picker: TablePicker }) {
-  const { tree, selection } = picker;
-  const listable = tree.connections.filter((c) => c.capabilities.discovery);
+  const { tree, selection, sources: listable } = picker;
   const searched = listable.slice(0, MAX_SEARCH_CONNECTIONS);
   const leftOut = listable.length - searched.length;
-  /** A saved database is the only one read, and nothing says that it is the only one there is. */
-  const mayHaveMore = (c: CatalogConnection) => {
-    const level = tree.databases[c.id];
-    return c.databaseName !== null && !(level?.status === 'ready' && level.listing.status === 'complete' && level.items.length === 1);
-  };
-
   const [typed, setTyped] = useState('');
   const word = typed.trim();
   const settled = useDebounced(word, CATALOG_SEARCH_DELAY_MS);
@@ -42,6 +35,14 @@ export function FindTable({ picker }: { picker: TablePicker }) {
   const search = useTableSearch(filter, 'name', page);
   const data = q ? search.data : null;
   const busy = search.loading || (word.length >= MIN_CHARACTERS && word !== q);
+
+  /** A saved database is the only one read, and nothing says that it is the only one there is. */
+  const mayHaveMore = (c: CatalogConnection) => {
+    // A search reaches the whole Snowflake account, unless the answer says that this one did not
+    if (c.dbType === 'snowflake' && data?.scope?.find((s) => s.connectionId === c.id)?.searched !== 'saved_database') return false;
+    const level = tree.databases[c.id];
+    return c.databaseName !== null && !(level?.status === 'ready' && level.listing.status === 'complete' && level.items.length === 1);
+  };
 
   const { learn } = selection;
   useEffect(() => {
@@ -102,8 +103,10 @@ export function FindTable({ picker }: { picker: TablePicker }) {
           <Typography variant="body2" color="text.secondary" role="status">
             {busy
               ? 'Searching...'
-              : data.total > 0
-                ? `${counted(data.total, 'table')} found`
+              : data.items.length > 0
+                ? data.total === null
+                  ? `More than ${counted((data.page - 1) * CATALOG_PAGE_SIZE + data.items.length, 'table')} found`
+                  : `${counted(data.total, 'table')} found`
                 : partial.length > 0
                   ? 'No table matches in the sources that could be read.'
                   : 'No table matches in any source.'}
@@ -136,9 +139,9 @@ export function FindTable({ picker }: { picker: TablePicker }) {
               })}
             </Paper>
           )}
-          {data.total > CATALOG_PAGE_SIZE && (
+          {(data.total === null || data.total > CATALOG_PAGE_SIZE) && (
             <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 1 }}>
-              <TablePager page={page} pageSize={CATALOG_PAGE_SIZE} total={data.total} shown={data.items.length} onPage={(p) => setPaged({ key, page: p })} />
+              <TablePager page={page} pageSize={CATALOG_PAGE_SIZE} total={data.total} hasMore={data.hasMore} shown={data.items.length} onPage={(p) => setPaged({ key, page: p })} />
             </Box>
           )}
         </Box>

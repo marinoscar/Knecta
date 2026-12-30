@@ -60,6 +60,7 @@ const WORDS: Record<string, JobWords> = {
   excel_export: { running: 'Preparing an Excel workbook', done: 'Excel workbook ready', noun: 'Export' },
   excel_check: { running: 'Checking an Excel workbook', done: 'Excel workbook checked', noun: 'Check' },
   excel_import: { running: 'Importing an Excel workbook', done: 'Excel workbook imported', noun: 'Import' },
+  context_file: { running: 'Reading a context file', done: 'Context file read', noun: 'Reading' },
   component_checks: { running: 'Running component checks', done: 'Component checks finished', noun: 'Component checks' },
 };
 const OTHER: JobWords = { running: 'Working', done: 'Work finished', noun: 'Work' };
@@ -76,6 +77,7 @@ function stepTitle(job: MyJob): string | null {
   const { type, progress } = job;
   const key = progress.steps[progress.stepIndex - 1]?.key;
   if (!key) return null;
+  if (progress.kind === 'context_file') return 'Reading the file';
   if (progress.kind.startsWith('excel_')) return excelStepTitle(key, job.subject.kind === 'ontology' ? ONTOLOGY_STEPS : undefined);
   if (type === 'ontology_build') return buildStepTitle(key as OntologyBuildStepKey, { kind: progress.kind as OntologyBuild['kind'] }) ?? null;
   if (type === 'ontology_deletion') return deletionStepTitle(key as OntologyDeletionStepKey);

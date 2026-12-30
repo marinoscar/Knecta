@@ -14,6 +14,7 @@ import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
+import { DocumentProcess } from '../../src/common/documents/document-process';
 import { mockChangeHistoryTables } from '../helpers/change-history-tables';
 import type { OpenAccessService } from '../helpers/open-access';
 import { copy, itemByKey, read, rowsFor, salesDocument } from '../../src/change-history/__tests__/fixtures';
@@ -53,7 +54,7 @@ describe('Real responses match the API reference', () => {
 
   beforeAll(async () => {
     process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
-    context = await createTestApp({ useMockDatabase: true });
+    context = await createTestApp({ useMockDatabase: true, multipart: { fileSize: 100 * 1024 * 1024 } });
     schemas = new ResponseSchemas(buildOpenApiDocument(context.app));
   }, 60000);
 
@@ -147,12 +148,14 @@ describe('Real responses match the API reference', () => {
       jest.spyOn(discovery, 'listDatabases').mockResolvedValue({ data: [{ name: 'inventario' }, { name: 'ventas' }] });
       jest.spyOn(discovery, 'listSchemas').mockResolvedValue({ data: [{ name: 'public', database: 'ventas' }] });
       jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: [] });
+      jest.spyOn(discovery, 'countTables').mockResolvedValue({ data: { schemas: [{ schema: 'public', tables: 3 }] } });
     });
     afterEach(() => jest.restoreAllMocks());
 
     it('databases, all of them or the saved one alone', async () => {
       const all = await matches('get', PATH, 200, { params: { id: ID } });
-      expect(all.data).toEqual({ databases: [{ name: 'inventario' }, { name: 'ventas', default: true }], listing: { status: 'complete' } });
+      const databases = [{ name: 'inventario' }, { name: 'ventas', default: true }];
+      expect(all.data).toEqual({ items: databases, databases, total: 2, page: 1, pageSize: 50, totalPages: 1, listing: { status: 'complete' } });
 
       jest.spyOn(discovery, 'listDatabases').mockRejectedValue(new Error('permission denied'));
       const refresh = await request(context.app.getHttpServer()).get(`/api/catalog/connections/${ID}/tree?refresh=true`).set(authHeader(admin.accessToken));
@@ -166,6 +169,36 @@ describe('Real responses match the API reference', () => {
         expect(response.status).toBe(status);
         expect(schemas.problems('get', PATH, status, response.body)).toEqual([]);
       }
+    });
+
+    it('schemas that could not be counted without a running warehouse', async () => {
+      jest.spyOn(discovery, 'countTables').mockResolvedValue({ data: { schemas: null, reason: 'no_warehouse' } });
+      db.dataConnection.findMany.mockResolvedValue([connection({ databaseName: 'VENTAS', dbType: 'snowflake', updatedAt: new Date() })]);
+      const response = await request(context.app.getHttpServer())
+        .get(`/api/catalog/connections/${ID}/tree?database=ventas&refresh=true`)
+        .set(authHeader(admin.accessToken));
+      expect(response.status).toBe(200);
+      expect(response.body.data.items).toEqual([{ name: 'public', tableCount: null, reason: 'no_warehouse' }]);
+      expect(schemas.problems('get', PATH, 200, response.body)).toEqual([]);
+    });
+
+    it('a search run by the data source, with a number of matches and without one', async () => {
+      const found = { name: 'orders', schema: 'public', database: 'ventas', type: 'TABLE' as const };
+      const search = jest.spyOn(discovery, 'searchTables').mockResolvedValue({ data: { items: [found], next: null, total: 1 } });
+      const path = '/api/catalog/tables';
+
+      const known = await matches('get', path, 200, { query: `?connectionIds=${ID}&q=ord&refresh=true` });
+      expect(known.data).toMatchObject({ total: 1, totalIsExact: true, totalPages: 1, hasMore: false, scope: [{ connectionId: ID, searched: 'saved_database' }] });
+
+      search.mockResolvedValue({ data: { items: [found], next: null, truncated: 'too_many_matches' } });
+      db.dataConnection.findMany.mockResolvedValue([connection({ databaseName: null, dbType: 'snowflake', updatedAt: new Date() })]);
+      const cut = await matches('get', path, 200, { query: `?connectionIds=${ID}&q=ord&refresh=true` });
+      expect(cut.data).toMatchObject({ total: 1, totalIsExact: false, partial: [{ connectionId: ID, reason: 'too_many_matches' }], scope: [{ connectionId: ID, searched: 'account' }] });
+
+      // More matches behind the first statement: no number of them yet
+      search.mockImplementation(async (_id, { limit }) => ({ data: { items: Array.from({ length: limit }, () => found), next: 'more' } }));
+      const open = await matches('get', path, 200, { query: `?connectionIds=${ID}&q=ord&refresh=true` });
+      expect(open.data).toMatchObject({ total: null, totalIsExact: false, totalPages: null, hasMore: true });
     });
   });
 
@@ -284,6 +317,22 @@ describe('Real responses match the API reference', () => {
       expect(data.map((run: any) => run.progress.status)).toEqual(['running', 'completed']);
     });
 
+    it('what it learned from views and SQL files (#1347)', async () => {
+      db.semanticModel.findUnique.mockResolvedValue({ id: ID, contextParts: [{ id: OTHER, title: 'ventas.sql' }] });
+      const read = (values: object) => prismaRow('SemanticModelEvidenceRead', { semanticModelId: ID, runId: OTHER, status: 'read', failed: { parse_failed: 1 }, claims: {}, ...values });
+      db.semanticModelEvidenceRead.findMany.mockResolvedValue([
+        read({ sourceKind: 'view', sourceKey: 'warehouse', sourceRef: '', connectionId: ID, status: 'partial', code: 'permission_denied' }),
+        read({ sourceKind: 'sql_file', sourceKey: null, sourceRef: OTHER, connectionId: null, code: null }),
+      ]);
+      db.semanticModelEvidenceClaim.groupBy
+        .mockResolvedValueOnce([{ sourceKind: 'view', kind: 'join', sourceKey: 'warehouse', _count: { _all: 2 } }])
+        .mockResolvedValueOnce([{ sourceKind: 'sql_file', kind: 'filter', sourceRef: OTHER, _count: { _all: 1 } }]);
+      const { data } = await matches('get', '/api/semantic-models/{id}/evidence/summary', 200, { params: { id: ID } });
+      expect(data.sources.map((s: any) => [s.sourceKind, s.title, s.claims])).toEqual([['view', null, { join: 2 }], ['sql_file', 'ventas.sql', { filter: 1 }]]);
+      db.semanticModel.findUnique.mockResolvedValue(null);
+      await matches('get', '/api/semantic-models/{id}/evidence/summary', 404, { params: { id: ID } });
+    });
+
     it('synonym suggestion jobs', async () => {
       const suggestion = { text: 'purchase date', kind: 'creative', reason: 'Common term', conflict: { kind: 'field', name: 'orders.bought_on', matchedOn: 'label' } };
       const result = {
@@ -357,6 +406,65 @@ describe('Real responses match the API reference', () => {
       db.excelJob.findMany.mockResolvedValue([]);
       db.excelJob.create.mockResolvedValue(job({ status: 'running', finishedAt: null }));
       await matches('post', '/api/semantic-models/{id}/excel/export', 202, { params: { id: ID } });
+    });
+
+    it('context files and the context that lists them (#1337)', async () => {
+      const facts = {
+        fileName: 'manual.pdf', mime: 'application/pdf', bytes: 2048, sha256: 'a'.repeat(64),
+        readStatus: 'partial', readCode: null, pages: 3, pagesWithoutText: 1, chars: 11, pageStarts: [0, 6, 6],
+      };
+      const unread = { ...facts, readStatus: 'unreadable', readCode: 'NO_TEXT', pagesWithoutText: null, chars: 0, pageStarts: null, pages: 96 };
+      const fileJob = (values = {}) =>
+        heldRow('SemanticModelContextFileJob', {
+          id: ID, semanticModelId: ID, partId: OTHER, userId: admin.id, staged: true, status: 'completed',
+          steps: [step('read_file', 'done', 3, 3), step('save_text', 'done'), step('split_sections', 'done')], counts: { pages: 3 }, finishedAt: new Date(), cancelRequestedAt: null, ...values,
+        });
+      const part = (values = {}) => prismaRow('SemanticModelContextPart', { id: OTHER, semanticModelId: ID, kind: 'file', title: 'manual.pdf', text: 'Hola mundo.', stagedAt: new Date(), ...facts, fileJobs: [fileJob()], ...values });
+      const params = { id: ID, fileId: OTHER };
+      const path = '/api/semantic-models/{id}/context/files';
+
+      db.semanticModelContextPart.findFirst.mockResolvedValue(part());
+      db.semanticModelContextPart.findUnique.mockResolvedValue(part());
+      expect((await matches('get', `${path}/{fileId}`, 200, { params })).data).toMatchObject({ words: 2, pages: 3, staged: true });
+      db.semanticModelContextPart.findFirst.mockResolvedValue(part({ ...unread, text: '', fileJobs: [] }));
+      expect((await matches('get', `${path}/{fileId}`, 200, { params })).data).toMatchObject({ words: null, pages: 96, jobId: null, progress: null });
+
+      db.semanticModel.findUnique.mockResolvedValue({
+        id: ID, status: 'ready', modelVersion: 2, generationContext: 'Hola mundo.', generationContextCreatedBy: null,
+        generationContextUpdatedBy: null, generationContextUpdatedAt: new Date(),
+        contextParts: [part({ stagedAt: null, addedBy: null }), part({ id: ID, title: 'scan.pdf', stagedAt: null, addedBy: null, ...unread, text: '' })],
+      });
+      db.semanticModelContextSection.groupBy.mockResolvedValue([
+        { partId: OTHER, scope: 'general', _count: { _all: 1 } },
+        { partId: OTHER, scope: 'targeted', _count: { _all: 2 } },
+      ]);
+      const listed = (await matches('get', '/api/semantic-models/{id}/context', 200, { params: { id: ID } })).data.parts;
+      expect(listed.map((p: any) => [p.words, p.pages])).toEqual([[2, 3], [null, 96]]);
+      expect(listed.map((p: any) => p.sections)).toEqual([{ total: 3, general: 1, targeted: 2 }, { total: 0, general: 0, targeted: 0 }]);
+
+      mockPrismaTransaction();
+      db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
+      db.semanticModelContextPart.findFirst.mockResolvedValue(part());
+      db.semanticModelContextPart.deleteMany.mockResolvedValue({ count: 1 });
+      await matches('delete', `${path}/{fileId}`, 204, { params });
+
+      // The file is read after the 202; the PostgreSQL spec covers that
+      const documents = context.module.get(DocumentProcess, { strict: false });
+      const reading = jest.spyOn(documents, 'read').mockResolvedValue({ text: 'x', pages: null, pageStarts: null, pagesWithoutText: null });
+      db.semanticModelContextPart.count.mockResolvedValue(0);
+      db.semanticModelContextPart.findFirst.mockResolvedValue(null);
+      db.semanticModelContextPart.create.mockResolvedValue({ id: OTHER });
+      db.semanticModelContextPart.updateMany.mockResolvedValue({ count: 1 });
+      db.semanticModelContextFileJob.create.mockResolvedValue(fileJob({ status: 'running', steps: [step('read_file', 'running'), step('save_text', 'pending'), step('split_sections', 'pending')], finishedAt: null }));
+      db.semanticModelContextFileJob.updateMany.mockResolvedValue({ count: 1 });
+      const response = await request(context.app.getHttpServer())
+        .post(`/api/semantic-models/${ID}/context/files?staged=true`)
+        .set(authHeader(admin.accessToken))
+        .attach('file', Buffer.from('x'), 'notas.md');
+      expect(response.status).toBe(202);
+      expect(schemas.problems('post', path, 202, response.body)).toEqual([]);
+      await new Promise((resolve) => setImmediate(resolve));
+      reading.mockRestore();
     });
 
     it('Excel workbook check and import (#1262)', async () => {
@@ -440,6 +548,111 @@ describe('Real responses match the API reference', () => {
     it('unknown model', async () => {
       db.semanticModel.findUnique.mockResolvedValue(null);
       await matches('get', '/api/semantic-models/{id}', 404, { params: { id: OTHER } });
+    });
+  });
+
+  describe('drafts of new semantic models (#1340)', () => {
+    const DRAFTS = '/api/semantic-models/drafts';
+    const at = new Date('2026-12-01T10:00:00Z');
+    const table = { connectionId: ID, database: 'sales', schema: 'public', table: 'orders' };
+    const facts = {
+      fileName: 'manual.pdf', mime: 'application/pdf', bytes: 2048, sha256: 'a'.repeat(64),
+      readStatus: 'partial', readCode: null, pages: 3, pagesWithoutText: 1, chars: 11, pageStarts: [0, 6, 6],
+    };
+    const unread = { ...facts, readStatus: 'unreadable', readCode: 'NO_TEXT', pagesWithoutText: null, chars: 0, pageStarts: null };
+    const rows = () => [
+      prismaRow('SemanticModelContextPart', { id: ID, draftId: ID, semanticModelId: null, position: 0, kind: 'file', title: 'manual.pdf', text: 'Hola mundo.', stagedAt: null, addedById: null, ...facts, fileJobs: [] }),
+      prismaRow('SemanticModelContextPart', { id: OTHER, draftId: ID, semanticModelId: null, position: 1, kind: 'file', title: 'scan.pdf', text: '', stagedAt: null, addedById: null, ...unread, fileJobs: [] }),
+    ];
+    // Without the owner: the service asks the database for the columns it sends
+    const draft = (values = {}) => {
+      const { ownerId: _owner, ...row } = prismaRow('SemanticModelDraft', { id: ID, name: 'Sales', description: '', step: 'tables', connectionIds: [ID], selection: [table], createdAt: at, updatedAt: at, ...values }) as Record<string, unknown>;
+      return row;
+    };
+
+    beforeEach(() => {
+      mockPrismaTransaction();
+      db.$queryRaw.mockResolvedValue([{ updatedAt: at }]);
+    });
+
+    it('list, create, read, change and delete', async () => {
+      db.semanticModelDraft.findMany.mockResolvedValue([draft({ contextParts: [{ kind: 'text' }, { kind: 'file' }] })]);
+      expect((await matches('get', DRAFTS, 200)).data.items).toEqual([expect.objectContaining({ tables: 1, contextParts: 2, files: 1 })]);
+      db.semanticModelDraft.findMany.mockResolvedValue([]);
+      db.semanticModelDraft.create.mockResolvedValue(draft());
+      await matches('post', DRAFTS, 201, { body: { name: 'Sales' } });
+      db.semanticModelDraft.findFirst.mockResolvedValue(draft());
+      await matches('get', `${DRAFTS}/{id}`, 200, { params: { id: ID } });
+      db.semanticModelDraft.findUniqueOrThrow.mockResolvedValue(draft());
+      db.semanticModelDraft.update.mockResolvedValue(draft({ name: 'Orders' }));
+      await matches('patch', `${DRAFTS}/{id}`, 200, { params: { id: ID }, body: { name: 'Orders' } });
+      db.semanticModelContextFileJob.findMany.mockResolvedValue([]);
+      await matches('delete', `${DRAFTS}/{id}`, 204, { params: { id: ID } });
+    });
+
+    it('its context, with a file that was read and one that could not be', async () => {
+      db.semanticModelDraft.findFirst.mockResolvedValue(draft({ contextParts: rows() }));
+      db.semanticModelContextSection.groupBy.mockResolvedValue([{ partId: ID, scope: 'general', _count: { _all: 2 } }]);
+      const body = await matches('get', `${DRAFTS}/{id}/context`, 200, { params: { id: ID } });
+      expect(body.data.parts.map((p: any) => [p.readStatus, p.readCode])).toEqual([['partial', null], ['unreadable', 'NO_TEXT']]);
+      expect(body.data.parts.map((p: any) => p.sections)).toEqual([{ total: 2, general: 2, targeted: 0 }, { total: 0, general: 0, targeted: 0 }]);
+      db.semanticModelContextPart.findMany.mockResolvedValue(rows());
+      db.semanticModelContextPart.updateMany.mockResolvedValue({ count: 1 });
+      db.semanticModelContextPart.deleteMany.mockResolvedValue({ count: 0 });
+      db.semanticModelDraft.update.mockResolvedValue(draft());
+      await matches('put', `${DRAFTS}/{id}/context`, 200, { params: { id: ID }, body: { parts: [{ id: ID }, { id: OTHER }] } });
+    });
+
+    it('its files: upload, how the reading went, and removal', async () => {
+      const job = (values = {}) =>
+        heldRow('SemanticModelContextFileJob', {
+          id: ID, semanticModelId: null, draftId: ID, partId: OTHER, userId: admin.id, staged: false, status: 'completed',
+          steps: [step('read_file', 'done', 3, 3), step('save_text', 'done'), step('split_sections', 'done')], counts: { pages: 3 }, finishedAt: new Date(), cancelRequestedAt: null, ...values,
+        });
+      const part = () => ({ ...rows()[0], id: OTHER, fileJobs: [job()] });
+      const path = `${DRAFTS}/{id}/context/files`;
+      const params = { id: ID, fileId: OTHER };
+      db.semanticModelDraft.findFirst.mockResolvedValue(draft());
+      db.semanticModelContextPart.findFirst.mockResolvedValue(part());
+      db.semanticModelContextPart.findUnique.mockResolvedValue(part());
+      expect((await matches('get', `${path}/{fileId}`, 200, { params })).data).toMatchObject({ pages: 3, staged: false });
+      db.semanticModelContextPart.deleteMany.mockResolvedValue({ count: 1 });
+      db.semanticModelDraft.update.mockResolvedValue(draft());
+      await matches('delete', `${path}/{fileId}`, 204, { params });
+
+      const documents = context.module.get(DocumentProcess, { strict: false });
+      const reading = jest.spyOn(documents, 'read').mockResolvedValue({ text: 'x', pages: null, pageStarts: null, pagesWithoutText: null });
+      db.semanticModelContextPart.count.mockResolvedValue(0);
+      db.semanticModelContextPart.findFirst.mockResolvedValue(null);
+      db.semanticModelContextPart.aggregate.mockResolvedValue({ _max: { position: 1 } });
+      db.semanticModelContextPart.create.mockResolvedValue({ id: OTHER });
+      db.semanticModelContextPart.updateMany.mockResolvedValue({ count: 1 });
+      db.semanticModelContextFileJob.create.mockResolvedValue(job({ status: 'running', steps: [step('read_file', 'running'), step('save_text', 'pending'), step('split_sections', 'pending')], finishedAt: null }));
+      db.semanticModelContextFileJob.updateMany.mockResolvedValue({ count: 1 });
+      const response = await request(context.app.getHttpServer())
+        .post(`/api/semantic-models/drafts/${ID}/context/files`)
+        .set(authHeader(admin.accessToken))
+        .attach('file', Buffer.from('x'), 'notes.md');
+      expect(response.status).toBe(202);
+      expect(schemas.problems('post', path, 202, response.body)).toEqual([]);
+      await new Promise((resolve) => setImmediate(resolve));
+      reading.mockRestore();
+    });
+
+    it('a run with its parts as rows, and an older one with them in its column', async () => {
+      db.semanticModelSource.findMany.mockResolvedValue([source()]);
+      db.dataConnection.findMany.mockResolvedValue([connection()]);
+      db.semanticModelRun.findUnique.mockResolvedValue(semanticRun({ semanticModelId: null, plan: null, contextParts: null }));
+      db.semanticModelContextPart.findMany.mockResolvedValue(rows());
+      const read = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data;
+      expect(read.contextParts.map((p: any) => [p.id, p.readStatus])).toEqual([[ID, 'partial'], [OTHER, 'unreadable']]);
+
+      db.semanticModelContextPart.findMany.mockResolvedValue([]);
+      db.semanticModelRun.findUnique.mockResolvedValue(
+        semanticRun({ semanticModelId: null, plan: null, contextParts: [{ kind: 'text', title: '', text: 'older' }] }),
+      );
+      const older = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data;
+      expect(older.contextParts).toEqual([expect.objectContaining({ id: null, text: 'older' })]);
     });
   });
 
@@ -834,6 +1047,9 @@ describe('Real responses match the API reference', () => {
         ? heldRow('ExcelJob', { ...excel, kind: 'export', semanticModelId: ID, ontologyId: null, semanticModel: { name: 'Clientes' }, ontology: null })
         : heldRow('ExcelJob', { ...excel, kind: 'check', semanticModelId: null, ontologyId: ID, semanticModel: null, ontology: { name: 'Ventas' } }),
     ]);
+    db.semanticModelContextFileJob.findMany.mockResolvedValue([
+      heldRow('SemanticModelContextFileJob', { status: 'running', steps: [], semanticModel: { id: ID, name: 'Clientes' } }),
+    ]);
     db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
     const { data } = await matches('get', '/api/jobs/mine', 200);
     expect(data.items.map((job: any) => job.type).sort()).toEqual([
@@ -841,6 +1057,7 @@ describe('Real responses match the API reference', () => {
       'benchmark_generated',
       'benchmark_public_pack',
       'benchmark_suite',
+      'context_file',
       'data_import_run',
       'doctor_check_up',
       'excel_check',
@@ -856,7 +1073,7 @@ describe('Real responses match the API reference', () => {
     expect(data.unavailable).toEqual(['value_refresh']);
 
     db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
-    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(16);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(17);
   });
 
   it('usage rebuild: started, running and stopping', async () => {
@@ -1772,7 +1989,9 @@ describe('Real responses match the API reference', () => {
         const discovery = context.module.get(DiscoveryService, { strict: false });
         jest.spyOn(discovery, 'supportsCatalog').mockResolvedValue(true);
         jest.spyOn(discovery, 'listSchemas').mockResolvedValue({ data: [{ name: 'public', database: 'db' }] } as any);
-        jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: names.map((name) => ({ name, schema: 'public', database: 'db', type: 'TABLE' })) } as any);
+        const tables = names.map((name) => ({ name, schema: 'public', database: 'db', type: 'TABLE' as const }));
+        jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: tables } as any);
+        jest.spyOn(discovery, 'searchTables').mockResolvedValue({ data: { items: tables, next: null, total: tables.length } });
       });
       afterEach(() => jest.restoreAllMocks());
 

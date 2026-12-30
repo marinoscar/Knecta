@@ -280,6 +280,7 @@ export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
  * it existed still parse. Later SMQ issues add their own sub-blocks.
  * - `profiling` (SMQ.6, #314): rows read per table by `profile_tables`, and
  *   the most sample values a low-cardinality text column passes to the model.
+ *   `randomSample` (#1345): random rows instead of the first ones.
  * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
  * - `proveRelationships` (SMQ.7, #315): prove each relationship in SQL before
  *   it enters the model; off, every relationship is kept `not_checked`.
@@ -316,10 +317,15 @@ export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
  *   common/request-budget.ts) ends the call sooner when it is longer.
  *   `maxOutputTokens` (DA6.1, #845), the most output tokens of one model call,
  *   reasoning included. 0 = no limit; otherwise 1,000-128,000.
+ * - `evidence` (SCE.13, #1347): a run also learns from SQL people wrote: view
+ *   definitions and the SQL files of its context. `enabled` off: nothing is
+ *   read. `views.enabled` off: no view definition is read.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
   maxSampleValues: z.number().int().min(0).max(20).default(5),
+  /** #1345: profile random rows of a table where the engine can take them; off reads its first rows. */
+  randomSample: z.boolean().default(true),
 });
 
 export const semanticModelDescribeSettingsSchema = z.object({
@@ -389,6 +395,22 @@ export const semanticModelLlmSettingsSchema = z.object({
   maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
 });
 
+/** SCE.3 (#1337): the files a person adds as context of a semantic model. A PDF can never be over 50 MB: the transport takes no more. */
+export const semanticModelContextFilesSettingsSchema = z.object({
+  maxPdfMb: z.number().int().min(1).max(50).default(50),
+  maxPages: z.number().int().min(10).max(5000).default(1000),
+});
+
+export const semanticModelContextSettingsSchema = z.object({
+  files: semanticModelContextFilesSettingsSchema.default({}),
+});
+
+/** SCE.13 (#1347): what a run learns from the SQL people wrote. */
+export const semanticModelEvidenceSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  views: z.object({ enabled: z.boolean().default(true) }).default({}),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -400,6 +422,8 @@ export const semanticModelSettingsSchema = z.object({
   crossSource: semanticModelCrossSourceSettingsSchema.default({}),
   traces: semanticModelTracesSettingsSchema.default({}),
   llm: semanticModelLlmSettingsSchema.default({}),
+  context: semanticModelContextSettingsSchema.default({}),
+  evidence: semanticModelEvidenceSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -447,6 +471,17 @@ export const semanticModelSettingsPatchSchema = z.object({
   llm: z
     .object({ callTimeoutSeconds: llmCallTimeoutSecondsSchema.optional(), maxOutputTokens: maxOutputTokensSchema.optional() })
     .optional(),
+  context: z
+    .object({
+      files: z
+        .object({
+          maxPdfMb: semanticModelContextFilesSettingsSchema.shape.maxPdfMb.removeDefault().optional(),
+          maxPages: semanticModelContextFilesSettingsSchema.shape.maxPages.removeDefault().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  evidence: z.object({ enabled: z.boolean().optional(), views: z.object({ enabled: z.boolean() }).optional() }).optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -467,6 +502,8 @@ export function mergeSemanticModelSettings(
     if (value === undefined) continue;
     merged[key] = { ...(current as Record<string, object>)[key], ...value };
   }
+  // The one block with two keys below a key: a patch of one keeps the other
+  if (patch?.context?.files) merged.context = { files: { ...current.context?.files, ...patch.context.files } };
   return merged as SemanticModelSettings;
 }
 

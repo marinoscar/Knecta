@@ -23,6 +23,7 @@ import { EntryName, failedCountWords, queryDatasetOf } from '../queryEntries';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
+import { EvidenceReport } from './EvidenceReport';
 import { RejectedByChecks } from './RejectedByChecks';
 import { keyedSourcesOfRun } from './runSources';
 import { RunTracesDialog } from './RunTracesDialog';
@@ -38,6 +39,7 @@ import {
   runDurationMs,
   relationshipChecks,
   runSteps,
+  sampleSentence,
 } from './runReport';
 
 export interface RunReportViewProps {
@@ -235,6 +237,7 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   const duration = runDurationMs(run);
   const steps = runSteps(report);
   const cost = runCost(run, report);
+  const sample = sampleSentence(report);
   const failed = report.datasets.failed;
   const metricsWait = metricsWaiting?.needsReview ?? 0;
 
@@ -410,6 +413,11 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
               </Box>
             )}
           </Section>
+          {report.evidence && (
+            <Section id="run-evidence" title="What the agent read">
+              <EvidenceReport evidence={report.evidence} modelId={modelId} sources={sources} />
+            </Section>
+          )}
           {report.relationships.crossSource && (
             <Section id="run-across" title="Relationships across connections">
               <AcrossConnectionsReport found={report.relationships.crossSource} />
@@ -445,6 +453,11 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
                 </Box>
               ))}
             </Box>
+            {sample && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                {sample}
+              </Typography>
+            )}
           </Section>
 
           {domains && (

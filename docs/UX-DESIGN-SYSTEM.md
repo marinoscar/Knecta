@@ -1324,6 +1324,8 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 
 **Context button** (semantic models). Text that the AI reads for an action is opened by a small outlined pill labelled **Context** (32 px high, 44 px on a phone) placed next to that action: the page header, a suggestion panel, a confirm dialog. A copper dot, also said in the accessible name, means the text was changed for this request only. Its dialog reads first and edits on **Edit**, and asks whether an edit is for this request or saved for everyone. Reuse `ContextButton`; do not build another. See `docs/guides/SEMANTIC-MODEL-REVIEW.md`.
 
+**Your files** (the context editor, mocks `semantic-model-context-and-evidence/02-context.png` and `09-edit-context.png`). Under **Your notes**, a section titled **Your files** with **Add files** on the heading line; files can be dropped on the section (on a phone, tap only, and no drop hint). One row per file: file icon, name in bold, then size (pages for a PDF, else words, else bytes) and, not on a phone, who added it. State: while under way a live line ("Waiting to upload", "Uploading N%", "Waiting to be read", "Reading page n of m"); then a `StatusChip` **Read**, **Read in part** (with how many pages hold no text), **Cannot be read** (with one plain sentence per reason) or **Not uploaded** (with the error and **Try again** when retrying can help). A file newly added to a saved context carries a copper **New** chip. **Remove** is a word button, on a phone a close icon, 44 px. Save is disabled while a file is under way and says so.
+
 **Dataset from a query** (`components/semantic-models/authoring/dataset/query/`). A two-step dialog, Query then Dataset: the SQL editor with **Insert a table**, **Format** and **Ask AI**, the tables the query reads, and after **Test query** the tabs Result, Checks and Columns. In the dataset editor, "Test query" says its outcome under the buttons, in a live region next to **View results**, and the result (or the error) scrolls into view when the test ends. Behaviour: `docs/specs/SEMANTIC-MODELS.md`, "Testing a dataset query".
 
 ![A tested dataset query in the New dataset from a query dialog, with its first rows and hidden email values, dark](ux/screenshots/web-semantic-model-query-dataset-tested-desktop-dark.png)
@@ -2602,6 +2604,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-regeneration-stopped` | `/semantic-models/m-1` (it failed while its dialog is open) | desktop, phone | light, dark |
 | `semantic-model-regeneration-done` | `/semantic-models/m-1` (it ended while its dialog is open) | desktop, phone | light, dark |
 | `semantic-model-runs` | `/semantic-models` | desktop, phone | light, dark |
+| `semantic-model-wizard-name` | `/semantic-models/new` (step Name) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-name-taken` | `/semantic-models/new` (a name that is taken) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-connections` | `/semantic-models/new` (step Connections) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-generate` | `/semantic-models/new` (step Generate) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-generate-reading` | `/semantic-models/new` (a file still being read) | desktop, phone | light, dark |
+| `semantic-model-wizard-resume` | `/semantic-models/new` (the offer of an unfinished draft) | desktop, phone | light, dark |
 | `semantic-model-wizard-sources` | `/semantic-models/new` (one card per connection) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-databases` | `/semantic-models/new` (the databases of one connection) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-tables` | `/semantic-models/new` (tables by schema) | desktop, tablet, phone | light, dark |
@@ -2613,8 +2621,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-wizard-columns` | `/semantic-models/new` (the columns of a table) | desktop, tablet, phone | light, dark |
 | `connection-new` | `/connections/new` | desktop, tablet, phone | light, dark |
 | `connection-new-from-wizard` | `/connections/new` (reached from the wizard) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-context-empty` | `/semantic-models/new` (Name and context, nothing written) | desktop, phone | light, dark |
-| `semantic-model-wizard-context` | `/semantic-models/new` (Name and context) | desktop, phone | light, dark |
+| `semantic-model-wizard-context-empty` | `/semantic-models/new` (step Context, nothing written) | desktop, phone | light, dark |
+| `semantic-model-wizard-context` | `/semantic-models/new` (step Context) | desktop, phone | light, dark |
 | `semantic-model-wizard-context-over` | `/semantic-models/new` (a context over the model's window) | desktop, phone | light, dark |
 | `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | light, dark |
 | `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | light, dark |

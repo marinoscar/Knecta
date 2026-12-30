@@ -191,6 +191,8 @@ const NO_BUDGET_LONG_WRITE: Record<string, string> = {
   'DELETE /ontologies/:id': BACKGROUND,
   'POST /ontologies/:id/deletion/continue': BACKGROUND,
   'DELETE /semantic-models/:id': BACKGROUND,
+  'POST /semantic-models/:id/context/files': BACKGROUND,
+  'POST /semantic-models/drafts/:id/context/files': BACKGROUND,
   'POST /semantic-models/:id/deletion/continue': BACKGROUND,
   'DELETE /benchmarks/suites/:key': BACKGROUND,
   'DELETE /benchmarks/suites/:key/generated': BACKGROUND,

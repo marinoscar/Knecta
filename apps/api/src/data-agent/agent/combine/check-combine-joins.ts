@@ -1,4 +1,4 @@
-import { parseSelect } from '../sql/sql-analysis';
+import { parseSelect } from '../../../common/sql/sql-analysis';
 import { ShapeProblem, selectShape, type ShapeTable } from './select-shape';
 import type { CombineLink } from './types';
 

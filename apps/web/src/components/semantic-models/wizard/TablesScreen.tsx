@@ -10,7 +10,7 @@ import { CATALOG_PAGE_SIZE, catalogReasonText, type CatalogTable } from '../../.
 import { APP_BAR_HEIGHT, EmptyState, ErrorBanner, ListSkeleton, useBreakpoint } from '../../../ui';
 import { ColumnPreviewDrawer, TablePager, TableSearchField, rangeOf } from '../tables';
 import { SchemaGroup } from './SchemaGroup';
-import { ScreenHeading, ScreenTop } from './ScreenTop';
+import { ScreenHeading } from './ScreenHeading';
 import { databaseKey } from './useCatalogTree';
 import { referenceOf, type TablePicker } from './useTablePicker';
 import { useTableSearch } from './useTableSearch';
@@ -25,10 +25,9 @@ export interface TablesScreenProps {
   picker: TablePicker;
   connectionId: string;
   database: string;
-  onCancel: () => void;
 }
 
-export function TablesScreen({ picker, connectionId, database, onCancel }: TablesScreenProps) {
+export function TablesScreen({ picker, connectionId, database }: TablesScreenProps) {
   const { isPhone } = useBreakpoint();
   const { q, tree, selection } = picker;
   const [previewed, setPreviewed] = useState<CatalogTable | null>(null);
@@ -72,8 +71,8 @@ export function TablesScreen({ picker, connectionId, database, onCancel }: Table
   let summary = '';
   if (found && found.data.items.length > 0) {
     const { total, items } = found.data;
-    summary = `${n(total)} ${total === 1 ? 'match' : 'matches'}`;
-    if (total > items.length) summary += ` · showing ${rangeOf(found.data.page, CATALOG_PAGE_SIZE, items.length)}. The other pages may have matches in more schemas.`;
+    summary = total === null ? `More than ${n((found.data.page - 1) * CATALOG_PAGE_SIZE + items.length)} matches` : `${n(total)} ${total === 1 ? 'match' : 'matches'}`;
+    if (total === null || total > items.length) summary += ` · showing ${rangeOf(found.data.page, CATALOG_PAGE_SIZE, items.length)}. The other pages may have matches in more schemas.`;
   }
 
   const chip = { variant: 'outlined', color: 'inherit', sx: { minHeight: 44, px: { xs: 1.5, sm: 2 }, borderRadius: 22, borderColor: 'divider', bgcolor: 'background.paper', overflowWrap: 'anywhere', textAlign: 'left' } } as const;
@@ -83,30 +82,28 @@ export function TablesScreen({ picker, connectionId, database, onCancel }: Table
   return (
     <Stack component="section" aria-label="Tables" spacing={2}>
       <Box>
-        <ScreenTop onCancel={onCancel}>
-          <Box role="group" aria-label="Where you are" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: { xs: 0.5, sm: 1 }, mb: 1 }}>
-            <Button {...chip} aria-label={`All sources, from ${picker.nameOf(connectionId)}`} onClick={picker.backToSources}>
-              {picker.nameOf(connectionId)}
-            </Button>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1 }, minWidth: 0 }}>
-              <ThenIcon aria-hidden fontSize="small" sx={{ color: 'text.secondary' }} />
-              {oneDatabase ? (
-                <Box sx={{ typography: 'body2', fontFamily: 'monospace', color: 'text.secondary', overflowWrap: 'anywhere' }}>{database}</Box>
-              ) : (
-                <Button {...chip} aria-label={`All databases, from ${database}`} onClick={picker.backToDatabases}>
-                  <Box component="span" sx={{ fontFamily: 'monospace' }}>
-                    {database}
-                  </Box>
-                </Button>
-              )}
-            </Box>
-            {!isPhone && (
-              <Typography variant="body2" color="text.secondary">
-                {oneDatabase ? 'Tap the source to change it' : 'Tap either to change it'}
-              </Typography>
+        <Box role="group" aria-label="Where you are" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: { xs: 0.5, sm: 1 }, mb: 1 }}>
+          <Button {...chip} aria-label={`All sources, from ${picker.nameOf(connectionId)}`} onClick={picker.backToSources}>
+            {picker.nameOf(connectionId)}
+          </Button>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1 }, minWidth: 0 }}>
+            <ThenIcon aria-hidden fontSize="small" sx={{ color: 'text.secondary' }} />
+            {oneDatabase ? (
+              <Box sx={{ typography: 'body2', fontFamily: 'monospace', color: 'text.secondary', overflowWrap: 'anywhere' }}>{database}</Box>
+            ) : (
+              <Button {...chip} aria-label={`All databases, from ${database}`} onClick={picker.backToDatabases}>
+                <Box component="span" sx={{ fontFamily: 'monospace' }}>
+                  {database}
+                </Box>
+              </Button>
             )}
           </Box>
-        </ScreenTop>
+          {!isPhone && (
+            <Typography variant="body2" color="text.secondary">
+              {oneDatabase ? 'Tap the source to change it' : 'Tap either to change it'}
+            </Typography>
+          )}
+        </Box>
         <ScreenHeading title="Choose tables" />
       </Box>
       <TableSearchField label="Search tables in this database" value={picker.typed} onChange={picker.setTyped} />
@@ -169,9 +166,9 @@ export function TablesScreen({ picker, connectionId, database, onCancel }: Table
             Show {n(Math.min(SCHEMAS, schemas.length - schemaLimit))} more of {n(schemas.length)} schemas
           </Button>
         )}
-        {found && found.data.total > CATALOG_PAGE_SIZE && found.data.items.length > 0 && (
+        {found && (found.data.total === null || found.data.total > CATALOG_PAGE_SIZE) && found.data.items.length > 0 && (
           <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <TablePager page={found.data.page} pageSize={CATALOG_PAGE_SIZE} total={found.data.total} shown={found.data.items.length} onPage={turnTo} />
+            <TablePager page={found.data.page} pageSize={CATALOG_PAGE_SIZE} total={found.data.total} hasMore={found.data.hasMore} shown={found.data.items.length} onPage={turnTo} />
           </Box>
         )}
       </Stack>

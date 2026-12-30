@@ -1,0 +1,271 @@
+{
+  "dialect": "snowflake",
+  "defaults": {
+    "defaultDatabase": "SHOPDB",
+    "defaultSchema": "SALES"
+  },
+  "vocabulary": {
+    "maxValuesPerField": 1000,
+    "tables": [
+      {
+        "sourceKey": "shop",
+        "database": "SHOPDB",
+        "schema": "SALES",
+        "name": "ORDERS",
+        "columns": [
+          {
+            "name": "ORDER_ID",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "CUSTOMER_ID",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "STATUS",
+            "isText": true,
+            "distinctCount": 5
+          },
+          {
+            "name": "CHANNEL",
+            "isText": true,
+            "distinctCount": 3
+          },
+          {
+            "name": "ORDER_DATE",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "ORDER_NO",
+            "isText": true,
+            "distinctCount": 50000
+          },
+          {
+            "name": "AMOUNT",
+            "isText": false,
+            "distinctCount": null
+          }
+        ]
+      },
+      {
+        "sourceKey": "shop",
+        "database": "SHOPDB",
+        "schema": "SALES",
+        "name": "ORDER_LINES",
+        "columns": [
+          {
+            "name": "ORDER_ID",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "LINE_NO",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "PRODUCT_ID",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "QUANTITY",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "UNIT_PRICE",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "DISCOUNT",
+            "isText": false,
+            "distinctCount": null
+          }
+        ]
+      },
+      {
+        "sourceKey": "shop",
+        "database": "SHOPDB",
+        "schema": "SALES",
+        "name": "CUSTOMERS",
+        "columns": [
+          {
+            "name": "CUSTOMER_ID",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "REGION",
+            "isText": true,
+            "distinctCount": 8
+          },
+          {
+            "name": "SEGMENT",
+            "isText": true,
+            "distinctCount": 4
+          },
+          {
+            "name": "EMAIL",
+            "isText": true,
+            "distinctCount": 900
+          },
+          {
+            "name": "FULL_NAME",
+            "isText": true,
+            "distinctCount": 900
+          }
+        ]
+      },
+      {
+        "sourceKey": "shop",
+        "database": "SHOPDB",
+        "schema": "SALES",
+        "name": "PRODUCTS",
+        "columns": [
+          {
+            "name": "PRODUCT_ID",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "CATEGORY",
+            "isText": true,
+            "distinctCount": 12
+          },
+          {
+            "name": "LIST_PRICE",
+            "isText": false,
+            "distinctCount": null
+          }
+        ]
+      },
+      {
+        "sourceKey": "shop",
+        "database": "SHOPDB",
+        "schema": "SALES",
+        "name": "SHIPMENTS",
+        "columns": [
+          {
+            "name": "ORDER_ID",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "LINE_NO",
+            "isText": false,
+            "distinctCount": null
+          },
+          {
+            "name": "CARRIER",
+            "isText": true,
+            "distinctCount": 6
+          }
+        ]
+      }
+    ]
+  },
+  "statements": [
+    {
+      "id": "cte_chain_unquoted_lower_case",
+      "sql": "with paid as (select order_id, customer_id, amount from shopdb.sales.orders where status = 'paid'),\nbig as (select * from paid where amount > 1000)\nselect c.segment, sum(b.amount) as big_paid_sales\nfrom big b join sales.customers c on c.customer_id = b.customer_id\ngroup by all",
+      "claims": [
+        "table_use SALES.CUSTOMERS",
+        "table_use SALES.ORDERS",
+        "join SALES.CUSTOMERS(CUSTOMER_ID) = SALES.ORDERS(CUSTOMER_ID)",
+        "filter SALES.ORDERS.STATUS = 'paid'",
+        "filter SALES.ORDERS.AMOUNT > ?",
+        "expression big_paid_sales: SUM(ORDERS.AMOUNT) over SALES.ORDERS(AMOUNT) where SALES.ORDERS.AMOUNT > ?; SALES.ORDERS.STATUS = 'paid'"
+      ]
+    },
+    {
+      "id": "derived_table",
+      "sql": "SELECT p.CATEGORY, t.UNITS FROM (SELECT PRODUCT_ID, SUM(QUANTITY) AS UNITS FROM ORDER_LINES GROUP BY PRODUCT_ID) t JOIN PRODUCTS p ON p.PRODUCT_ID = t.PRODUCT_ID",
+      "claims": [
+        "table_use SALES.ORDER_LINES",
+        "table_use SALES.PRODUCTS",
+        "join SALES.ORDER_LINES(PRODUCT_ID) = SALES.PRODUCTS(PRODUCT_ID)",
+        "grouping SALES.ORDER_LINES.PRODUCT_ID",
+        "expression UNITS: SUM(ORDER_LINES.QUANTITY) over SALES.ORDER_LINES(QUANTITY)"
+      ]
+    },
+    {
+      "id": "join_in_where",
+      "sql": "SELECT O.ORDER_ID FROM \"SHOPDB\".\"SALES\".\"ORDERS\" O, \"SHOPDB\".\"SALES\".\"CUSTOMERS\" C WHERE O.CUSTOMER_ID = C.CUSTOMER_ID AND C.REGION ILIKE 'nor%'",
+      "claims": [
+        "table_use SALES.CUSTOMERS",
+        "table_use SALES.ORDERS",
+        "join SALES.CUSTOMERS(CUSTOMER_ID) = SALES.ORDERS(CUSTOMER_ID)",
+        "filter SALES.CUSTOMERS.REGION ILIKE ?"
+      ]
+    },
+    {
+      "id": "or_join_gives_no_join",
+      "sql": "SELECT o.order_id FROM orders o JOIN customers c ON o.customer_id = c.customer_id OR o.order_id = c.customer_id",
+      "claims": [
+        "table_use SALES.CUSTOMERS",
+        "table_use SALES.ORDERS"
+      ]
+    },
+    {
+      "id": "self_join",
+      "sql": "SELECT a.order_id FROM orders a JOIN orders b ON a.customer_id = b.customer_id",
+      "claims": [
+        "table_use SALES.ORDERS"
+      ]
+    },
+    {
+      "id": "window_and_qualify",
+      "sql": "SELECT order_id, SUM(amount) OVER (PARTITION BY customer_id) AS total FROM orders QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date DESC) = 1",
+      "claims": [
+        "table_use SALES.ORDERS"
+      ]
+    },
+    {
+      "id": "personal_value",
+      "sql": "SELECT segment, COUNT(*) AS n FROM customers WHERE email IN ('luis.perez@example.com') AND region = 'North' GROUP BY segment",
+      "claims": [
+        "table_use SALES.CUSTOMERS",
+        "filter SALES.CUSTOMERS.EMAIL IN (?)",
+        "filter SALES.CUSTOMERS.REGION = 'North'",
+        "grouping SALES.CUSTOMERS.SEGMENT",
+        "expression n: COUNT(*) over SALES.CUSTOMERS() where SALES.CUSTOMERS.EMAIL IN (?); SALES.CUSTOMERS.REGION = 'North'"
+      ]
+    },
+    {
+      "id": "create_view",
+      "sql": "create or replace secure view SALES.V(CHANNEL, BUYERS) as select channel, count(distinct customer_id) from orders where status != 'TEST' group by channel;",
+      "claims": [
+        "table_use SALES.ORDERS",
+        "filter SALES.ORDERS.STATUS <> 'TEST'",
+        "grouping SALES.ORDERS.CHANNEL"
+      ]
+    },
+    {
+      "id": "semi_structured_path",
+      "sql": "SELECT o.status:code FROM orders o WHERE o.status:code = 'x'",
+      "claims": [
+        "table_use SALES.ORDERS"
+      ]
+    },
+    {
+      "id": "no_known_table",
+      "sql": "SELECT * FROM INFORMATION_SCHEMA.TABLES",
+      "failure": "no_known_table"
+    },
+    {
+      "id": "merge",
+      "sql": "MERGE INTO orders USING customers ON 1 = 1 WHEN MATCHED THEN DELETE",
+      "failure": "not_a_query"
+    },
+    {
+      "id": "unreadable",
+      "sql": "SELECT ((( FROM",
+      "failure": "parse_failed"
+    }
+  ]
+}

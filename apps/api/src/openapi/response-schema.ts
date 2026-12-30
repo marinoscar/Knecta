@@ -61,6 +61,20 @@ export const pageOf = <S extends ZodTypeAny>(item: S) => ({
   totalPages: z.number(),
 });
 
+/**
+ * The fields of a paged search whose end may not have been read (#1342): those
+ * of `pageOf`, with `total` and `totalPages` null while the number of matches
+ * is not known, and `hasMore` to go on without it. Only for a search that a
+ * data source runs; a list of Knecta's own rows is counted and uses `pageOf`.
+ */
+export const searchPageOf = <S extends ZodTypeAny>(item: S) => ({
+  ...pageOf(item),
+  total: z.number().nullable().describe('Null when the search was not read to its end.'),
+  totalIsExact: z.boolean().describe('False when `total` is null, or counts only what could be read.'),
+  totalPages: z.number().nullable().describe('Null when `total` is.'),
+  hasMore: z.boolean().describe('There is a page after this one.'),
+});
+
 /** The OpenAPI 3.0 schema of a response schema, with references to the named ones. */
 export function describeResponse(schema: ZodTypeAny): SchemaObject {
   const described = describeSent(schema);

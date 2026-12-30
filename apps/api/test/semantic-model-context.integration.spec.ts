@@ -51,7 +51,7 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
     await store.semanticModel.create({
       data: { id: MODEL_ID, name: 'shop', connectionId: 'c0a80101-0000-4000-8000-000000000001', databaseName: 'db', model: doc, modelVersion: 1 },
     });
-    for (const t of ['semanticModel', 'semanticModelContextPart', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
+    for (const t of ['semanticModel', 'semanticModelContextPart', 'semanticModelContextSection', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
       for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {
         if (context.prismaMock[t][op] && store[t][op]) {
           const impl = store[t][op];
@@ -97,6 +97,7 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
     const res = await request(server()).get(url).set(authHeader(user.accessToken)).expect(200);
     expect(res.body.data).toEqual({
       semanticModelId: MODEL_ID, context: null, parts: [], length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1,
+      limits: { maxPdfMb: 50, maxPages: 1000, maxFiles: 50 },
     });
     await request(server())
       .get('/api/semantic-models/00000000-0000-4000-8000-000000000000/context')

@@ -4,6 +4,7 @@ import { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { RelationshipCandidate, OverlapEvidence, candidateEnds } from '../types/relationship-candidate';
 import { SourceScope, TableKeys } from '../../sources/dataset-source';
 import { generateFKCandidates } from '../utils/naming-heuristics';
+import { provenUniqueCandidates } from '../utils/proven-unique-candidates';
 import { SourceReads } from '../utils/source-reads';
 import { connectionOfDataset } from '../../sources/run-sources';
 import { Logger } from '@nestjs/common';
@@ -228,10 +229,15 @@ export function createDiscoverRelationshipsNode(
     const namingCandidates = generateFKCandidates(state.datasets, state.foreignKeys);
     logger.log(`Found ${namingCandidates.length} naming-based candidates`);
 
-    // 1c. Deduplicate
-    const dedupedCandidates = deduplicateCandidates(explicitCandidates, namingCandidates, keys);
+    // 1c. #1345: onto columns proven unique, for tables that declare no key
+    const provenCandidates = provenUniqueCandidates(state.datasets, state.tableProfiles ?? []);
+    logger.log(`Found ${provenCandidates.length} candidates onto proven unique columns`);
 
-    // 1d. SMQ.7: drop type-only fallback candidates unless the target is a declared unique key
+    // 1d. Deduplicate: what a constraint or the name rules found stays as it is
+    const named = deduplicateCandidates(explicitCandidates, namingCandidates, keys);
+    const dedupedCandidates = deduplicateCandidates(named, provenCandidates, keys);
+
+    // 1e. SMQ.7: drop type-only fallback candidates unless the target is a declared unique key
     const allCandidates = proveRelationships
       ? dedupedCandidates.filter((c) => !c.typeOnly || targetDeclaredUnique(c, state))
       : dedupedCandidates;
@@ -240,14 +246,19 @@ export function createDiscoverRelationshipsNode(
 
     emitProgress({
       type: 'text',
-      content: `Found ${explicitCandidates.length} explicit FK constraints and ${namingCandidates.length} naming-based candidates`,
+      content: `Found ${explicitCandidates.length} explicit FK constraints, ${namingCandidates.length} naming-based candidates and ${provenCandidates.length} onto proven unique columns`,
     });
 
     if (proveRelationships) {
       // SMQ.7: every candidate goes on; the model picks among them and
       // prove_relationships checks what it keeps against the whole table.
       const candidates = allCandidates.map(confidenceFromSource);
-      const junctionTables = detectJunctionTables(candidates, state);
+      // #1345: a table that others refer to is no bridge because it also refers to two small lookups
+      const referredTo = new Set(candidates.map((c) => keys.of(candidateEnds(c)[1])));
+      const junctionTables = detectJunctionTables(
+        candidates.filter((c) => c.source !== 'proven_unique_column' || !referredTo.has(keys.of(candidateEnds(c)[0]))),
+        state,
+      );
       emitProgress({
         type: 'text',
         content: `Relationship candidates: ${candidates.length}${junctionTables.length > 0 ? ` (${junctionTables.length} junction tables)` : ''}`,

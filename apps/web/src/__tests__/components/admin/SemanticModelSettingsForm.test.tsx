@@ -47,6 +47,45 @@ describe('SemanticModelSettingsForm', () => {
     expect(screen.getByLabelText('Most domains per model')).toHaveValue(12);
   });
 
+  it('has the random-row switch on unless it was turned off, and saves only it (#1345)', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const random = screen.getByLabelText('Profile random rows');
+    expect(random).toBeChecked();
+    await user.click(random);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ profiling: { randomSample: false } }));
+  });
+
+  it('shows the random-row switch off when it is stored off (#1345)', () => {
+    renderForm({ profiling: { randomSample: false } } as never);
+    expect(screen.getByLabelText('Profile random rows')).not.toBeChecked();
+  });
+
+  it('has both evidence switches on by default, and saves only what changed (#1347)', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const learn = screen.getByLabelText('Learn from existing SQL');
+    const views = screen.getByLabelText('Read view definitions');
+    expect(learn).toBeChecked();
+    expect(views).toBeChecked();
+    await user.click(views);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ evidence: { views: { enabled: false } } }));
+    await user.click(views);
+    await user.click(learn);
+    expect(views).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ evidence: { enabled: false } }));
+  });
+
+  it('shows the stored evidence switches (#1347)', () => {
+    renderForm({ evidence: { enabled: true, views: { enabled: false } } });
+    expect(screen.getByLabelText('Learn from existing SQL')).toBeChecked();
+    expect(screen.getByLabelText('Read view definitions')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+  });
+
   it('saves the switch and the number', async () => {
     const user = userEvent.setup();
     renderForm();
@@ -405,5 +444,48 @@ describe('SemanticModelSettingsForm: datasets from a query (#672)', () => {
   it('has no query card where the page gives no way to save it', () => {
     render(<SemanticModelSettingsForm domains={undefined} onSave={onSave} />, { wrapperOptions: { user: mockAdminUser } });
     expect(screen.queryByText('Datasets from a query')).not.toBeInTheDocument();
+  });
+});
+
+describe('SemanticModelSettingsForm, context files (#1337)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (contextFiles?: React.ComponentProps<typeof SemanticModelSettingsForm>['contextFiles']) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} contextFiles={contextFiles} onSave={onSave} />, { wrapperOptions: { user: mockAdminUser } });
+  const pdfMb = () => screen.getByLabelText('Largest PDF (MB)');
+  const pages = () => screen.getByLabelText('Most pages of a PDF');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+
+  it('shows the defaults when the API returns none', () => {
+    renderForm();
+    expect(pdfMb()).toHaveValue(50);
+    expect(pages()).toHaveValue(1000);
+  });
+
+  it.each([
+    ['maxPdfMb', pdfMb, '20', { maxPdfMb: 20 }],
+    ['maxPages', pages, '300', { maxPages: 300 }],
+  ])('saves only %s when only it changed', async (_key, field, value, files) => {
+    const user = userEvent.setup();
+    renderForm({ maxPdfMb: 30, maxPages: 500 });
+    await user.clear(field());
+    await user.type(field(), value);
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ context: { files } }));
+  });
+
+  it.each([
+    ['maxPdfMb', pdfMb, '51', 'A whole number from 1 to 50'],
+    ['maxPages', pages, '9', 'A whole number from 10 to 5000'],
+  ])('refuses %s out of range', async (_key, field, value, message) => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.clear(field());
+    await user.type(field(), value);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(save()).toBeDisabled();
   });
 });

@@ -6,7 +6,11 @@ import {
   ConnectionTestResult,
   DatabaseInfo,
   SchemaInfo,
+  SchemaTableCounts,
+  ViewDefinitionsResult,
   TableInfo,
+  TableSearch,
+  TableSearchResult,
   TableColumn,
   ColumnInfo,
   ForeignKeyInfo,
@@ -102,7 +106,50 @@ function commentOf(row: Record<string, unknown>): { comment?: string } {
   return typeof comment === 'string' && comment.trim() !== '' ? { comment } : {};
 }
 
+/** Most rows a SHOW command gives; it leaves out the rest, whatever the filter. */
+const SNOWFLAKE_SHOW_LIMIT = 10_000;
+
+/** Databases and schemas whose name matches a search that are listed one by one; more are found in one listing of everything. */
+const MAX_LISTED_PLACES = 10;
+
+/** Snowflake's own database, which no listing offers. */
+const SNOWFLAKE_DATABASE = 'SNOWFLAKE';
+
+const holds = (name: string, text: string) => name.toLowerCase().includes(text.toLowerCase());
+
+/**
+ * A LIKE pattern of a SHOW command, as a literal. SHOW takes no bind and no
+ * ESCAPE clause, so every character that means something to the literal or the
+ * pattern becomes `_`, which stands for any one character: the command finds
+ * all that is asked for and some more, and the caller compares the names
+ * again. Nothing a person types can end the literal.
+ */
+function showPattern(text: string, anywhere: boolean): string {
+  const plain = text.replace(/[\\'%\p{Cc}]/gu, '_');
+  return anywhere ? `'%${plain}%'` : `'${plain}'`;
+}
+
+/** The order of `TableSearchResult`. */
+function bySearchOrder(a: TableInfo, b: TableInfo): number {
+  const compare = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+  return (
+    compare(a.name.toLowerCase(), b.name.toLowerCase()) ||
+    compare(a.name, b.name) ||
+    compare(a.database, b.database) ||
+    compare(a.schema, b.schema)
+  );
+}
+
+/** Whether a statement failed because the session has no warehouse to run it on. */
+function isWithoutWarehouse(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return Number(code) === 606 || /no active warehouse/i.test(String(message ?? ''));
+}
+
 export class SnowflakeDriver implements DiscoveryDriver {
+  // SHOW commands and qualified INFORMATION_SCHEMA views read any database, whatever that of the session
+  readonly catalogReach = 'account';
+
   // ==========================================
   // Private helpers
   // ==========================================
@@ -237,6 +284,24 @@ export class SnowflakeDriver implements DiscoveryDriver {
     });
   }
 
+  /**
+   * Runs catalog statements of this class, whose text no caller gives, on the
+   * session of the pool or on a connection of their own.
+   */
+  private async onConnection<T>(
+    session: WarehouseSession | undefined,
+    open: () => Promise<SnowflakeConnection>,
+    work: (connection: SnowflakeConnection) => Promise<T>,
+  ): Promise<T> {
+    if (session instanceof SnowflakeSession) return work(session.catalogConnection);
+    const connection = await open();
+    try {
+      return await work(connection);
+    } finally {
+      this.destroyConnection(connection);
+    }
+  }
+
   private destroyConnection(connection: SnowflakeConnection): void {
     budgetStops.get(connection)?.();
     try {
@@ -316,39 +381,32 @@ export class SnowflakeDriver implements DiscoveryDriver {
   // Discovery methods
   // ==========================================
 
-  async listDatabases(params: ConnectionParams): Promise<DatabaseInfo[]> {
-    const connection = await this.createConnection(params);
-    try {
+  async listDatabases(params: ConnectionParams, session?: WarehouseSession): Promise<DatabaseInfo[]> {
+    return this.onConnection(session, () => this.createConnection(params), async (connection) => {
       const { rows } = await this.exec(connection, 'SHOW DATABASES');
       // SHOW DATABASES returns rows with lowercase 'name' property
       return rows
-        .filter((row) => row['name'] !== 'SNOWFLAKE')
+        .filter((row) => row['name'] !== SNOWFLAKE_DATABASE)
         .map((row) => ({ name: row['name'] as string }));
-    } finally {
-      this.destroyConnection(connection);
-    }
+    });
   }
 
-  async listSchemas(params: ConnectionParams, database: string): Promise<SchemaInfo[]> {
+  async listSchemas(params: ConnectionParams, database: string, session?: WarehouseSession): Promise<SchemaInfo[]> {
     const target = quoteIdentifier(database, { database });
 
-    const connection = await this.createConnection(params, database);
-    try {
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
       const { rows } = await this.exec(connection, `SHOW SCHEMAS IN DATABASE ${target}`);
       // SHOW SCHEMAS returns rows with lowercase 'name' property
       return rows
         .filter((row) => row['name'] !== 'INFORMATION_SCHEMA')
         .map((row) => ({ name: row['name'] as string, database }));
-    } finally {
-      this.destroyConnection(connection);
-    }
+    });
   }
 
-  async listTables(params: ConnectionParams, database: string, schema: string): Promise<TableInfo[]> {
+  async listTables(params: ConnectionParams, database: string, schema: string, session?: WarehouseSession): Promise<TableInfo[]> {
     const target = quoteAddress({ database, schema });
 
-    const connection = await this.createConnection(params, database);
-    try {
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
       // SHOW is used instead of INFORMATION_SCHEMA.TABLES: it needs no running
       // warehouse, does not depend on the session's current database (the
       // schema is fully qualified), and lists every kind of table and view
@@ -378,9 +436,189 @@ export class SnowflakeDriver implements DiscoveryDriver {
       // Plain comparison, not locale-aware. The sort is stable, so a table
       // comes before a view of the same name.
       return [...tables, ...views].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    } finally {
-      this.destroyConnection(connection);
+    });
+  }
+
+  /**
+   * Finds tables and views in the account or in one database with SHOW
+   * commands, which read metadata and need no running warehouse (#1342).
+   *
+   * NOT VERIFIED on a real account: written from Snowflake's documentation. The
+   * caller falls back to the listing when a statement here is refused.
+   *
+   * LIKE compares the object's own name only, so the schemas and databases
+   * whose name holds the text are looked up first and listed whole.
+   *
+   * All matches are read at once, up to the 10,000 rows of each SHOW command,
+   * and `next` is null. `LIMIT n FROM 'name'` is not used to go on: it starts
+   * after a name, the same name can be in many schemas, and the documentation
+   * does not say how rows of several schemas are ordered then, so a page could
+   * skip a table without a sign. A command that gives 10,000 rows has left some
+   * out, and that is `truncated`.
+   *
+   * A table's rows and comment are in the long form of SHOW TABLES. Views are
+   * read in the short one, without a comment: the long one holds their SQL.
+   */
+  async searchTables(params: ConnectionParams, search: TableSearch, session?: WarehouseSession): Promise<TableSearchResult> {
+    const { q, database, schema: asked, types = ['TABLE', 'VIEW'] } = search;
+    const everywhere = database === undefined ? 'ACCOUNT' : `DATABASE ${quoteIdentifier(database, { database })}`;
+
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
+      let truncated = false;
+      const show = async (what: string, like: string | undefined, scope?: string) => {
+        const text = `SHOW ${what}${like ? ` LIKE ${like}` : ''}${scope ? ` IN ${scope}` : ''} LIMIT ${SNOWFLAKE_SHOW_LIMIT}`;
+        const { rows } = await this.exec(connection, text);
+        if (rows.length >= SNOWFLAKE_SHOW_LIMIT) truncated = true;
+        return rows;
+      };
+      const showSchemas = async (like: string) =>
+        (await show('TERSE SCHEMAS', like, everywhere))
+          .map((row) => ({ database: (row['database_name'] as string | null | undefined) ?? database ?? '', schema: row['name'] as string }))
+          .filter((s) => s.schema !== 'INFORMATION_SCHEMA' && (database !== undefined || s.database !== SNOWFLAKE_DATABASE));
+
+      /** What is listed whole or searched, as the end of the SHOW command. */
+      const reads: { scope: string; like?: string }[] = [];
+      const like = q ? showPattern(q, true) : undefined;
+      let named: Set<string> | undefined;
+      const key = (at: { database: string; schema: string }) => JSON.stringify([at.database, at.schema]);
+
+      if (asked !== undefined) {
+        const alike = (await showSchemas(showPattern(asked, false))).filter((s) => s.schema.toLowerCase() === asked.toLowerCase());
+        // In each database the schema of exactly this name, else the one equal without letter case
+        const places = alike.filter((s) => s.schema === asked || !alike.some((o) => o.database === s.database && o.schema === asked));
+        named = new Set(places.map(key));
+        const whole = (at: { database: string }) => !q || (database === undefined && holds(at.database, q));
+        if (places.length <= MAX_LISTED_PLACES) {
+          for (const at of places) reads.push({ scope: `SCHEMA ${quoteAddress(at)}`, like: whole(at) ? undefined : like });
+        } else {
+          if (q) reads.push({ scope: everywhere, like });
+          if (places.some(whole)) reads.push({ scope: everywhere });
+        }
+      } else {
+        reads.push({ scope: everywhere, like });
+        if (q && like) {
+          const databases =
+            database !== undefined
+              ? []
+              : (await show('TERSE DATABASES', like)).map((row) => row['name'] as string).filter((n) => n !== SNOWFLAKE_DATABASE && holds(n, q));
+          const schemas = (await showSchemas(like)).filter((s) => holds(s.schema, q) && !databases.includes(s.database));
+          const scopes = [
+            ...databases.map((d) => `DATABASE ${quoteIdentifier(d, { database: d })}`),
+            ...schemas.map((s) => `SCHEMA ${quoteAddress(s)}`),
+          ];
+          reads.push(...(scopes.length <= MAX_LISTED_PLACES ? scopes : [everywhere]).map((scope) => ({ scope })));
+        }
+      }
+
+      // One entry per table: a place read whole also holds what the search found in it
+      const found = new Map<string, TableInfo>();
+      const add = (row: Record<string, unknown>, type: TableInfo['type'], details: Partial<TableInfo>) => {
+        const at = { database: row['database_name'] as string, schema: row['schema_name'] as string, name: row['name'] as string };
+        if (at.schema === 'INFORMATION_SCHEMA' || (database === undefined && at.database === SNOWFLAKE_DATABASE)) return;
+        if (named && !named.has(key(at))) return;
+        // Again here: `_` in the pattern matched any character
+        if (q && !holds(at.name, q) && !(asked === undefined && holds(at.schema, q)) && !(database === undefined && holds(at.database, q))) return;
+        const id = JSON.stringify([at.database, at.schema, at.name]);
+        if (!found.has(id)) found.set(id, { ...at, type, ...details });
+      };
+      for (const { scope, like: pattern } of reads) {
+        if (types.includes('TABLE')) {
+          for (const row of await show('TABLES', pattern, scope)) {
+            add(row, 'TABLE', { ...(row['rows'] != null ? { rowCountEstimate: Number(row['rows']) } : {}), ...commentOf(row) });
+          }
+        }
+        if (types.includes('VIEW')) {
+          for (const row of await show('TERSE VIEWS', pattern, scope)) add(row, 'VIEW', {});
+        }
+      }
+      return {
+        items: [...found.values()].sort(bySearchOrder),
+        next: null,
+        ...(truncated ? { truncated: 'too_many_matches' as const } : { total: found.size }),
+      };
+    });
+  }
+
+  /**
+   * The tables and views of each schema of a database (#1342). Two SHOW
+   * commands, which need no running warehouse, count up to 10,000 of each; a
+   * larger database is counted in INFORMATION_SCHEMA, which needs one.
+   * NOT VERIFIED on a real account, as `searchTables`.
+   */
+  async countTables(params: ConnectionParams, database: string, session?: WarehouseSession): Promise<SchemaTableCounts> {
+    const target = quoteIdentifier(database, { database });
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
+      const counts = new Map<string, number>();
+      for (const what of ['TABLES', 'VIEWS']) {
+        const { rows } = await this.exec(connection, `SHOW TERSE ${what} IN DATABASE ${target} LIMIT ${SNOWFLAKE_SHOW_LIMIT}`);
+        if (rows.length >= SNOWFLAKE_SHOW_LIMIT) return this.countInInformationSchema(connection, target);
+        for (const row of rows) {
+          const schema = row['schema_name'] as string;
+          if (schema !== 'INFORMATION_SCHEMA') counts.set(schema, (counts.get(schema) ?? 0) + 1);
+        }
+      }
+      return { schemas: [...counts].map(([schema, tables]) => ({ schema, tables })) };
+    });
+  }
+
+  private async countInInformationSchema(connection: SnowflakeConnection, database: string): Promise<SchemaTableCounts> {
+    try {
+      const { rows } = await this.exec(
+        connection,
+        `SELECT t.TABLE_SCHEMA AS "schema", COUNT(*) AS "tables"
+         FROM ${database}.INFORMATION_SCHEMA.TABLES t
+         WHERE t.TABLE_SCHEMA <> 'INFORMATION_SCHEMA'
+         GROUP BY t.TABLE_SCHEMA`,
+      );
+      return { schemas: rows.map((row) => ({ schema: row['schema'] as string, tables: Number(row['tables']) })) };
+    } catch (error) {
+      if (isWithoutWarehouse(error)) return { schemas: null, reason: 'no_warehouse' };
+      throw error;
     }
+  }
+
+  /**
+   * The views of some schemas with their `CREATE VIEW` statement (#1347), from
+   * INFORMATION_SCHEMA, which needs a running warehouse. It leaves the
+   * statement of a view out for a role that does not own it.
+   * NOT VERIFIED on a real account, as `searchTables`.
+   */
+  async listViewDefinitions(
+    params: ConnectionParams,
+    database: string,
+    schemas: readonly string[],
+    limit: number,
+    session?: WarehouseSession,
+  ): Promise<ViewDefinitionsResult> {
+    if (schemas.length === 0) return { views: [], unreadable: 0, leftOut: 0 };
+    const from = `FROM ${quoteIdentifier(database, { database })}.INFORMATION_SCHEMA.VIEWS v WHERE v.TABLE_SCHEMA IN (${schemas.map(() => '?').join(', ')})`;
+    const hidden = `(v.VIEW_DEFINITION IS NULL OR v.VIEW_DEFINITION = '')`;
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
+      try {
+        const { rows: counts } = await this.exec(connection, `SELECT COUNT(*) AS "total", COUNT_IF(${hidden}) AS "unreadable" ${from}`, [...schemas]);
+        const unreadable = Number(counts[0]?.['unreadable'] ?? 0);
+        const readable = Number(counts[0]?.['total'] ?? 0) - unreadable;
+        const { rows } =
+          readable > 0 && limit > 0
+            ? await this.exec(
+                connection,
+                `SELECT v.TABLE_SCHEMA AS "schema", v.TABLE_NAME AS "name", v.VIEW_DEFINITION AS "definition"
+                 ${from} AND NOT ${hidden}
+                 ORDER BY v.TABLE_SCHEMA, v.TABLE_NAME
+                 LIMIT ${Math.trunc(limit)}`,
+                [...schemas],
+              )
+            : { rows: [] };
+        return {
+          views: rows.map((row) => ({ schema: row['schema'] as string, name: row['name'] as string, definition: row['definition'] as string })),
+          unreadable,
+          leftOut: Math.max(0, readable - rows.length),
+        };
+      } catch (error) {
+        if (isWithoutWarehouse(error)) return { views: null, reason: 'no_warehouse' };
+        throw error;
+      }
+    });
   }
 
   async listColumns(
@@ -388,18 +626,19 @@ export class SnowflakeDriver implements DiscoveryDriver {
     database: string,
     schema: string,
     table: string,
+    session?: WarehouseSession,
   ): Promise<ColumnInfo[]> {
     const from = quoteAddress({ database, schema, table });
+    const catalog = quoteIdentifier(database, { database });
 
-    const connection = await this.createConnection(params, database);
-    try {
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
       // Fetch column metadata from INFORMATION_SCHEMA
       const { rows: colRows } = await this.exec(
         connection,
         `SELECT c.COLUMN_NAME, c.DATA_TYPE, c.DATA_TYPE AS NATIVE_TYPE,
                 c.IS_NULLABLE, c.COLUMN_DEFAULT, c.CHARACTER_MAXIMUM_LENGTH,
                 c.NUMERIC_PRECISION, c.NUMERIC_SCALE, c.COMMENT
-         FROM INFORMATION_SCHEMA.COLUMNS c
+         FROM ${catalog}.INFORMATION_SCHEMA.COLUMNS c
          WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME = ?
          ORDER BY c.ORDINAL_POSITION`,
         [schema, table],
@@ -437,9 +676,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
           comment: row['COMMENT'] as string | undefined,
         };
       });
-    } finally {
-      this.destroyConnection(connection);
-    }
+    });
   }
 
   /**
@@ -451,17 +688,18 @@ export class SnowflakeDriver implements DiscoveryDriver {
     database: string,
     schema: string,
     tables: readonly string[],
+    session?: WarehouseSession,
   ): Promise<TableColumn[]> {
     if (tables.length === 0) return [];
     // Refuses a name that cannot be quoted before anything connects
     quoteAddress({ database, schema });
+    const catalog = quoteIdentifier(database, { database });
 
-    const connection = await this.createConnection(params, database);
-    try {
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
       const { rows } = await this.exec(
         connection,
         `SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE
-         FROM INFORMATION_SCHEMA.COLUMNS c
+         FROM ${catalog}.INFORMATION_SCHEMA.COLUMNS c
          WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME IN (${tables.map(() => '?').join(', ')})
          ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`,
         [schema, ...tables],
@@ -471,20 +709,18 @@ export class SnowflakeDriver implements DiscoveryDriver {
         name: row['COLUMN_NAME'] as string,
         dataType: row['DATA_TYPE'] as string,
       }));
-    } finally {
-      this.destroyConnection(connection);
-    }
+    });
   }
 
   async listForeignKeys(
     params: ConnectionParams,
     database: string,
     schema: string,
+    session?: WarehouseSession,
   ): Promise<ForeignKeyInfo[]> {
     const target = quoteAddress({ database, schema });
 
-    const connection = await this.createConnection(params, database);
-    try {
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
       const { rows } = await this.exec(
         connection,
         `SHOW IMPORTED KEYS IN SCHEMA ${target}`,
@@ -512,9 +748,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
       }
 
       return Array.from(grouped.values());
-    } finally {
-      this.destroyConnection(connection);
-    }
+    });
   }
 
   async getSampleData(
@@ -740,6 +974,11 @@ export class SnowflakeSession implements WarehouseSession {
     private readonly connection: SnowflakeConnection,
     private readonly timeoutSeconds: number = SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS,
   ) {}
+
+  /** For the catalog statements of `SnowflakeDriver` only; agent SQL goes through `query`. */
+  get catalogConnection(): SnowflakeConnection {
+    return this.connection;
+  }
 
   async setUp(): Promise<void> {
     await this.run(`ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${this.timeoutSeconds}`);

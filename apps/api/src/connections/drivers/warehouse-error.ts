@@ -28,6 +28,22 @@ export interface WarehouseFailure {
   engineCode?: string;
 }
 
+/** The SQL warehouse of the connection does not run, so no statement can: it says nothing about the catalog. */
+export class NoWarehouseError extends Error {
+  constructor(message = 'The SQL warehouse of the connection is not running') {
+    super(message);
+    this.name = 'NoWarehouseError';
+  }
+}
+
+/** The workspace, or the catalog asked for, is not in Unity Catalog, the only catalog Knecta reads in Databricks. */
+export class UnityCatalogRequiredError extends Error {
+  constructor() {
+    super('Unity Catalog is needed to list the tables of a Databricks connection');
+    this.name = 'UnityCatalogRequiredError';
+  }
+}
+
 const NETWORK_CODE = /^(?:ECONN\w*|EPIPE|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|ETIMEDOUT|ESOCKET\w*|ERR_(?:SSL|TLS)_\w+)$/;
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 const ENGINE_NUMBER = /^\d{1,6}$/;
@@ -78,6 +94,8 @@ export function classifyThrownDryRunError(error: unknown): WarehouseFailure {
 
 export function classifyWarehouseError(error: unknown): WarehouseFailure {
   if (isReadOnlyViolation(error)) return { class: 'read_only' };
+  if (error instanceof NoWarehouseError) return { class: 'unavailable' };
+  if (error instanceof UnityCatalogRequiredError) return { class: 'unsupported' };
   const raw = (error as { code?: unknown } | null | undefined)?.code;
   const code = typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '';
   // Before the message: a refused connection to a name with two addresses has an empty one

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { ItemAccessSchema } from '../access/access.responses';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
+import { DOCUMENT_READ_CODES } from '../common/documents/document.types';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
+import { DRAFT_STEPS } from './dto/model-draft.dto';
 import { component, dateTime, deprecated, jsonColumn, openObject, pageOf } from '../openapi/response-schema';
 
 export const OssieSchemaProblemSchema = component(
@@ -227,13 +229,22 @@ export const SemanticModelRunSummarySchema = component(
   }),
 );
 
-export const ContextPartContentSchema = component(
-  'ContextPartContent',
+export const RunContextPartSchema = component(
+  'RunContextPart',
   z.object({
-    kind: z.enum(['text', 'file']),
+    id: z.string().nullable().describe('Kept when the part becomes one of the model. Null for a run from before parts had one.'),
+    kind: z.enum(['text', 'file', 'sql']).describe('`sql`: a file of SQL.'),
     title: z.string().describe('The file name, or empty.'),
-    text: z.string(),
-  }),
+    text: z.string().describe('Empty for a file that could not be read; the run read the others.'),
+    fileName: z.string().nullable(),
+    mime: z.string().nullable(),
+    bytes: z.number().nullable(),
+    readStatus: z.enum(['read', 'partial', 'unreadable']).nullable(),
+    readCode: z.enum(DOCUMENT_READ_CODES).nullable().describe('Why nothing of the file could be read.'),
+    pages: z.number().nullable(),
+    pagesWithoutText: z.number().nullable(),
+    chars: z.number().nullable(),
+  }).describe('One part of the context of a run. The fields of a file are null for a text and for a file whose text was sent.'),
 );
 
 export const SemanticModelRunDetailSchema = component(
@@ -241,7 +252,7 @@ export const SemanticModelRunDetailSchema = component(
   z.object({
     sources: z.array(RunSourceSchema),
     contextSummary: RunContextSummarySchema,
-    contextParts: z.array(ContextPartContentSchema).nullable(),
+    contextParts: z.array(RunContextPartSchema).nullable().describe('Null when the run recorded none.'),
     id: z.string(),
     semanticModelId: z.string().nullable(),
     connectionId: z.string().nullable(),
@@ -857,16 +868,66 @@ export const ContextUserSchema = component(
   }).describe('A user as the context response shows them.'),
 );
 
+const contextFileFields = {
+  fileName: z.string().nullable(),
+  mime: z.string().nullable(),
+  bytes: z.number().nullable(),
+  pages: z.number().nullable().describe('Of a PDF; kept for an unreadable one when the pages were counted.'),
+  pagesWithoutText: z.number().nullable().describe('Of a PDF.'),
+  chars: z.number().nullable().describe('Characters of the text that was read.'),
+  words: z.number().nullable().describe('Words of the text of a file. Null while it is read and when it could not be read.'),
+  readCode: z.enum(DOCUMENT_READ_CODES).nullable().describe('Why nothing of the file could be read.'),
+};
+
+export const ContextFileStartedSchema = component(
+  'ContextFileStarted',
+  z.object({
+    fileId: z.string().describe('The id of the context part the file becomes.'),
+    jobId: z.string(),
+    progress: JobProgressSchema,
+  }),
+);
+
+export const ContextFileSchema = component(
+  'ContextFile',
+  z.object({
+    fileId: z.string(),
+    jobId: z.string().nullable().describe('Null once the job was deleted, 24 hours after it ended.'),
+    staged: z.boolean().describe('True until the file is in the context.'),
+    kind: z.enum(['file', 'sql']),
+    ...contextFileFields,
+    pagesRead: z.number().nullable().describe('Pages of a PDF read so far.'),
+    readStatus: z.enum(['read', 'partial', 'unreadable']).nullable().describe('Null while the file waits or is read. `partial`: some pages have no text.'),
+    progress: JobProgressSchema.nullable(),
+  }).describe('One uploaded file of a generation context, without its text.'),
+);
+
 export const ContextPartSchema = component(
   'ContextPart',
   z.object({
     id: z.string(),
     addedBy: ContextUserSchema.nullable(),
     addedAt: dateTime(),
-    kind: z.enum(['text', 'file']),
+    kind: z.enum(['text', 'file', 'sql']).describe('`sql`: a file of SQL.'),
     title: z.string().describe('The file name, or empty.'),
-    text: z.string(),
-  }).describe('One part of a context as the response shows it.'),
+    text: z.string().describe('Empty for a file that could not be read.'),
+    ...contextFileFields,
+    readStatus: z.enum(['read', 'partial', 'unreadable']).nullable().describe('How Knecta read the file. `partial`: some pages have no text.'),
+    sections: z.object({
+      total: z.number(),
+      general: z.number().describe('About no table in particular. A typed text is one general section; so is every section in a draft, which has no model whose tables it could name.'),
+      targeted: z.number().describe('Name at least one table of the model.'),
+    }).describe('The pieces the text is split into; all 0 for a file that could not be read.'),
+  }).describe('One part of a context as the response shows it. The fields of a file are null for a typed text and, but for `words`, for a file whose text was sent.'),
+);
+
+export const ContextLimitsSchema = component(
+  'ContextLimits',
+  z.object({
+    maxPdfMb: z.number().describe('Largest PDF, in MB.'),
+    maxPages: z.number().describe('Most pages of a PDF.'),
+    maxFiles: z.number().describe('Most files of one context.'),
+  }).describe('What a person can add to a context.'),
 );
 
 export const GenerationContextUpdatedSchema = component(
@@ -880,6 +941,7 @@ export const GenerationContextUpdatedSchema = component(
     updatedBy: ContextUserSchema.nullable(),
     updatedAt: dateTime().nullable(),
     modelVersion: z.number(),
+    limits: ContextLimitsSchema,
     changed: z.boolean(),
   }),
 );
@@ -1306,7 +1368,54 @@ export const GenerationContextSchema = component(
     updatedBy: ContextUserSchema.nullable(),
     updatedAt: dateTime().nullable(),
     modelVersion: z.number(),
+    limits: ContextLimitsSchema,
   }).describe('`GET`/`PUT /api/semantic-models/:id/context`.'),
+);
+
+export const DraftContextSchema = component(
+  'DraftContext',
+  z.object({
+    semanticModelId: z.string().nullable().describe('Always null: there is no model yet.'),
+    draftId: z.string(),
+    context: z.string().nullable().describe('The joined text of the parts, as the AI reads it.'),
+    parts: z.array(ContextPartSchema.extend({
+      progress: JobProgressSchema.nullable().describe('Of a file while it waits or is read, and until 24 hours after.'),
+    })),
+    length: z.number(),
+    createdBy: ContextUserSchema.nullable().describe('The owner of the draft; null for an empty context.'),
+    updatedBy: ContextUserSchema.nullable(),
+    updatedAt: dateTime().nullable(),
+    limits: ContextLimitsSchema,
+  }).describe('`GET`/`PUT /api/semantic-models/drafts/:id/context`.'),
+);
+
+const draftFields = {
+  id: z.string(),
+  name: z.string().describe('Empty until the person gives one.'),
+  description: z.string(),
+  step: z.enum(DRAFT_STEPS).describe('The step of the wizard the person was at.'),
+  connectionIds: z.array(z.string()),
+};
+const draftTimes = {
+  createdAt: dateTime(),
+  updatedAt: dateTime(),
+  expiresAt: dateTime().describe('When the draft is deleted, unless it is changed before.'),
+};
+
+export const ModelDraftSchema = component('ModelDraft', z.object({ ...draftFields, selection: z.array(TableReferenceSchema), ...draftTimes }));
+
+export const ModelDraftListSchema = component(
+  'ModelDraftList',
+  z.object({
+    items: z.array(z.object({
+      ...draftFields,
+      tables: z.number().describe('Tables of the selection.'),
+      contextParts: z.number(),
+      files: z.number().describe('Of the context parts, those that are files.'),
+      ...draftTimes,
+    })),
+    max: z.number().describe('Most drafts of one person.'),
+  }),
 );
 
 export const SuggestionConflictSchema = component(
@@ -1620,5 +1729,56 @@ export const DatasetQueryDraftSchema = component(
     })).describe('Lines of `sql` that differ from `currentSql`; empty without one.'),
     problems: z.array(QueryDraftProblemSchema),
     traceId: z.string().nullable(),
+  }),
+);
+
+const claimCounts = (description: string) =>
+  z
+    .object({
+      table_use: z.number().optional(),
+      join: z.number().optional(),
+      filter: z.number().optional(),
+      grouping: z.number().optional(),
+      expression: z.number().optional(),
+    })
+    .describe(description);
+
+export const EvidenceSummarySchema = component(
+  'SemanticModelEvidenceSummary',
+  z.object({
+    semanticModelId: z.string(),
+    claims: claimCounts('Stored claims by kind, over all sources. A kind without one is absent.'),
+    sources: z
+      .array(
+        z.object({
+          sourceKind: z.enum(['view', 'sql_file', 'query_history']),
+          sourceKey: z.string().nullable().describe('The source of the model; null for a SQL file, which belongs to none.'),
+          connectionId: z.string().nullable(),
+          partId: z.string().nullable().describe('The part of the generation context that holds the SQL file; else null.'),
+          title: z.string().nullable().describe('The title of that part.'),
+          status: z.enum(['read', 'partial', 'failed', 'skipped']),
+          code: z
+            .string()
+            .nullable()
+            .describe(
+              'Why it was not read, or not all of it: `permission_denied`, `no_warehouse`, `not_supported`, `limit_reached`, `timeout`, `connection_failed` or `query_failed`.',
+            ),
+          statementsRead: z.number(),
+          statementsParsed: z.number(),
+          failed: z
+            .object({
+              parse_failed: z.number().optional(),
+              not_a_query: z.number().optional(),
+              too_long: z.number().optional(),
+              no_known_table: z.number().optional(),
+            })
+            .describe('Statements that gave no claim, by reason.'),
+          claims: claimCounts('Stored claims of this source by kind.'),
+          runId: z.string().nullable().describe('The run that read it; null once that run is deleted.'),
+          durationMs: z.number(),
+          readAt: dateTime(),
+        }),
+      )
+      .describe('The last read of each source, newest first.'),
   }),
 );

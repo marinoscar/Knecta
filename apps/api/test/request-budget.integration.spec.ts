@@ -53,6 +53,8 @@ const DISCOVERY_CALLS = [
   'listDatabases',
   'listSchemas',
   'listTables',
+  'searchTables',
+  'countTables',
   'listColumns',
   'openReadOnlySession',
   'listTableAccess',
