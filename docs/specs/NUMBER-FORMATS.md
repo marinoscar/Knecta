@@ -116,6 +116,8 @@ No other key is allowed. A format on a dataset, relationship or concept means no
 | element summaries (list, detail, check again) | `numberFormat`, only when set |
 | YAML and JSON export (0.1.1 and 0.3) and import | carried in the extension |
 
+**In Excel** (#1491): the semantic model workbook has a Number format column on Fields and Metrics, one text per format, and an import changes, adds or removes a format (`EXCEL-WORKBOOKS.md`, "Number format"). The ontology workbook and the answers export have none, and the cells of a workbook are not formatted by it.
+
 **In an answer** (`apps/api/src/data-agent/agent/utils/model-formats.ts`): built once per answer from the model as it is now, so no rebuild is needed; no query, no cache. A result column traced to a table and column finds the dataset among those of the step's connection, then the field that reads the column (for a query dataset also the field of that name). The rules for aggregates apply to the format: `SUM(net_amount)` keeps an amount in USD, `COUNT` is a count, `net_amount / orders` gets none. A calculated column (not a plain one) with the name of a metric that states a format, without case, takes the metric's. Two metrics of one name with different formats state nothing. Standard and Deep research do the same.
 
 ## In the web
@@ -161,4 +163,3 @@ The rows fallback of both (`column = value` lines) shows the raw values.
 - NF.3 (#1487): charts.
 - NF.5 (#1489): editors.
 - NF.6 (#1490): proposed at generation.
-- NF.7 (#1491): Excel.

@@ -17,12 +17,14 @@ import type { RowChange, RowProblem } from '../../common/excel/row-types';
 import type { CellText, ReadWorkbook, SheetRow } from '../../common/excel/workbook.types';
 import { nameSuggester } from '../../common/utils/closest-name';
 import { datasetLabel, setKnectaValues } from '../agent/osi/knecta-extensions';
+import { NUMBER_FORMAT_VALUE, type StoredNumberFormat } from '../agent/osi/number-format-value';
 import { MAX_DOMAIN_DESCRIPTION, MAX_DOMAIN_NAME, readDomains, writeDomains, type DomainEntry } from '../domains/domain-document';
 import { ElementKind, definitionOf, elementId, extractElements, metricKey, metricLabel } from '../elements/element-document';
 import { queryCheckOutdated } from '../elements/candidate-fragment';
 import { planElementReplace, type ElementReplacePlan, type ReferenceRename } from '../elements/element-replace';
 import { SOURCE_KEYS_VALUE, SOURCE_KEY_VALUE, SOURCE_KIND_VALUE, isQueryDataset } from '../sources/dataset-source';
 import { MODEL_SHEET_KEYS, modelRows, modelSheetSpecs, type ModelRows, type ModelSheetKey, type SourceInfo } from './model-workbook';
+import { NUMBER_FORMAT_EXAMPLE, cellToFormat, formatToCell } from './number-format-cell';
 
 export type ModelChangeKind = ElementKind | 'domain';
 
@@ -447,6 +449,30 @@ function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
     return value;
   }
 
+  /** The format a cell states, null for an empty one; undefined with a problem when it states none that can be stored. */
+  function numberFormatNamed(value: CellText | undefined, sheet: ModelSheetKey, row: Row): StoredNumberFormat | null | undefined {
+    const found = cellToFormat(value);
+    if ('format' in found) return found.format;
+    const message = `Number format: ${found.reason}. Write for example “${NUMBER_FORMAT_EXAMPLE}”.`;
+    problem('VALUE_NOT_ALLOWED', sheet, row.row, 'numberFormat', message);
+    return undefined;
+  }
+
+  function setNumberFormat(element: Obj, format: StoredNumberFormat | null) {
+    setKnectaValues(element, { [NUMBER_FORMAT_VALUE]: format ?? undefined });
+  }
+
+  /** The format of a stored field or metric, when its cell states another one. */
+  function changeNumberFormat(i: Item, element: Obj, sheet: ModelSheetKey, old: CellText, now: CellText) {
+    const value = changedCell(sheet, i.row!, 'numberFormat', old, now);
+    if (value === undefined) return;
+    const format = numberFormatNamed(value, sheet, i.row!);
+    // The same format written another way is no change
+    if (format === undefined || asRead(formatToCell(format)) === asRead(now)) return;
+    setNumberFormat(element, format);
+    mark(i, sheet, 'numberFormat');
+  }
+
   // A changed formula and a new metric are written before the renames, so that they follow them too
   let document = clone(isObj(stored) ? stored : {}) as Obj;
   const changedColumns = new Map<Item, string[]>();
@@ -478,6 +504,8 @@ function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
     }
     const metric: Obj = { name: m.name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: formula }] } };
     applyTexts(metric, m.row, 'metrics', (key) => cell(m.row!, key) ?? undefined);
+    const format = numberFormatNamed(cell(m.row, 'numberFormat'), 'metrics', m.row);
+    if (format) setNumberFormat(metric, format);
     (definition().metrics ??= []).push(metric);
     newObjects.set(m, metric);
   }
@@ -911,6 +939,7 @@ function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
         setKnecta(element, 'data_type', dataType ?? undefined);
         mark(f, 'fields', 'dataType');
       }
+      changeNumberFormat(f, element, 'fields', old.numberFormat, now.numberFormat);
       const time = changedCell('fields', row, 'timeField', old.timeField);
       const isTime = time === undefined ? null : timeValue(time, row);
       if (isTime !== null && isTime !== (old.timeField === 'Yes')) {
@@ -934,6 +963,8 @@ function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
     applyTexts(element, row, 'fields', (key) => cell(row, key) ?? undefined);
     const dataType = cell(row, 'dataType');
     if (dataType) setKnecta(element, 'data_type', dataType);
+    const format = numberFormatNamed(cell(row, 'numberFormat'), 'fields', row);
+    if (format) setNumberFormat(element, format);
     if (time) element.dimension = { is_time: true };
     newObjects.set(f, element);
     // A new field goes last in its dataset
@@ -1034,6 +1065,7 @@ function* overlaySteps(input: ModelOverlayInput): Steps<ModelOverlayResult> {
       mark(m, 'metrics', key);
     }
     applyTexts(element, row, 'metrics', (key) => texts.get(key));
+    changeNumberFormat(m, element, 'metrics', before.metrics[m.at].cells.numberFormat, after.metrics[m.at].cells.numberFormat);
   }
 
   // ─── Changes, renames and origin ───────────────────────────────────────────
