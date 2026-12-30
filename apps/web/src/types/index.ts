@@ -950,7 +950,10 @@ export interface OntologyDeletionPreview {
 
 /** `details` of the 409 `SEMANTIC_MODEL_IN_USE` that refuses to delete a semantic model (#746). */
 export interface SemanticModelInUseDetails {
+  /** Those the person has access to. */
   ontologies: { id: string; name: string }[];
+  /** How many more use it that the person has no access to. */
+  hidden?: number;
 }
 
 /** A semantic model the reader has no access to: there is one, and nothing else is said (#1380). */
