@@ -145,6 +145,8 @@ export interface DatasetsReviewTabProps {
   sources?: readonly SemanticModelSource[];
   /** #623: opens "Add dataset"; the page owns that dialog. */
   onAddDataset?: () => void;
+  /** #1509: what the list says of a table's use by concepts, or null when it cannot be told. */
+  tableUse?: (table: string) => string | null;
 }
 
 /** Values of the connection filter that are not the key of a source. */
@@ -203,6 +205,7 @@ export function DatasetsReviewTab({
   source = null,
   sources,
   onAddDataset,
+  tableUse,
 }: DatasetsReviewTabProps) {
   const theme = useTheme();
   const { isPhone, isDesktop } = useBreakpoint();
@@ -782,7 +785,7 @@ export function DatasetsReviewTab({
                   sx={{ minWidth: 0, flex: '1 1 0', ...textWrap }}
                   primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' }, color: d.key === datasetKey ? 'primary' : undefined }}
                   secondary={
-                    datasetDomain(document, d.key) || rowSource(d) ? (
+                    datasetDomain(document, d.key) || rowSource(d) || tableUse?.(d.key) ? (
                       <>
                         {rowSource(d) && <ListSource label={rowSource(d)!} />}
                         {datasetDomain(document, d.key) && (
@@ -794,6 +797,11 @@ export function DatasetsReviewTab({
                             title={`Domain: ${datasetDomain(document, d.key)}`}
                             sx={{ height: 20, maxWidth: '100%', mt: 0.25 }}
                           />
+                        )}
+                        {tableUse?.(d.key) && (
+                          <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                            {tableUse(d.key)}
+                          </Typography>
                         )}
                       </>
                     ) : undefined

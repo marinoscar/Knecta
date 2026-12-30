@@ -22,6 +22,14 @@ The screens of the epic that makes the path **connection → semantic model → 
 | [15](15-import-file-of-another-model-dark.png) | A file made for another semantic model |
 | [16](16-import-package-dark.png) | Import a complete package |
 | [17](17-import-semantic-model-dark.png) | Import a semantic model that affects concepts |
+| [18](18-package-export-running-dark.png), [19](19-package-ready-dark.png) | Export of a package in the background: progress, then the file, kept for 24 hours |
+| [20](20-check-a-file-running-dark.png) | The check of a YAML or JSON file, in its window. The import and Excel look the same |
+| [21](21-package-check-running-dark.png) | The check of a package on the connections a person chose |
+| [22](22-package-import-running-dark.png), [phone](22-phone-package-import-running-dark.png) | Import of a package, step by step |
+| [23](23-package-import-stopped-dark.png), [24](24-package-import-done-dark.png) | An import that stopped and can be continued, and one that is done |
+| [25](25-work-in-progress-dark.png) | The same work in the menu "Work in progress", from any page |
+
+Mocks 18 to 25 use the parts that exist: `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice` and the menu of the header (`docs/UX-DESIGN-SYSTEM.md`, "Long-running work"). Mock 12 shows an idea that was dropped (#1510).
 
 ## Regenerate
 
