@@ -1271,11 +1271,11 @@ Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs 
 
 The question box on home and in a chat lists the models of `GET /api/llm/models`, in the order of the answer and under one heading per provider: in its plus menu, and behind the name of the model in use. Look and keyboard: `docs/UX-DESIGN-SYSTEM.md`, "Ask composer".
 
-- **Two or more models:** the list and the name. **One:** neither, and no request names a model. **None:** `NoLlmProviderBanner`.
+- **Two or more models:** the list and the name. **One:** neither, and no request names a model. **None:** the same as one, because a provider set up by environment variables, or one that waits for its upgrade, answers without a model in the list. Only then the web reads `GET /api/llm/providers`: when that names no provider either, the box is off and says so (`useLlmModels` → `noProvider`, `NoLlmProviderBanner`). When it cannot be read, the person can ask.
 - **A new chat** starts with the person's default (`defaultModelId`), else the last model used in this browser (`localStorage`, `knecta.ask.modelId`, the id only), else the platform's default. A model the person no longer has is skipped.
 - **An open chat** starts with its `model`, and follows the model that gave the last answer.
 - **`modelId` goes with a question** only when the person chose a model, here or earlier in this browser. Otherwise the server decides. Follow-ups, clarification answers, **Investigate further** and **Try again** ask with the model in use.
-- **403 `MODEL_NOT_AVAILABLE`:** the list is read again and the question is sent once more without `modelId`. The notice above the box names the model that was taken away and the one that answers now; it goes away with the next question.
+- **403 `MODEL_NOT_AVAILABLE`:** the list is read again and the question is sent once more without `modelId`. The notice above the box names the model that was taken away and the one that answers now; it goes away with the next question. The first question of a new chat, which home sends, shows it after its answer.
 
 ![The list of models beside the plus menu](../ux/screenshots/web-ask-models-desktop-dark.png)
 

@@ -1088,7 +1088,7 @@ If-Match: 13
 
 ### User Settings Pages
 
-`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **AI model** (with two or more models), **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiModelSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **AI model** (with two or more models in `GET /api/llm/models`), **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiModelSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 
@@ -1409,7 +1409,7 @@ Audit events enable:
 | `apps/web/src/config/userSettingsSections.ts`, `adminSections.ts` | Card declarations |
 | `apps/web/src/pages/settings/` | User settings hub and card pages |
 | `apps/web/src/pages/admin/` | Administration hub and card pages |
-| `apps/web/src/components/settings/` | Theme, profile and default provider components; page shell |
+| `apps/web/src/components/settings/` | Theme, profile and default model components; page shell |
 | `apps/web/src/components/admin/` | System settings forms |
 | `apps/web/src/hooks/useUserSettings.ts`, `useSystemSettings.ts` | State and API calls |
 
@@ -1562,7 +1562,7 @@ File: `apps/web/src/__tests__/components/admin/DataAgentSettings.test.tsx`
    - Change theme → Verify UI updates immediately
    - Set display name → Save → Verify name appears in user menu
    - Upload custom avatar → Save → Verify image appears in header
-   - Set default provider → Save → Verify Data Agent uses provider
+   - With two or more models: Settings → AI model → choose one → Verify a new question names it in its box and in its answer
 
 2. **System Settings**:
    - Login as admin
