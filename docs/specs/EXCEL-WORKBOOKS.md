@@ -65,6 +65,8 @@ flowchart LR
 
 A job, its file and its report are visible only to the person who started it, because they hold content. A viewer without the `write` permission sees Export and not Import.
 
+A semantic model also needs [access to it](ACCESS-CONTROL.md#7-semantic-models): export and its jobs `use`, check and import `edit`. A new model needs `use` on each connection it names. Without `use` on a connection the model reads, a workbook may change texts only: a check reports any other change as a problem (`CONNECTION_ACCESS_REQUIRED`) and looks up no table.
+
 ### Screens
 
 | Mock | Shows |
@@ -502,7 +504,7 @@ Percent comes from the weights.
 | `import`, semantic model | `read_file` (20), `check_document` (20), `look_up_tables` (20), `save` (40) |
 | `import`, ontology | `read_file` (20), `check_document` (20), `save` (40), `update_graph` (20) |
 
-An import reads the stored file again and repeats all checks. It trusts nothing from the report. The stored file is a copy, made when the `import` starts, of the file of its `check` (which must be a completed job of the same person and subject, else 409 `CHECK_NOT_COMPLETED` or 404 `EXCEL_JOB_NOT_FOUND`); its `mode` is the check's. A second `check` can name an earlier one in place of an upload.
+An import reads the stored file again and repeats all checks. It trusts nothing from the report. It is also judged again for connection access when it writes: a grant that went away after the check ends the job `import_refused`. The stored file is a copy, made when the `import` starts, of the file of its `check` (which must be a completed job of the same person and subject, else 409 `CHECK_NOT_COMPLETED` or 404 `EXCEL_JOB_NOT_FOUND`); its `mode` is the check's. A second `check` can name an earlier one in place of an upload.
 
 ### Job error codes
 

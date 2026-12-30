@@ -1058,7 +1058,7 @@ PATCH /api/semantic-models/:id
 }
 ```
 
-**Response (200):** Updated semantic model object. With a `model` it also has `validation` and `ontologiesOutOfDate` (see [`docs/API.md`](../API.md); absent means unknown).
+**Response (200):** Updated semantic model object. With a `model` it also has `validation`, `ontologiesOutOfDateHidden` and `ontologiesOutOfDate` (see [`docs/API.md`](../API.md); absent means unknown).
 
 **Response (404):** Model not found
 
@@ -1075,11 +1075,11 @@ DELETE /api/semantic-models/:id
 POST   /api/semantic-models/:id/deletion/continue
 ```
 
-**Permission:** `semantic_models:delete`
+**Permission:** `semantic_models:delete`, level `owner`
 
 A model is deleted in the background (`semantic-models/deletion/`, #826). The request sets the status to `deleting`, records the deletion in `semantic_model_deletions` and answers **202** with the model and its `deletion`. The list and detail carry `deletion` (null unless `deleting`); `GET /:id` answers 404 once the model is gone. It cannot be cancelled or undone.
 
-**Refused, nothing deleted:** 404 unknown model; 409 `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses it (`details.ontologies: [{ id, name }]`; `ontologies.semantic_model_id` is `ON DELETE RESTRICT`, #746); 409 `RUN_IN_PROGRESS` while a run of it is pending or running (`details.runId`); 409 `SEMANTIC_MODEL_DELETING`.
+**Refused, nothing deleted:** 404 unknown model; 409 `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses it (`details: { ontologies: [{ id, name }], hidden }`, only ontologies the caller reaches; `ontologies.semantic_model_id` is `ON DELETE RESTRICT`, #746); 409 `RUN_IN_PROGRESS` while a run of it is pending or running (`details.runId`); 409 `SEMANTIC_MODEL_DELETING`.
 
 **Steps**, in order. Each deletes what is there now, in batches, one transaction per batch, so it can run again safely.
 
@@ -1449,7 +1449,7 @@ Every run response carries `selection` (derived for runs that stored none) and `
 "contextSummary": { "parts": 2, "files": 1, "characters": 18240 }
 ```
 
-- `sources` (`sources/run-source-views.ts`): one per connection and database, in the order of the run's tables. `key` is that of the source of the run's model, `null` without a model or a matching source. `connectionName` and `dbType` are `null` for a deleted connection. Names only, under `semantic_models:read` like the `sources` of a model.
+- `sources` (`sources/run-source-views.ts`): one per connection and database, in the order of the run's tables. `key` is that of the source of the run's model, `null` without a model or a matching source. `connectionName` and `dbType` are `null` for a deleted connection, and for one that the model of the run does not have and the caller may not use ([rules](ACCESS-CONTROL.md#runs)). Names only, like the `sources` of a model.
 - `contextSummary` (`context/run-context-summary.ts`): counts, never the text. Zeros without a context. The counts are recorded in the run's `plan` at the start, so they stay when the parts move to the model. `parts` and `files` are `null` for a run that recorded one text only (a regeneration, or a run from before #642). The lists count the parts in the database and do not read them.
 - A list reads the connections of all its runs with one query, and the sources of their models with one more.
 
@@ -1719,6 +1719,8 @@ POST /api/semantic-models/runs/:runId/stream
 
 `POST /api/semantic-models/runs` and `POST /api/semantic-models/:id/runs` create the run **and start it**. It works in the API process that took the request, on the shared job module (`common/jobs/`), and needs no reader. `SemanticRunJobs` (`runs/semantic-run-jobs.service.ts`) starts it; one writer, the job recorder, writes its progress; nodes report counts and events to it. A run is `executing` from the start; `pending` and `planning` are only on runs of earlier versions.
 
+**Access (#1379).** A run is read with `use` on its model; a run without a model yet by its starter and administrators. A regeneration needs `use` on every connection the model reads, checked at the start: a running one finishes. A run that failed unexpectedly shows one fixed sentence, never the text of the failure.
+
 **One live run.** A regeneration is refused while the model has a live run. A new model is refused while the same person has a live run with the same name, compared trimmed and without case. Both are 409 `RUN_IN_PROGRESS` with `details.runId`, checked under an advisory lock, so a request whose answer was lost can be sent again and the client follows the run it names. The benchmark's generated semantics are exempt from the name rule.
 
 **An AI provider (#1370).** Both routes answer 409 `LLM_NOT_CONFIGURED` when there is no provider, or a setting of the default one is missing. This comes before anything is stored: no run, no audit row, no saved context, and a draft stays. Only settings are read. A key the provider refuses is found by the first model call.
@@ -1896,21 +1898,19 @@ export const PERMISSIONS = {
 
 **Note:** Viewers can view semantic models but cannot create, edit, delete, or generate new models.
 
+### Access to a model (#1379)
+
+The role permission and a level on the model are both needed. Reads and drift need `use`; writes, LLM traces and run cancel, stream and delete need `edit`; deletion needs `owner`. The creator owns a new model. No access is 404 as an unknown id; the list is filtered. "Can edit" never opens a connection: without `use` on a connection the model reads, a person changes texts and review decisions only (403 `CONNECTION_ACCESS_REQUIRED`). Code: `semantic-models/access/`. Rules: [ACCESS-CONTROL, semantic models](ACCESS-CONTROL.md#7-semantic-models).
+
 ### Controller Usage
 
 Permissions are enforced via `@Auth` decorator:
 
 ```typescript
-@Get()
-@Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-@ApiOperation({ summary: 'List semantic models' })
-async list(
-  @Query() query: SemanticModelQueryDto,
-  @CurrentUser('id') userId: string,
-) {
-  return this.semanticModelsService.list(query);
-}
+@Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
 ```
+
+A route without the model in its path declares `access: 'in-service'` and asks `AccessService` itself.
 
 ---
 
