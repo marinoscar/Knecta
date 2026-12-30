@@ -4,7 +4,7 @@
  * sections it gets, and the check before a run.
  */
 import type { RegisteredModelFacts } from '../../../llm/registered-model-facts';
-import { callBudgetTokens } from '../context-selection';
+import { callBudgetTokens, chooseSections } from '../context-selection';
 import { phasePlans } from '../context-content';
 import { readPhaseWindows } from '../phase-windows';
 import { RunContextCheckService } from '../run-context-check.service';
@@ -36,6 +36,18 @@ describe('the stated window of a registered model', () => {
     expect(callBudgetTokens(plan, 80_000)).toBe(8_000);
     facts = [];
     expect(phasePlans(400_000, PHASES, await windows(), SHARES).describe).toMatchObject({ window: 120_000, windowKnown: false });
+  });
+
+  it('leaves a small window room for sections: the answer keeps a quarter of it, as it is asked for (#1455)', async () => {
+    facts = [{ provider: 'openai_compatible', model: 'local-model', contextWindow: 16_384, prices: null }];
+    settings.getSettings = async () => ({ semanticModel: { context: SHARES } });
+    const plan = phasePlans(400_000, PHASES, await windows(), SHARES).describe!;
+    expect(plan).toMatchObject({ mode: 'selected', window: 16_384, outputTokens: 4_096 });
+    // A prompt of 6,000 tokens leaves 6,288 of the 12,288 beside the answer; the 16,000 of the setting left none
+    const room = callBudgetTokens(plan, 24_000);
+    expect(room).toBe(6_288);
+    const section = { id: 's', partId: 'p', title: 'd.md', order: [0, 0] as const, heading: null, chars: 8_000, scope: 'targeted' as const, targets: [] };
+    expect(chooseSections([section], room, 1_000).sent).toEqual([section]);
   });
 
   it('is that of the model of each phase, from one read', async () => {

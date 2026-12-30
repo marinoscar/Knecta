@@ -697,6 +697,33 @@ describe('LlmProviderService', () => {
   // getEnabledProviders()
   // =========================================================================
 
+  describe('getModelFacts()', () => {
+    it('reads the models once, and again when a provider or model changed (#1455)', async () => {
+      prisma.llmProvider.findFirst.mockResolvedValue(makeRecord());
+      const stating = (contextWindow: number) => [{ model: 'gpt-4o', steps: null, contextWindow, prices: null }];
+      prisma.llmModel.findMany.mockResolvedValue(stating(16_384));
+      const all = await Promise.all([service.getModelFacts('openai'), service.getModelFacts('openai')]);
+      await service.getModelFacts('openai');
+      expect(all[0]).toEqual([{ provider: 'openai', model: 'gpt-4o', contextWindow: 16_384, prices: null }]);
+      // The first two resolved the provider at the same time, each for itself
+      const reads = prisma.llmModel.findMany.mock.calls.length;
+      expect(reads).toBeLessThanOrEqual(2);
+
+      prisma.llmModel.findMany.mockResolvedValue(stating(200_000));
+      await service.getModelFacts('openai');
+      expect(prisma.llmModel.findMany).toHaveBeenCalledTimes(reads);
+      service.invalidateCache();
+      expect(await service.getModelFacts('openai')).toMatchObject([{ contextWindow: 200_000 }]);
+    });
+
+    it('does not keep a read that failed', async () => {
+      prisma.llmProvider.findFirst.mockResolvedValue(makeRecord());
+      prisma.llmModel.findMany.mockRejectedValueOnce(new Error('connection lost'));
+      await expect(service.getModelFacts('openai')).rejects.toThrow('connection lost');
+      await expect(service.getModelFacts('openai')).resolves.toEqual([]);
+    });
+  });
+
   describe('getEnabledProviders()', () => {
     it('returns enabled providers with model from config', async () => {
       const record = makeRecord({ type: 'openai', name: 'OpenAI', enabled: true, isDefault: true });

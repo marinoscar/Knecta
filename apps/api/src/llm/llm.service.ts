@@ -37,10 +37,10 @@ import { createOwnServerChatModel } from './own-server/chat-model';
 import { STRUCTURED_OUTPUT_WAYS, type OpenAICompatibleProviderConfig } from './own-server/config';
 import { listServerModels } from './own-server/request';
 import type { ModelNotice } from './model-choice.service';
-import type { PinnedModel, PinnedProviderSettings } from './pinned-model';
+import type { PinnedModel, PinnedProvider } from './pinned-model';
 import { isProviderId, type ProviderRef } from './provider-ref';
 import type { PriceOverride } from './pricing';
-import type { RegisteredModelFacts } from './registered-model-facts';
+import { statedWindowOf, type RegisteredModelFacts } from './registered-model-facts';
 import {
   ModelStepConfig,
   DATA_AGENT_PHASES,
@@ -78,7 +78,7 @@ export interface LlmModelConfig {
    */
   effortIsDefault?: boolean;
   /** The settings of the provider when the benchmark of this run started (#1395): used in place of those it has now. */
-  pinned?: PinnedProviderSettings;
+  pinned?: PinnedProvider;
   /**
    * Per-phase overrides (Data Agent DA2.9, semantic model SMQ.3). Read by the
    * phase methods only; each agent's settings schema limits the phase names.
@@ -129,7 +129,8 @@ export interface ChatClientOptions {
   /**
    * Most output tokens of one call, reasoning tokens included
    * (`dataAgent.llm.maxOutputTokens`, `semanticModel.llm.maxOutputTokens`;
-   * DA6.1); 0 or absent = none. Lowered to a known model maximum.
+   * DA6.1); 0 or absent = none. `getChatModel` lowers it to what the model
+   * allows (`outputTokenLimit`), a quarter of a stated window included.
    */
   maxOutputTokens?: number;
   /**
@@ -233,7 +234,7 @@ export class LlmService {
     // Try DB provider first. An id that names no usable provider ends here with an error
     const dbConfig = await this.providerConfig(ref, config);
     if (dbConfig) {
-      return this.createModelFromDbConfig(type, dbConfig, config, maxRetries, client);
+      return this.createModelFromDbConfig(type, dbConfig, config, maxRetries, client, await this.factsForLimit(ref, config, client));
     }
 
     // Fall back to env vars — map 'azure_openai' back to 'azure' for the legacy env path
@@ -264,7 +265,8 @@ export class LlmService {
 
   /**
    * Create a model from a raw (already decrypted) config object.
-   * Used by the test endpoint which already holds the decrypted config.
+   * Used by the test endpoint which already holds the decrypted config. Its
+   * output limit is its own: no stated window lowers it.
    */
   getChatModelFromConfig(type: string, config: any, client?: ChatClientOptions, named?: NamedModel): BaseChatModel {
     const maxRetries = this.configService.get<number>('llm.maxRetries') ?? 3;
@@ -288,7 +290,7 @@ export class LlmService {
   ): ProviderTestModels {
     const tested = new LlmService(
       this.configService,
-      { getDecryptedConfig: async () => config } as unknown as LlmProviderService,
+      { getDecryptedConfig: async () => config, getModelFacts: async () => [] } as unknown as LlmProviderService,
       this.usageRecorder,
     );
     // Its config names no model: a registered one gives its name, else there is only the server to reach
@@ -362,7 +364,7 @@ export class LlmService {
 
   /**
    * Stated context windows and prices of the models of a provider (#1389), the
-   * default one without a reference. One read: once per run, never per call.
+   * default one without a reference. Kept with the provider for a minute.
    */
   async modelFacts(provider?: ProviderRef): Promise<RegisteredModelFacts[]> {
     return this.llmProviderService.getModelFacts((await this.resolveTarget(provider)).ref);
@@ -592,6 +594,12 @@ export class LlmService {
     return config?.pinned ? this.llmProviderService.getPinnedConfig(ref, config.pinned) : this.llmProviderService.getDecryptedConfig(ref);
   }
 
+  /** What is stated about the models of the provider, for the output limit: that of the pinned model, else that of now. */
+  private async factsForLimit(ref: ProviderRef, config?: LlmModelConfig, client?: ChatClientOptions): Promise<readonly RegisteredModelFacts[]> {
+    if (!client?.maxOutputTokens) return [];
+    return config?.pinned ? config.pinned.facts : this.llmProviderService.getModelFacts(ref);
+  }
+
   /**
    * Every chat model Knecta builds goes through here: each of its calls writes
    * one usage row (#989, `src/ai-usage`), in the name of whoever makes it.
@@ -607,9 +615,14 @@ export class LlmService {
     runtimeConfig: LlmModelConfig | undefined,
     maxRetries: number,
     client?: ChatClientOptions,
+    /** What is stated about the models of this provider */
+    facts: readonly RegisteredModelFacts[] = [],
   ): BaseChatModel {
     const resolvedType = (TYPE_ALIASES[type] || type) as ProviderType;
     rememberCredentials(...credentialsOf(resolvedType, dbConfig));
+    // #1455: the output limit of the model this client calls, by its own window
+    const limitOf = (model: string) =>
+      outputTokenLimit({ provider: resolvedType, model, statedWindow: statedWindowOf(resolvedType, model, facts) }, client?.maxOutputTokens);
     // DA5.1: the request time limit, passed to each provider client
     const timeout = client?.timeoutMs && client.timeoutMs > 0 ? client.timeoutMs : undefined;
 
@@ -621,7 +634,7 @@ export class LlmService {
         const model =
           runtimeConfig?.model || defaultModel || DEFAULT_MODELS.openai;
         return this.recordingUsage('openai', model, createOpenAiChatModel({
-          fields: { apiKey, modelName: model, maxRetries, configuration: { baseURL: OPENAI_BASE_URL, ...NO_OPENAI_ACCOUNT }, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
+          fields: { apiKey, modelName: model, maxRetries, configuration: { baseURL: OPENAI_BASE_URL, ...NO_OPENAI_ACCOUNT }, ...(timeout ? { timeout } : {}), ...maxTokensField(limitOf(model)) },
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
@@ -673,7 +686,7 @@ export class LlmService {
             };
           }
         }
-        const limit = anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout);
+        const limit = anthropicLimitFields(limitOf(model), opts.thinking, timeout);
         Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
         return this.recordingUsage('anthropic', model, new ChatAnthropic(opts));
       }
@@ -698,7 +711,7 @@ export class LlmService {
           apiKey,
           maxRetries,
           ...(timeout ? { timeout } : {}),
-          ...maxTokensField(model, client),
+          ...maxTokensField(limitOf(model)),
           configuration: {
             ...NO_OPENAI_ACCOUNT,
             baseURL: `${endpoint}/openai/deployments/${deployment}`,
@@ -742,7 +755,7 @@ export class LlmService {
           modelName: model,
           maxRetries,
           ...(timeout ? { timeout } : {}),
-          ...maxTokensField(model, client),
+          ...maxTokensField(limitOf(model)),
           temperature,
           configuration: {
             ...NO_OPENAI_ACCOUNT,
@@ -777,7 +790,7 @@ export class LlmService {
           modelName: model,
           maxRetries,
           ...(timeout ? { timeout } : {}),
-          ...maxTokensField(model, client),
+          ...maxTokensField(limitOf(model)),
           temperature,
           configuration: {
             ...NO_OPENAI_ACCOUNT,
@@ -800,8 +813,7 @@ export class LlmService {
           maxTokensField: config.maxTokensField ?? 'max_tokens',
           temperature: runtimeConfig?.temperature ?? 0,
           reasoningLevel: runtimeConfig?.reasoningLevel,
-          // No table of known models lowers it: a name on this server says nothing
-          maxTokens: client?.maxOutputTokens && client.maxOutputTokens > 0 ? client.maxOutputTokens : undefined,
+          maxTokens: limitOf(model),
           timeout,
           maxRetries,
         }));
@@ -824,6 +836,8 @@ export class LlmService {
     client?: ChatClientOptions,
   ): BaseChatModel {
     rememberCredentials(...['openai', 'anthropic', 'azure'].map((name) => this.configService.get(`llm.${name}.apiKey`)));
+    // Nobody states a window for a model of the environment
+    const limitOf = (model: string) => outputTokenLimit({ provider, model, statedWindow: null }, client?.maxOutputTokens);
     // DA5.1: the request time limit, passed to each provider client
     const timeout = client?.timeoutMs && client.timeoutMs > 0 ? client.timeoutMs : undefined;
     switch (provider) {
@@ -836,7 +850,7 @@ export class LlmService {
           this.configService.get<string>('llm.openai.model') ||
           'gpt-4o';
         return this.recordingUsage('openai', model, createOpenAiChatModel({
-          fields: { apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(model, client) },
+          fields: { apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(limitOf(model)) },
           capabilityModel: model,
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,
@@ -886,7 +900,7 @@ export class LlmService {
             };
           }
         }
-        const limit = anthropicLimitFields(model, client?.maxOutputTokens, opts.thinking, timeout);
+        const limit = anthropicLimitFields(limitOf(model), opts.thinking, timeout);
         Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
         return this.recordingUsage('anthropic', model, new ChatAnthropic(opts));
       }
@@ -911,7 +925,7 @@ export class LlmService {
           apiKey,
           maxRetries,
           ...(timeout ? { timeout } : {}),
-          ...maxTokensField(deployment, client),
+          ...maxTokensField(limitOf(deployment)),
           configuration: {
             ...NO_OPENAI_ACCOUNT,
             baseURL: `${endpoint}/openai/deployments/${deployment}`,
@@ -951,8 +965,7 @@ function summarizedThinking(client?: ChatClientOptions): { display?: 'summarized
   return client?.reasoningSummary ? { display: 'summarized' } : {};
 }
 
-/** The output-token limit as the `maxTokens` field of the OpenAI clients (DA6.1); nothing without a limit. */
-function maxTokensField(model: string | undefined, client?: ChatClientOptions): { maxTokens?: number } {
-  const maxTokens = outputTokenLimit(model, client?.maxOutputTokens);
+/** An output-token limit as the `maxTokens` field of the OpenAI clients (DA6.1); nothing without a limit. */
+function maxTokensField(maxTokens: number | undefined): { maxTokens?: number } {
   return maxTokens === undefined ? {} : { maxTokens };
 }

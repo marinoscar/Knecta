@@ -27,6 +27,7 @@ describe('LlmService', () => {
     // so tests exercise the env-var fallback path (backward compatibility)
     mockLlmProviderService = {
       getDecryptedConfig: jest.fn().mockResolvedValue(null),
+      getModelFacts: jest.fn().mockResolvedValue([]),
       getEnabledProviders: jest.fn().mockResolvedValue([]),
       getDefaultProviderType: jest.fn().mockResolvedValue(null),
     } as any;

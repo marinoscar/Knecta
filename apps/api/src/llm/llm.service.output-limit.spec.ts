@@ -16,6 +16,7 @@ describe('output-token limit in the request', () => {
           databricks: { host: 'h', token: 't', endpoint: 'my-endpoint' },
         })[type] ?? null,
       getDefaultProviderType: async () => 'openai',
+      getModelFacts: async () => [],
     } as unknown as LlmProviderService,
   );
 

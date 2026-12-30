@@ -9,7 +9,7 @@ import type { ChatClientOptions, LlmService } from '../../llm/llm.service';
 import type { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { RateLimiter } from '../../oauth/rate-limiter';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { windowOf } from '../../llm/registered-model-facts';
+import { windowOf, type ModelWindow } from '../../llm/registered-model-facts';
 import type { PhaseWindow } from '../context/context-window';
 
 /** A domain suggestion spends tokens: at most this many per user per minute. */
@@ -58,7 +58,7 @@ export async function domainsChatModelWithWindow(
   llmService: Pick<LlmService, 'resolveSemanticModelPhaseConfig' | 'getChatModel'>,
   resolveConfig: () => Promise<AgentConfig>,
   logger: Pick<Logger, 'warn'>,
-): Promise<{ llm: BaseChatModel; window: PhaseWindow }> {
+): Promise<{ llm: BaseChatModel; window: PhaseWindow & ModelWindow }> {
   try {
     const { provider, agentConfig, client, facts } = await resolveConfig();
     const { config, info } = await llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'domains');

@@ -123,7 +123,7 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     });
   });
 
-  it('a stated context window wins over the built-in one, for its model only, with one read per run (#1390)', async () => {
+  it('a stated context window wins over the built-in one, for its model only (#1390)', async () => {
     const context = 'x'.repeat(600_000);
     /** What the run knows of its windows, and why `read_context` refuses the context. */
     const run = async () => {
@@ -136,14 +136,25 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     facts = [{ provider: 'openai', model: 'another', contextWindow: 1000, prices: null }];
     expect(await run()).toMatchObject({ windows: { describe: { windowTokens: 400_000 } }, refusal: null });
     facts = [{ provider: 'openai', model: 'gpt-5.2', contextWindow: 100_000, prices: null }];
-    providerService.getModelFacts.mockClear();
     const { windows, refusal } = await run();
     for (const phase of ['describe', 'relationships', 'verifier', 'metrics', 'repair', 'domains']) {
       expect(windows[phase]).toMatchObject({ model: 'gpt-5.2', windowTokens: 100_000, outputTokens: 16_000 });
     }
     expect(refusal).toEqual({ generalTokens: 150_000, budgetTokens: 40_000, window: 100_000 });
-    expect(providerService.getModelFacts).toHaveBeenCalledTimes(1);
-    expect(providerService.getModelFacts).toHaveBeenCalledWith('openai');
+  });
+
+  it('asks each model for a quarter of its stated window at most, and keeps that much for the answer (#1455)', async () => {
+    settings.agentConfigs = { semanticModel: { openai: { phases: { verifier: { model: 'gpt-5.5' } } } } };
+    facts = [
+      { provider: 'openai', model: 'gpt-5.2', contextWindow: 16_384, prices: null },
+      { provider: 'openai', model: 'gpt-5.5', contextWindow: 200_000, prices: null },
+    ];
+    await create();
+    const { windows } = (buildAgentGraph as jest.Mock).mock.calls[0][6];
+    for (const [phase, limit] of [['describe', 4_096], ['metrics', 4_096], ['verifier', 16_000]] as const) {
+      expect(modelsPassed()[phase].invocationParams({}).max_completion_tokens).toBe(limit);
+      expect(windows[phase].outputTokens).toBe(limit);
+    }
   });
 
   it('ignores the Data Agent settings', async () => {
