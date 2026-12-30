@@ -1321,7 +1321,7 @@ Remove email from allowlist.
 | `profile.displayName` | string \| null | User's display name override |
 | `profile.useProviderImage` | boolean | Whether to use OAuth provider's profile image |
 | `profile.customImageUrl` | string \| null | Custom profile image URL |
-| `defaultModelId` | UUID \| null | The model your questions run on when the chat has none yet (#1393). It can be one you can no longer use: the question then runs on the default model, with a notice |
+| `defaultModelId` | UUID \| null | The model your questions run on when the chat has none yet (#1393). It can be one you can no longer use: questions then run on the default model, the first of them with a notice, until the model is back |
 | `notifications.browser` / `.email` / `.sms` | boolean | Optional. Notification channels |
 | `dataAgent.activityLogOpen` | boolean | Optional. The activity log under the Data Agent's activity line is open (DA5.2, #472). Absent means closed; the web app also keeps a browser copy while settings load |
 | `timeZone` | string | Optional. The person's time zone: an IANA id such as `America/Mexico_City`, or `UTC`. Absent when not chosen. Accepted values: `docs/specs/TIME-ZONES.md`, "The profile time zone" |
@@ -2845,7 +2845,7 @@ The registered models of the providers and the one default (#1390). Rules: [`doc
 | POST | `/llm/providers/:id/models/:modelId/test` | `llm_providers:write` | 201 as [the provider test](#post-llmprovidersidtest), whatever the outcome; stored on the model |
 | POST | `/llm/providers/:id/models/test` | `llm_providers:write` | The same for `{ model, steps? }` that is not saved; stores nothing; `testToken` when all three checks passed, else for `openai_compatible` possibly `structuredOutputProposal` |
 | PUT | `/llm/default-model` | `llm_providers:write` | 200, the model. Body `{ modelId }`. Its provider becomes the default provider. No grant changes: the old default stays with administrators and those it is [shared with](#sharing) |
-| GET | `/llm/models` | Any signed-in user | 200 `{ models: [{ id, name, description, provider: { id, name }, isDefault }] }`: the models that are on, of providers that are on, that you may use: the default one and those [shared](#sharing) with you, a group of yours or everyone; every one for an administrator. Read at each call |
+| GET | `/llm/models` | Any signed-in user | 200 `{ models: [{ id, name, description, provider: { id, name }, isDefault }], available }`: the models that are on, of providers that are on, that you may use: the default one and those [shared](#sharing) with you, a group of yours or everyone; every one for an administrator. Read at each call. `available` is `true` when a question of yours finds something to answer with: a model of the list or, when it is empty, the environment variables or a provider without a registered model. It says nothing of which |
 | GET, PUT, DELETE | `/llm/models/:id/access` | `llm_providers:write` | Who can use a model: [Sharing](#sharing) |
 
 **A model:**
@@ -5344,8 +5344,8 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 Rules and order: [`docs/specs/LLM-PROVIDERS.md`](specs/LLM-PROVIDERS.md#which-model-a-question-runs-on-1393).
 
 - **`POST /data-agent/chats/:id/messages`** takes `modelId` (UUID), one of [`GET /llm/models`](#llm-models). Without it the question runs on the model of the chat's last question, else your `defaultModelId`, else the platform's default. **403** `MODEL_NOT_AVAILABLE` when you cannot use the model, or it does not exist (the answer is the same); nothing is stored. The checks run in this order: chat (404), ontology access (403 `ONTOLOGY_ACCESS_REMOVED`), ontology switched off (409), model (403).
-- **`GET /data-agent/chats/:id`** has `model` (`{ id, name }`, or `null` when no registered model would answer): what the next question runs on when it names none. With `modelNotice` (`{ "code": "model_unavailable", "from": "...", "to": "..." }`, display names) when the model it would have been is no longer there for you.
-- **Assistant messages** have `metadata.answerModel` (`{ id, name, provider }`, the display names of then; absent on older answers), and `metadata.modelNotice` when that answer ran on another model than the one lost, also one lost between the question and the start of its answer.
+- **`GET /data-agent/chats/:id`** has `model` (`{ id, name }`, or `null` when no registered model would answer): what the next question runs on when it names none. With `modelNotice` (`{ "code": "model_unavailable", "from": "...", "to": "..." }`, display names) when the model it would have been is no longer there for you. Reading it changes nothing.
+- **Assistant messages** have `metadata.answerModel` (`{ id, name, provider }`, the display names of then; absent on older answers), and `metadata.modelNotice` when that answer ran on another model than the one lost, also one lost between the question and the start of its answer. A lost default of yours is reported by one question; later ones skip it without a notice, and it counts again when the model is back.
 - The stream route takes no model. `POST /data-agent/chats` and `PATCH /data-agent/chats/:id` accept `llmProvider` for one release and ignore it; chats from before still return it.
 
 #### Activity events and the model call time limit (DA5.1)
@@ -6785,7 +6785,7 @@ Each kind is returned only to a caller holding its permission. That is the permi
 
 | kind | severity | When | Permission |
 |------|----------|------|------------|
-| `no_llm_provider` | `error` | No enabled LLM provider | `llm_providers:write` |
+| `no_llm_provider` | `error` | Nothing would answer a question: `available` of [`GET /llm/models`](#llm-models) is false | `llm_providers:write` |
 | `semantic_model_run_failed` | `error` | The latest run of a semantic model is `failed`, and it started within the last 7 days | `semantic_models:generate` |
 | `ontology_failed` | `error` | An ontology has status `failed` | `ontologies:write` |
 | `ontology_needs_treatment` | `error` | The latest completed [check-up](#ontology-doctor) of a ready ontology has the verdict `needs_treatment`, acknowledged findings left out. Not while `ontologyDoctor.enabled` is off | `ontologies:read` |

@@ -14,7 +14,7 @@ import type { UseHomeSummaryResult } from '../../hooks/useHomeSummary';
 // ---------------------------------------------------------------------------
 
 vi.mock('../../hooks/useHomeSummary');
-vi.mock('../../hooks/useLlmProviders');
+vi.mock('../../hooks/useLlmModels');
 vi.mock('../../hooks/useUserSettings');
 vi.mock('../../services/aiUsage', () => ({ getMyBudget: vi.fn() }));
 vi.mock('../../services/api', () => ({
@@ -28,7 +28,10 @@ vi.mock('react-router-dom', async () => {
 });
 
 import { useHomeSummary } from '../../hooks/useHomeSummary';
-import { useLlmProviders } from '../../hooks/useLlmProviders';
+import { useLlmModels } from '../../hooks/useLlmModels';
+import { GPT, MODELS, OPUS, SONNET } from '../helpers/models';
+import { LAST_MODEL_STORAGE_KEY } from '../../components/ask';
+import type { AvailableModel } from '../../types';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import * as api from '../../services/api';
 import { getMyBudget } from '../../services/aiUsage';
@@ -131,14 +134,8 @@ function mockSummary(summary: HomeSummary | null, extra: Partial<UseHomeSummaryR
   });
 }
 
-function mockProviders(count: number) {
-  vi.mocked(useLlmProviders).mockReturnValue({
-    providers: Array.from({ length: count }, (_, i) => ({ type: `p${i}`, enabled: true }) as any),
-    defaultProvider: count > 0 ? 'openai' : null,
-    isLoading: false,
-    error: null,
-    refresh: vi.fn(),
-  });
+function mockModels(models: AvailableModel[], noProvider = false) {
+  vi.mocked(useLlmModels).mockReturnValue({ models, isLoading: false, error: null, noProvider, refresh: vi.fn() });
 }
 
 /** The setup file's Notification mock; home must never call it on load. */
@@ -148,16 +145,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
   mockSummary(readySummary());
-  mockProviders(1);
+  mockModels([SONNET]);
   vi.mocked(useUserSettings).mockReturnValue({
-    settings: { theme: 'system', profile: { displayName: null, useProviderImage: true, customImageUrl: null }, defaultProvider: undefined, version: 1 } as any,
+    settings: { theme: 'system', profile: { displayName: null, useProviderImage: true, customImageUrl: null }, version: 1 } as any,
     isLoading: false,
     error: null,
     isSaving: false,
     updateSettings: vi.fn(),
     updateTheme: vi.fn(),
     updateProfile: vi.fn(),
-    updateDefaultProvider: vi.fn(),
+    updateDefaultModel: vi.fn(),
     refresh: vi.fn(),
   });
   vi.mocked(useNavigate).mockReturnValue(mockNavigate);
@@ -424,7 +421,6 @@ describe('HomePage, asking', () => {
       expect(api.createDataChat).toHaveBeenCalledWith({
         name: 'How many orders last month?',
         ontologyId: 'ont-sales',
-        llmProvider: 'openai',
       });
       expect(mockNavigate).toHaveBeenCalledWith('/agent/chat-99', {
         state: { initialQuestion: 'How many orders last month?', initialMode: 'standard' },
@@ -464,7 +460,7 @@ describe('HomePage, asking', () => {
   });
 
   it('disables the composer with the reason when no AI provider is configured', () => {
-    mockProviders(0);
+    mockModels([], true);
     renderAs(mockUser);
 
     expect(screen.getByLabelText('Your question')).toBeDisabled();
@@ -473,11 +469,32 @@ describe('HomePage, asking', () => {
   });
 
   it('gives someone who manages providers a link to add one', () => {
-    mockProviders(0);
+    mockModels([], true);
     renderAs();
 
     expect(screen.getByLabelText('Your question')).toBeDisabled();
     expect(screen.getByRole('link', { name: 'Add a provider' })).toHaveAttribute('href', '/admin/settings/llm-providers');
+  });
+});
+
+describe('HomePage without a model in the list, while a provider answers (#1394)', () => {
+  it('asks as usual, and names no model', async () => {
+    mockModels([]);
+    window.localStorage.setItem(LAST_MODEL_STORAGE_KEY, OPUS.id);
+    vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-env' } as any);
+    renderAs();
+
+    expect(screen.queryByText(/No AI provider is configured/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ask-model')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Answer options' }));
+    expect(screen.getByRole('menuitemradio', { name: /Deep research/ })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Model/ })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+
+    await userEvent.type(screen.getByLabelText('Your question'), 'Q');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/agent/chat-env', expect.anything()));
+    expect(mockNavigate.mock.calls[0][1].state).not.toHaveProperty('initialModel');
   });
 });
 
@@ -696,20 +713,20 @@ const STARTERS = [
 
 describe('HomePage, Deep research in the composer (HOME.10)', () => {
   // The API mock has no features call: the control depends on nothing (#540).
-  it('offers Standard and Deep research from the first render, with Standard preselected', () => {
+  it('offers Standard and Deep research from the first render, with Standard preselected', async () => {
     renderAs();
-    const group = screen.getByRole('group', { name: 'Answer mode' });
-    expect(within(group).getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('ask-mode-tag')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Answer options' }));
+    expect(screen.getByRole('menuitemradio', { name: /^Standard/ })).toBeChecked();
+    expect(screen.getByRole('menuitemradio', { name: /^Deep research/ })).not.toBeChecked();
   });
 
   it('opens the chat with the chosen mode', async () => {
     vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-research' } as any);
     renderAs();
 
-    const group = await screen.findByRole('group', { name: 'Answer mode' });
-    expect(within(group).getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
-    await userEvent.click(within(group).getByRole('button', { name: 'Deep research' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Answer options' }));
+    await userEvent.click(screen.getByRole('menuitemradio', { name: /^Deep research/ }));
     await userEvent.type(screen.getByLabelText('Your question'), 'Why did returns rise?');
     await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
 
@@ -718,6 +735,60 @@ describe('HomePage, Deep research in the composer (HOME.10)', () => {
         state: { initialQuestion: 'Why did returns rise?', initialMode: 'deep_research' },
       }),
     );
+  });
+});
+
+describe('HomePage, the model of a new chat (#1394)', () => {
+  const ownDefault = (defaultModelId: string | null) =>
+    vi.mocked(useUserSettings).mockReturnValue({ settings: { defaultModelId } } as unknown as ReturnType<typeof useUserSettings>);
+
+  async function ask() {
+    vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-m' } as any);
+    await userEvent.type(screen.getByLabelText('Your question'), 'Q');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    return (mockNavigate.mock.calls[0][1] as { state: { initialModel?: unknown } }).state.initialModel;
+  }
+
+  it('says nothing about models to someone with one, also when another one is remembered', async () => {
+    window.localStorage.setItem(LAST_MODEL_STORAGE_KEY, OPUS.id);
+    renderAs();
+    expect(screen.queryByTestId('ask-model')).not.toBeInTheDocument();
+    expect(await ask()).toBeUndefined();
+  });
+
+  it('leaves the choice to the server while the person made none', async () => {
+    mockModels(MODELS);
+    renderAs();
+    expect(screen.getByRole('button', { name: 'Model: Claude Sonnet' })).toBeInTheDocument();
+    expect(await ask()).toBeUndefined();
+  });
+
+  it('starts with the one last used in this browser', async () => {
+    mockModels(MODELS);
+    window.localStorage.setItem(LAST_MODEL_STORAGE_KEY, GPT.id);
+    renderAs();
+    expect(screen.getByRole('button', { name: 'Model: GPT' })).toBeInTheDocument();
+    expect(await ask()).toEqual({ id: GPT.id, name: GPT.name });
+  });
+
+  it("puts the person's own default above it", async () => {
+    mockModels(MODELS);
+    window.localStorage.setItem(LAST_MODEL_STORAGE_KEY, GPT.id);
+    ownDefault(OPUS.id);
+    renderAs();
+    expect(screen.getByRole('button', { name: 'Model: Claude Opus' })).toBeInTheDocument();
+    expect(await ask()).toBeUndefined();
+  });
+
+  it('sends a choice made here, and remembers it', async () => {
+    mockModels(MODELS);
+    ownDefault(OPUS.id);
+    renderAs();
+    await userEvent.click(screen.getByTestId('ask-model'));
+    await userEvent.click(screen.getByRole('menuitemradio', { name: /^GPT/ }));
+    expect(window.localStorage.getItem(LAST_MODEL_STORAGE_KEY)).toBe(GPT.id);
+    expect(await ask()).toEqual({ id: GPT.id, name: GPT.name });
   });
 });
 

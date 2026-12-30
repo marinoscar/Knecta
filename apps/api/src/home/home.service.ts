@@ -4,7 +4,7 @@ import { trace, Span, SpanKind, SpanStatusCode } from '@opentelemetry/api';
 import { isAdministrator } from '../access/access-actor';
 import { AccessService } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { LlmService } from '../llm/llm.service';
+import { AvailableModelsService } from '../llm/available-models.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { isOutOfDate } from '../semantic-models/utils/semantic-model-hash';
@@ -65,7 +65,7 @@ export class HomeService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly llmService: LlmService,
+    private readonly availableModels: AvailableModelsService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly doctor: DoctorReadService,
     private readonly access: AccessService,
@@ -273,8 +273,8 @@ export class HomeService {
     const canOntologies = can(PERMISSIONS.ONTOLOGIES_WRITE);
     const canDoctor = can(PERMISSIONS.ONTOLOGIES_READ);
 
-    const [providers, latestRuns, ontologies, drafts] = await Promise.all([
-      canLlm ? this.llmService.getEnabledProviders() : Promise.resolve(null),
+    const [answering, latestRuns, ontologies, drafts] = await Promise.all([
+      canLlm ? this.availableModels.of(user) : Promise.resolve(null),
       canRuns
         ? this.prisma.semanticModelRun.findMany({
             where: {
@@ -312,7 +312,7 @@ export class HomeService {
 
     const items: HomeAttentionItem[] = [];
 
-    if (providers && providers.length === 0) {
+    if (answering && !answering.available) {
       items.push({ kind: 'no_llm_provider', severity: 'error', entityId: null, entityName: null, at: null, count: null });
     }
 

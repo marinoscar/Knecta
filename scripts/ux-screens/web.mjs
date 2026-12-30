@@ -1720,6 +1720,15 @@ const HOME_SUMMARY_FIRST_RUN = {
   },
   sectionErrors: [],
 };
+// `GET /llm/models`: the models a person may use (#1394), and what the question box shows of them.
+const askProviders = { anthropic: { id: 'p-1', name: 'Anthropic' }, azure: { id: 'p-2', name: 'Azure OpenAI, East US' }, own: { id: 'p-3', name: 'In-house models' } };
+const ASK_MODELS = [
+  { id: 'lm-1', name: 'Claude Sonnet', description: 'Balanced, for everyday questions', provider: askProviders.anthropic, isDefault: true },
+  { id: 'lm-2', name: 'Claude Opus', description: 'Best for hard analysis', provider: askProviders.anthropic, isDefault: false },
+  { id: 'lm-4', name: 'GPT', description: 'Strong general model', provider: askProviders.azure, isDefault: false },
+  { id: 'lm-5', name: 'In-house model', description: 'Runs inside our own network', provider: askProviders.own, isDefault: false },
+];
+const answeredBy = (index) => ({ answerModel: { id: ASK_MODELS[index].id, name: ASK_MODELS[index].name, provider: ASK_MODELS[index].provider.name } });
 const chatDetail = {
   ...chats[0],
   messages: [
@@ -1728,7 +1737,7 @@ const chatDetail = {
       id: 'msg-2', chatId: 'ch-1', role: 'assistant', status: 'complete', createdAt: ago(29),
       content: 'Your top five customers brought in **$4.82M** last quarter, 31% of revenue.\n\n| Customer | Q3 revenue | Change vs Q2 |\n|---|---:|---:|\n| Northwind Energy | $1.42M | +12% |\n| Contoso Drilling | $1.10M | +4% |\n| Fabrikam Midstream | $0.91M | −6% |\n| Tailspin Logistics | $0.74M | +21% |\n| Adatum Services | $0.65M | +2% |\n\nTailspin grew fastest, driven by two new contracts in the Permian territory. Fabrikam is the only one that shrank.',
       metadata: {
-        datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 },
+        datasetsUsed: ['customers', 'orders', 'territories'], ...answeredBy(0), durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 },
         // DA4.22: next questions built in code from the answer's receipt.
         followUps: [
           { text: 'Top 5 customers by revenue by sales territory', kind: 'drill' },
@@ -1749,7 +1758,7 @@ const verifiedChatDetail = {
       id: 'msg-4', chatId: 'ch-3', role: 'assistant', status: 'complete', createdAt: ago(60 * 26 - 1),
       content: 'Net revenue last quarter was **$15.6M**.\n\n| Region | Net revenue |\n|---|---:|\n| Permian | $6.10M |\n| Gulf Coast | $4.72M |\n| Rockies | $2.95M |\n| Mid-Continent | $1.83M |\n\nThe Permian region alone brought in 39%.',
       metadata: {
-        datasetsUsed: ['orders', 'territories'], durationMs: 5200, tokensUsed: { prompt: 3900, completion: 410, total: 4310 },
+        datasetsUsed: ['orders', 'territories'], ...answeredBy(0), durationMs: 5200, tokensUsed: { prompt: 3900, completion: 410, total: 4310 },
         toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: revenueSql }, result: '4 rows' }],
         verifiedQueryUsed: { id: 'vq-1', question: 'Net revenue by region for a quarter' },
       },
@@ -1769,7 +1778,7 @@ const insightsChatDetail = {
       id: 'msg-42', chatId: 'ch-6', role: 'assistant', status: 'complete', createdAt: ago(5),
       content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n| Permian | 128 | 9.4 |\n| Eagle Ford | 97 | 7.1 |\n| Bakken | 64 | 12.8 |\n| Marcellus | 41 | 5.2 |\n| Haynesville | 33 | 6.0 |\n| Gulf Coast | 18 | 3.7 |',
       metadata: {
-        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3650, completion: 560, total: 4210 },
+        datasetsUsed: ['work_orders', 'assets'], ...answeredBy(1), durationMs: 6900, tokensUsed: { prompt: 3650, completion: 560, total: 4210 },
         plan: { complexity: 'analytical', intent: 'Overdue work orders by region', steps: [{ id: 1, description: 'Overdue work orders by region', strategy: 'sql' }] },
         executedQueries: [
           xq({ id: 'step-1', origin: 'repaired', sql: insightsOverdueSql, rowCount: 6, durationMs: 412 }),
@@ -1919,7 +1928,7 @@ const researchReportChatDetail = {
   id: 'ch-9', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(20), updatedAt: ago(17),
   messages: [
     { id: 'msg-61', chatId: 'ch-9', role: 'user', content: RESEARCH_QUESTION, status: 'complete', createdAt: ago(20) },
-    { id: 'msg-62', chatId: 'ch-9', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: researchMetadata, feedback: null },
+    { id: 'msg-62', chatId: 'ch-9', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: { ...researchMetadata, ...answeredBy(1) }, feedback: null },
   ],
 };
 // DA4.18: answer feedback. ch-2 is an answer the owner can rate; the Review tab lists
@@ -1933,7 +1942,7 @@ const feedbackChatDetail = {
       id: 'msg-6', chatId: 'ch-2', role: 'assistant', status: 'complete', createdAt: ago(60 * 3 - 1),
       content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97. Bakken has fewer, but the longest delays.',
       metadata: {
-        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3800, completion: 410, total: 4210 },
+        datasetsUsed: ['work_orders', 'assets'], ...answeredBy(0), durationMs: 6900, tokensUsed: { prompt: 3800, completion: 410, total: 4210 },
         toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueSql }, result: '6 rows' }],
       },
       feedback: null,
@@ -1972,7 +1981,7 @@ const evidenceChatDetail = {
       id: 'msg-6', chatId: 'ch-4', role: 'assistant', status: 'complete', createdAt: ago(39),
       content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97.',
       metadata: {
-        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3600, completion: 610, total: 4210 },
+        datasetsUsed: ['work_orders', 'assets'], ...answeredBy(1), durationMs: 6900, tokensUsed: { prompt: 3600, completion: 610, total: 4210 },
         toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: evidenceOverdueSql }, result: '6 rows' }],
         verificationReport: { status: 'passed', passed: true, checks: [{ name: 'row_count', passed: true, message: '6 rows' }] },
         dataLineage: { datasets: ['work_orders', 'assets'], joins: [{ from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }], grain: 'region', rowCount: 6, timeWindow: '1 to 21 December 2026' },
@@ -2092,6 +2101,32 @@ const adminLlmProviders = [
     adminModel('p-3', 'lm-6', 'house-8b', 'House small', 'For simple questions', { enabled: false, lastTestResult: false, lastTestChecks: toolCheckFailed, needsTest: true }),
   ]),
 ];
+// The longest names the API allows: 100 characters for a model, and as long an ontology name.
+const LONG_MODELS = [
+  { ...ASK_MODELS[1], id: 'lm-long', name: 'Claude Opus for the quarterly analysis of maintenance spend, budgets and suppliers in all regions 20', description: 'The longest name an administrator can give a model, with a description that needs more than one line on a phone', isDefault: true },
+  ...ASK_MODELS.slice(2),
+];
+const longNames = (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/llm\/models$/.test(p)) return { models: LONG_MODELS };
+  if (/\/home\/summary$/.test(p)) return { ...HOME_SUMMARY, ontologies: HOME_SUMMARY.ontologies.map((o) => ({ ...o, name: 'Maintenance spend, budgets and suppliers of all regions and all plants since the start of the year' })) };
+  if (/\/data-agent\/chats\/ch-6$/.test(p)) return { ...insightsChatDetail, model: { id: 'lm-long', name: LONG_MODELS[0].name }, ontology: { ...insightsChatDetail.ontology, name: 'Maintenance spend, budgets and suppliers of all regions and all plants since the start of the year' } };
+  return undefined;
+};
+const oneModel = (method, path) => (method === 'GET' && /\/llm\/models$/.test(path) ? { models: ASK_MODELS.slice(0, 1), available: true } : undefined);
+const openAnswerOptions = async (p) => {
+  await p.getByRole('button', { name: 'Answer options' }).click();
+  await p.getByRole('menuitemradio', { name: /^Deep research/ }).waitFor();
+  await p.waitForTimeout(400);
+};
+const openModelList = async (p) => {
+  await openAnswerOptions(p);
+  await p.getByRole('menuitem', { name: /^Model/ }).click();
+  await p.getByRole('menuitemradio', { name: /^Claude|^GPT/ }).first().waitFor();
+  await p.waitForTimeout(400);
+};
+const modelRemoved = (method, path) => (method === 'GET' && /\/data-agent\/chats\/ch-6$/.test(path) ? { ...insightsChatDetail, model: { id: 'lm-1', name: 'Claude Sonnet' }, modelNotice: { code: 'model_unavailable', from: 'Claude Opus', to: 'Claude Sonnet' } } : undefined);
 const noModelYet = { status: 'skipped', message: 'Not run: the provider has no model yet.' };
 /** Answers for the tests and refusals of the page. */
 const llmAdminReplies = (method, path) => {
@@ -2146,7 +2181,7 @@ const allowlist = [
   { id: 'a-2', email: 'james.chen@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 24 * 61), claimedBy: { id: 'u-2', email: 'james.chen@example.com' }, claimedAt: ago(60 * 24 * 60), notes: 'Data engineering' },
   { id: 'a-3', email: 'lena.fischer@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 5), claimedBy: null, claimedAt: null, notes: 'Finance analyst' },
 ];
-const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
+const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultModelId: 'lm-2', updatedAt: ago(60), version: 3 };
 // Settings > Access tokens: one of each status.
 const accessTokens = [
   { id: 't-1', name: 'Nightly report script', tokenPrefix: 'pat_9f2c', durationValue: 90, durationUnit: 'days', expiresAt: ago(-60 * 24 * 71), lastUsedAt: ago(60 * 7), createdAt: ago(60 * 24 * 19), revokedAt: null },
@@ -2560,16 +2595,12 @@ const askAndWaitForAnswer = async (p) => {
 };
 
 // DA4.16: the mode control set to Deep research, with its hint, under a Standard answer.
-// The composer's mode control (HOME.10): a toggle from `sm` up, a menu on a phone.
+// Deep research is chosen in the plus menu of the question box (#1394); on a phone in its sheet.
 const pickDeepResearch = async (p) => {
-  const toggle = p.getByRole('button', { name: 'Deep research', exact: true });
-  if (await toggle.isVisible().catch(() => false)) {
-    await toggle.click();
-  } else {
-    await p.getByRole('button', { name: /^Answer mode:/ }).click();
-    await p.getByRole('menuitemradio', { name: 'Deep research' }).click();
-  }
+  await openAnswerOptions(p);
+  await p.getByRole('menuitemradio', { name: /^Deep research/ }).click();
   await p.getByText(/^Deep research plans the work/).waitFor();
+  await p.waitForTimeout(300);
 };
 const chooseDeepResearch = async (p) => {
   await pickDeepResearch(p);
@@ -3297,6 +3328,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
     [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
+    [/^\/llm\/models$/, () => ({ models: ASK_MODELS, available: true })],
     [/^\/llm\/providers$/, () => ({ providers: q.get('scope') === 'all' ? adminLlmProviders : llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
     [/^\/oauth\/mcp-info$/, () => mcpInfo],
@@ -3605,6 +3637,17 @@ const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // #1394: the plus menu of the question box, its model list, Deep research as a tag, one model only, and the longest names.
+  { name: 'ask-options', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], action: openAnswerOptions },
+  { name: 'ask-models', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], action: openModelList },
+  { name: 'ask-deep-research', path: '/', settle: 1200, viewports: ['desktop', 'phone', 'w360'], modes: ['dark'], action: pickDeepResearch },
+  { name: 'ask-one-model', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], respond: oneModel, action: openAnswerOptions },
+  { name: 'ask-long-names', path: '/', settle: 1200, viewports: ['desktop', 'w360'], modes: ['dark'], respond: longNames, action: pickDeepResearch },
+  { name: 'ask-long-names-list', path: '/', settle: 1200, viewports: ['desktop', 'w360'], modes: ['dark'], respond: longNames, action: openModelList },
+  { name: 'agent-long-names', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'w360'], modes: ['dark'], respond: longNames },
+  { name: 'agent-options', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], webSearch: true, action: openAnswerOptions },
+  { name: 'agent-model-list', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByTestId('ask-model').click(); await p.getByRole('menuitemradio', { name: /^GPT/ }).waitFor(); await p.waitForTimeout(400); } },
+  { name: 'agent-model-removed', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], respond: modelRemoved },
   // Nothing is connected yet: an administrator may start with the sample data (#1007).
   { name: 'home-first-run-connect', path: '/', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? { ...HOME_SUMMARY_FIRST_RUN, state: 'new', setup: { step: 'connect', connection: null, run: null } } : undefined) },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
@@ -4633,6 +4676,8 @@ const SHOTS = [
   { name: 'admin-agents-models', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Data Agent Configuration' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // #1394: the person's own default model.
+  { name: 'settings-ai-model', path: '/settings/ai-model', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   // A person's own AI usage, near their daily cap (#997, mock 06 of docs/ux/mocks/ai-usage).
   { name: 'settings-ai-usage', path: '/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true, respond: AI_USAGE.respondMine(1_620_000, 2_000_000) },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -4820,7 +4865,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: shot.webSearch === true }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);

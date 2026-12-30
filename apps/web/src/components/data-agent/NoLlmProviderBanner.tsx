@@ -5,23 +5,18 @@ import { usePermissions } from '../../hooks/usePermissions';
 export const LLM_PROVIDERS_ADMIN_PATH = '/admin/settings/llm-providers';
 
 export interface NoLlmProviderBannerProps {
-  /** Providers are still loading: render nothing. */
-  isLoading: boolean;
-  /** The provider fetch failed: render nothing (the error is handled elsewhere). */
-  error: string | null;
-  /** Number of enabled providers returned. */
-  providerCount: number;
+  /** From `useLlmModels`: an empty list of models alone is not enough. */
+  noProvider: boolean;
 }
 
 /**
  * Warns that no AI provider is configured, so the Data Agent cannot answer.
- * Shown only once providers have loaded without error and the list is empty.
  * Users who can manage providers get a link to the admin page.
  */
-export function NoLlmProviderBanner({ isLoading, error, providerCount }: NoLlmProviderBannerProps) {
+export function NoLlmProviderBanner({ noProvider }: NoLlmProviderBannerProps) {
   const { hasPermission } = usePermissions();
 
-  if (isLoading || error || providerCount > 0) return null;
+  if (!noProvider) return null;
 
   const canManage = hasPermission('llm_providers:write');
 

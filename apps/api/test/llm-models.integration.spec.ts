@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
@@ -85,18 +86,43 @@ describe('LLM models (integration)', () => {
     it('shows every model that is on to an administrator, with nothing of the provider but its name', async () => {
       const admin = await createMockAdminUser(context);
       const { body } = await call('get', '/api/llm/models', admin.accessToken).expect(200);
-      expect(body).toEqual({ data: { models: [shown('m1', 'Standard', true), shown('m2', 'Large', false)] } });
+      expect(body).toEqual({ data: { models: [shown('m1', 'Standard', true), shown('m2', 'Large', false)], available: true } });
       expect((context.prismaMock.llmModel.findMany as jest.Mock).mock.calls[0][0].where).toEqual({ AND: [everyModel, {}] });
     });
 
     it('asks AccessService for anyone else: the default model, and those shared with them', async () => {
       for (const user of [await createMockContributorUser(context), await createMockViewerUser(context)]) {
         const { body } = await call('get', '/api/llm/models', user.accessToken).expect(200);
-        expect(body).toEqual({ data: { models: [shown('m1', 'Standard', true)] } });
+        expect(body).toEqual({ data: { models: [shown('m1', 'Standard', true)], available: true } });
         const userId = user.id;
         const reached = { some: { OR: [{ subject: 'everyone' }, { userId }, { group: { members: { some: { userId } } } }] } };
         expect((context.prismaMock.llmModel.findMany as jest.Mock).mock.lastCall[0].where).toEqual({ AND: [everyModel, { AND: [{ OR: [{ isDefault: true }, { grants: reached }] }] }] });
       }
+    });
+  });
+
+  describe('GET /api/llm/models without a model', () => {
+    const answer = async () => (await call('get', '/api/llm/models', (await createMockViewerUser(context)).accessToken).expect(200)).body.data;
+    beforeEach(() => {
+      const db = context.prismaMock as any;
+      db.llmModel.findMany.mockResolvedValue([]);
+      db.llmProvider.findFirst.mockResolvedValue(null);
+      db.userSettings.findUnique.mockResolvedValue(null);
+    });
+    const environment = (values: Record<string, string>) => {
+      const config = context.module.get(ConfigService);
+      const real = config.get.bind(config);
+      jest.spyOn(config, 'get').mockImplementation(((key: string, ...rest: any[]) => (key.startsWith('llm.') ? values[key] : (real as any)(key, ...rest))) as any);
+    };
+    afterEach(() => jest.restoreAllMocks());
+
+    it('says whether the environment answers, and nothing of it', async () => {
+      environment({ 'llm.openai.apiKey': 'sk-secret', 'llm.openai.model': 'secret-model' });
+      expect(await answer()).toEqual({ models: [], available: true });
+      environment({ 'llm.anthropic.apiKey': 'sk-secret' });
+      expect(await answer()).toEqual({ models: [], available: false });
+      environment({});
+      expect(await answer()).toEqual({ models: [], available: false });
     });
   });
 

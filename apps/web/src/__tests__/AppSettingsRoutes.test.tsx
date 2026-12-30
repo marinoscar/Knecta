@@ -48,7 +48,7 @@ function stub(name: string) {
 vi.mock('../pages/HomePage', () => stub('home'));
 vi.mock('../pages/settings/ProfileSettingsPage', () => stub('profile'));
 vi.mock('../pages/settings/AppearanceSettingsPage', () => stub('appearance'));
-vi.mock('../pages/settings/AiProviderSettingsPage', () => stub('ai-provider'));
+vi.mock('../pages/settings/AiModelSettingsPage', () => stub('ai-model'));
 vi.mock('../pages/settings/AiUsageSettingsPage', () => stub('my-ai-usage'));
 vi.mock('../pages/settings/ConnectedAppsPage', () => stub('connected-apps'));
 vi.mock('../pages/settings/AccessTokensPage', () => stub('tokens'));
@@ -96,7 +96,7 @@ describe('settings routes', () => {
   it.each([
     ['/settings/profile', 'profile'],
     ['/settings/appearance', 'appearance'],
-    ['/settings/ai-provider', 'ai-provider'],
+    ['/settings/ai-model', 'ai-model'],
     ['/settings/ai-usage', 'my-ai-usage'],
     ['/settings/connected-apps', 'connected-apps'],
     ['/settings/tokens', 'tokens'],
@@ -115,6 +115,11 @@ describe('settings routes', () => {
     await visit('/connections/new', { ...mockUser, permissions: ['connections:read'] });
     expect(await screen.findByText(/You do not have permission to add connections/)).toBeInTheDocument();
     expect(screen.queryByRole('form', { name: 'New connection' })).not.toBeInTheDocument();
+  });
+
+  it('sends the old address of the AI model page to the new one (#1394)', async () => {
+    await visit('/settings/ai-provider', mockUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('ai-model /settings/ai-model');
   });
 
   it('routes /settings to the settings hub', async () => {

@@ -33,8 +33,10 @@ const SERVICE = 'data-agent/data-agent.service.ts';
 
 describe('the model of a question (architecture)', () => {
   it('is decided in one service, asked by the service that stores the question', () => {
-    expect(naming(/\bmodels\.(decide|confirm)\(/)).toEqual([SERVICE]);
-    expect(naming(/\bmayUseModel\b|\busableModels\b/)).toEqual(['llm/llm-models.controller.ts', 'llm/model-access.service.ts', 'llm/model-choice.service.ts']);
+    // `available-models.service.ts` asks what a question would run on, to say whether one would be answered
+    expect(naming(/\b(models|choice)\.(decide|confirm)\(/)).toEqual([SERVICE, 'llm/available-models.service.ts']);
+    expect(naming(/\.noteDefault\(/)).toEqual([SERVICE]);
+    expect(naming(/\bmayUseModel\b|\busableModels\b/)).toEqual(['llm/available-models.service.ts', 'llm/model-access.service.ts', 'llm/model-choice.service.ts']);
   });
 
   it('reaches an answer from its message only: on the stream, in MCP, and from the arm of a benchmark', () => {
@@ -53,6 +55,11 @@ describe('the model of a question (architecture)', () => {
 
   it('the columns behind it are known to three files', () => {
     expect(naming(/\bmodelChoice\b|\blastModelName\b/)).toEqual([SERVICE, 'data-agent/model-columns.ts', 'llm/model-choice.service.ts']);
+  });
+
+  it('the name of a person\'s default, which says whether its loss was reported, is known to two files', () => {
+    // In `phase-request.ts` it is another thing: a parameter with the name of a provider's own model
+    expect(naming(/\bdefaultModelName\b/)).toEqual(['llm/model-choice.service.ts', 'llm/phase-request.ts', 'settings/user-settings/user-settings.service.ts']);
   });
 
   it('no MCP tool lists or changes models', () => {

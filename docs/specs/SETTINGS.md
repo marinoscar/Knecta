@@ -53,7 +53,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 │                                                               │
 │  SettingsPage → useUserSettings hook → API client          │
 │  SystemSettingsPage → useSystemSettings hook → API client  │
-│  ThemeSettings, ProfileSettings, DefaultProviderSettings    │
+│  ThemeSettings, ProfileSettings, DefaultModelSettings       │
 │  UISettings, WebSearchSettingsForm, DataAgentSettings       │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
@@ -87,7 +87,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 
 #### Frontend
 - **Pages**: a hub and one page per card, under `apps/web/src/pages/settings/` (user, `/settings`) and `apps/web/src/pages/admin/` (administration, `/admin/settings`); the cards are declared in `apps/web/src/config/userSettingsSections.ts` and `adminSections.ts`
-- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `WebSearchSettingsForm.tsx`, `DataAgentSettings.tsx` and one form per settings block)
+- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultModelSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `WebSearchSettingsForm.tsx`, `DataAgentSettings.tsx` and one form per settings block)
 - **Hooks**: `useUserSettings.ts`, `useSystemSettings.ts` - State management and optimistic concurrency
 - **Types**: TypeScript interfaces matching Zod schemas
 - **API Client**: `services/api.ts` - HTTP requests with `If-Match` header handling
@@ -167,9 +167,9 @@ export const userSettingsSchema = z.object({
 | `dataAgent.activityLogOpen` | Boolean | `undefined` (closed) | The activity log under the Data Agent's activity line is open (DA5.2, #472); PATCH merges `dataAgent` key by key |
 | `timeZone` | String | `undefined` (not chosen) | The person's time zone: an IANA id or `UTC`; an offset, an abbreviation or an unknown name is 400. PATCH `null` removes it; PUT without it removes it. Returned by `GET /api/auth/me` (`null` when absent). Personal data: never logged with content, never in user lists or exports (`docs/specs/TIME-ZONES.md`) |
 
-**Default model** (`defaultModelId`, #1393): the registered model the person's questions run on when the chat has none yet. It is in the requests and responses of the three routes, but not in the stored JSON: it has the columns `user_settings.default_model_id` (set null when the model is deleted) and `default_model_name` (stays, for the notice), because a server of the version before drops JSON keys it does not know. One the person cannot use is 400 `MODEL_NOT_AVAILABLE`; the stored one sent back by a `PUT` is accepted. `null` removes it. When it is lost later, `GET` still returns it and the question runs on the platform's default, with a notice ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#which-model-a-question-runs-on-1393)).
+**Default model** (`defaultModelId`, #1393): the registered model the person's questions run on when the chat has none yet. It is in the requests and responses of the three routes, but not in the stored JSON: it has the columns `user_settings.default_model_id` (set null when the model is deleted) and `default_model_name` (stays, for the notice), because a server of the version before drops JSON keys it does not know. One the person cannot use is 400 `MODEL_NOT_AVAILABLE`; the stored one sent back by a `PUT` is accepted. `null` removes it. When it is lost later, `GET` still returns it and questions run on the platform's default, the first with a notice, until the model is back. `default_model_name` is null once the notice was given ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#which-model-a-question-runs-on-1393)).
 
-`defaultProvider` in the stored JSON is what it replaced. It is still read, as a model of that provider, until the person chooses a model, and is no longer returned or accepted: in a request it is ignored (for one release).
+`defaultProvider` in the stored JSON is what it replaced. It is still read, as a model of that provider, until the person chooses a model or a question reports it as lost (it then becomes the id of that model), and is no longer returned or accepted: in a request it is ignored (for one release).
 
 ### Default Values
 
@@ -1088,7 +1088,7 @@ If-Match: 13
 
 ### User Settings Pages
 
-`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider**, **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **AI model** (with two or more models in `GET /api/llm/models`), **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiModelSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 
@@ -1147,17 +1147,17 @@ If-Match: 13
 
 ---
 
-### Default Provider Settings Component
+### Default Model Settings Component
 
-**Location**: `apps/web/src/components/settings/DefaultProviderSettings.tsx`
+**Location**: `apps/web/src/components/settings/DefaultModelSettings.tsx` (Settings → AI model, `/settings/ai-model`)
 
-**Purpose**: Select default LLM provider for Data Agent
+**Purpose**: The model a person's new questions start with
 
 **Features**:
-- Dropdown with available providers (from `GET /api/llm/providers`)
-- Displays provider name and icon
-- Saves to `userSettings.defaultProvider`
-- Used by Data Agent to determine which LLM to use when multiple providers are configured
+- One choice from the models of `GET /api/llm/models`, under one heading per provider, with their descriptions and "Default" on the platform's default
+- Saved to `userSettings.defaultModelId` as soon as it is chosen
+- The card is hidden from a person with fewer than two models
+- Details: `docs/specs/LLM-PROVIDERS.md`, "Default Model of a Person"
 
 ---
 
@@ -1409,7 +1409,7 @@ Audit events enable:
 | `apps/web/src/config/userSettingsSections.ts`, `adminSections.ts` | Card declarations |
 | `apps/web/src/pages/settings/` | User settings hub and card pages |
 | `apps/web/src/pages/admin/` | Administration hub and card pages |
-| `apps/web/src/components/settings/` | Theme, profile and default provider components; page shell |
+| `apps/web/src/components/settings/` | Theme, profile and default model components; page shell |
 | `apps/web/src/components/admin/` | System settings forms |
 | `apps/web/src/hooks/useUserSettings.ts`, `useSystemSettings.ts` | State and API calls |
 
@@ -1562,7 +1562,7 @@ File: `apps/web/src/__tests__/components/admin/DataAgentSettings.test.tsx`
    - Change theme → Verify UI updates immediately
    - Set display name → Save → Verify name appears in user menu
    - Upload custom avatar → Save → Verify image appears in header
-   - Set default provider → Save → Verify Data Agent uses provider
+   - With two or more models: Settings → AI model → choose one → Verify a new question names it in its box and in its answer
 
 2. **System Settings**:
    - Login as admin

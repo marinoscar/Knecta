@@ -472,6 +472,7 @@ export class DataAgentService {
       const stored = await whenChatGone(() => store(choice), () => null);
       if (stored) {
         this.logger.log(`Message pair created in chat ${chatId}`);
+        if (choice) await this.models.noteDefault(person.id, choice);
         return stored;
       }
       const modelGone = !again && !!choice?.model && !(await this.prisma.llmModel.count({ where: { id: choice.model.id } }));
@@ -493,7 +494,7 @@ export class DataAgentService {
     const { chat } = message;
     const stored = storedChoice(message.modelChoice);
     const choice = await this.models.confirm(person, chat, stored);
-    if (stored && stored.id === (choice.model?.id ?? null)) return choice;
+    if (stored && stored.id === (choice.model?.id ?? null) && !choice.lost) return choice;
     await whenChatGone<unknown>(
       () =>
         this.prisma.$transaction([
@@ -502,6 +503,7 @@ export class DataAgentService {
         ]),
       () => undefined,
     );
+    await this.models.noteDefault(person.id, choice);
     return choice;
   }
 
