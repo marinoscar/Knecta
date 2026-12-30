@@ -17,11 +17,13 @@ import {
   InfoOutlined as InfoIcon,
   TravelExploreOutlined as ResearchIcon,
 } from '@mui/icons-material';
+import type { DataChatMessage } from '../../types';
 import { StatusChip } from '../../ui';
 import { ChartPanel } from './ChartPanel';
 import { EvidenceReceipt } from './EvidenceReceipt';
 import { ExplorationList } from './ExplorationList';
 import { ResearchBriefCard } from './ResearchBriefCard';
+import { AnswerModelName } from './answerModel';
 import { ConnectionsChip } from './ConnectionsChip';
 import { LinkNotCheckedHelp } from './SourceRefusalNote';
 import {
@@ -52,6 +54,8 @@ interface ResearchReportProps {
   ontologyId?: string;
   /** The connections the research read, when more than one (#649). */
   connections?: readonly string[];
+  /** The report's message metadata, for the name of the model that wrote it (#1394). */
+  metadata?: DataChatMessage['metadata'];
   /** The chat's semantic model, given only to someone who may check its relationships (needs a router; #649). */
   checkModelId?: string;
   /** The message's executed queries: they say which query datasets a finding's statement reads (#674). */
@@ -165,7 +169,7 @@ function FindingItem({
  * "What we could not answer"; "Assumptions"; "Outside context". Rendered the
  * same from the stream, after a reload and on the shared page.
  */
-export function ResearchReport({ view, renderMarkdown, durationMs, onViewFindingQueries, ontologyId, connections = [], checkModelId, executedQueries }: ResearchReportProps) {
+export function ResearchReport({ view, renderMarkdown, durationMs, onViewFindingQueries, ontologyId, connections = [], metadata, checkModelId, executedQueries }: ResearchReportProps) {
   const facts = researchFacts(view, durationMs);
   const stopped = stoppedByText(view.stoppedBy);
   const confirmed = view.findings.filter((f) => f.status === 'confirmed').length;
@@ -194,6 +198,7 @@ export function ResearchReport({ view, renderMarkdown, durationMs, onViewFinding
             {facts.join(' · ')}
           </Typography>
         )}
+        <AnswerModelName metadata={metadata} />
       </Box>
 
       {stopped && (

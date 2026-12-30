@@ -1,5 +1,6 @@
 /**
- * ACC.10 (#1384): the access review and its export on a real PostgreSQL.
+ * ACC.10 (#1384): the access review and its export on a real PostgreSQL, LLM
+ * models included (MDL.6, #1392).
  * Opt-in: ACCESS_CONTROL_IT=1 (access-pg.helper.ts).
  */
 import { randomUUID } from 'crypto';
@@ -16,7 +17,7 @@ import { createFreshDatabase, describeAccessPg, dropDatabase, migrateDatabase } 
 import { RealApp, bootRealApp, seedDatabase, useEnvironment } from './helpers/auth-pg.helper';
 
 const DB = 'knecta_access_review';
-const ORDER: AccessItemType[] = ['ontology', 'semantic_model', 'connection'];
+const ORDER: AccessItemType[] = ['ontology', 'semantic_model', 'connection', 'ai_model'];
 
 /** A repeatable sequence, so that a failure can be run again. */
 const seeded = (seed: number) => () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
@@ -48,13 +49,16 @@ describeAccessPg('Access review on PostgreSQL (#1384)', () => {
     const { id } = await prisma.user.create({ data: { email, displayName, isActive, userRoles: { create: { roleId } } } });
     return { id, email, role, isActive, token: real.module.get(JwtService).sign({ sub: id, email, roles: [role] }) };
   }
-  const table = (type: AccessItemType): any => ({ connection: prisma.dataConnection, semantic_model: prisma.semanticModel, ontology: prisma.ontology })[type];
+  const table = (type: AccessItemType): any => ({ connection: prisma.dataConnection, semantic_model: prisma.semanticModel, ontology: prisma.ontology, ai_model: prisma.llmModel })[type];
+  let provider: string;
   const itemData = (type: AccessItemType, name: string, ownerUserId: string | null) => ({
     id: randomUUID(),
     name,
-    ownerUserId,
-    ...(type === 'connection' ? { dbType: 'postgresql', host: 'h', port: 1 } : { status: 'ready' }),
+    ...(type !== 'ai_model' && { ownerUserId }),
+    ...{ connection: { dbType: 'postgresql', host: 'h', port: 1 }, semantic_model: { status: 'ready' }, ontology: { status: 'ready' }, ai_model: { model: randomUUID(), providerId: provider } }[type],
   });
+  const newProvider = async (name: string, enabled: boolean): Promise<string> =>
+    (await prisma.llmProvider.create({ data: { type: 'openai', encryptedConfig: 'x', name, enabled } })).id;
   const item = async (type: AccessItemType, name: string, owner: Person | null = null): Promise<string> =>
     (await table(type).create({ data: itemData(type, name, owner?.id ?? null) })).id;
   const group = async (name: string, ...members: Person[]): Promise<string> =>
@@ -119,7 +123,9 @@ describeAccessPg('Access review on PostgreSQL (#1384)', () => {
     await prisma.ontology.deleteMany();
     await prisma.semanticModel.deleteMany();
     await prisma.dataConnection.deleteMany();
+    await prisma.llmProvider.deleteMany();
     await prisma.userGroup.deleteMany();
+    provider = await newProvider('On', true);
   };
 
   it('refuses a Contributor and a Viewer on both routes', async () => {
@@ -325,6 +331,102 @@ describeAccessPg('Access review on PostgreSQL (#1384)', () => {
     });
   });
 
+  describe('models of LLM providers (#1392)', () => {
+    let ana: Person;
+    let luis: Person;
+    let finance: string;
+    let everybody: number;
+    const ids = {} as Record<'open' | 'forGroup' | 'forPerson' | 'secret' | 'ofOff' | 'connection' | 'orphan', string>;
+    const found = async (query: string) => (await review(query)).items.map(({ id }) => id);
+    const file = async (query: string) => {
+      const res = await download(query);
+      const rows = rowsOf(res.body.toString('utf8')).filter((row) => row.item_id);
+      expect([res.headers['x-access-count'], res.headers['x-access-total']]).toEqual([String(rows.length), String(rows.length)]);
+      return rows;
+    };
+
+    beforeAll(async () => {
+      await clear();
+      ana = await person('contributor', 'Ana Torres');
+      luis = await person('viewer', 'Luis Vega');
+      finance = await group('Finance', luis, admin);
+      ids.open = await item('ai_model', 'Everyday');
+      await prisma.llmModel.update({ where: { id: ids.open }, data: { isDefault: true, enabled: true } });
+      ids.forGroup = await item('ai_model', 'Group');
+      ids.forPerson = await item('ai_model', 'Person');
+      ids.secret = await item('ai_model', 'Secret');
+      ids.ofOff = (await prisma.llmModel.create({ data: { ...(itemData('ai_model', 'Unused', null) as any), enabled: true, providerId: await newProvider('Off', false) } })).id;
+      ids.connection = await item('connection', 'Warehouse', ana);
+      ids.orphan = await item('ontology', 'Orders');
+      await grant('ai_model', ids.forGroup, { groupId: finance });
+      await grant('ai_model', ids.forPerson, { userId: ana.id });
+      await grant('ai_model', ids.ofOff, { userId: ana.id });
+      everybody = await prisma.user.count({ where: { isActive: true, userRoles: { none: { role: { name: 'admin' } } } } });
+    });
+
+    it('come last, without an owner, also the ones that are off', async () => {
+      const { items } = await review();
+      expect(items.map(({ id }) => id)).toEqual([ids.orphan, ids.connection, ids.open, ids.forGroup, ids.forPerson, ids.secret, ids.ofOff]);
+      expect(items.slice(2)).toMatchObject([
+        { owner: null, everyone: 'use', grants: [], grantCount: 0, peopleCount: everybody },
+        { owner: null, everyone: null, grantCount: 1, peopleCount: 1, grants: [{ subject: { kind: 'group', name: 'Finance' }, level: 'use' }] },
+        { owner: null, everyone: null, grantCount: 1, peopleCount: 1, grants: [{ subject: { kind: 'user', id: ana.id }, level: 'use' }] },
+        { owner: null, everyone: null, grants: [], grantCount: 0, peopleCount: 0 },
+        { owner: null, everyone: null, grantCount: 1, peopleCount: 1 },
+      ]);
+    });
+
+    it('every filter treats the default one as open to everyone', async () => {
+      expect(await found('&type=ai_model&shared=everyone')).toEqual([ids.open]);
+      expect(await found('&type=ai_model&shared=some')).toEqual([ids.forGroup, ids.forPerson, ids.ofOff]);
+      expect(await found('&type=ai_model&shared=private')).toEqual([ids.secret]);
+      expect(await found(`&subjectKind=user&subjectId=${ana.id}&type=ai_model`)).toEqual([ids.open, ids.forPerson, ids.ofOff]);
+      expect(await found(`&subjectKind=user&subjectId=${luis.id}`)).toEqual([ids.open, ids.forGroup]);
+      expect(await found(`&subjectKind=user&subjectId=${admin.id}&type=ai_model`)).toHaveLength(5);
+      expect(await found(`&subjectKind=group&subjectId=${finance}`)).toEqual([ids.forGroup]);
+      // From the grants alone, as the page of the providers shows it
+      expect((await access.sharedOf('ai_model', [ids.open])).get(ids.open)).toBe('private');
+    });
+
+    it('miss no owner, belong to nobody, and count for a group', async () => {
+      expect(await found('&ownerId=none')).toEqual([ids.orphan]);
+      expect(await found('&ownerId=none&type=ai_model')).toEqual([]);
+      expect(await found(`&ownerId=${ana.id}`)).toEqual([ids.connection]);
+      expect(await ownedItemCounts(prisma, [ana.id, luis.id])).toEqual(new Map([[ana.id, 1], [luis.id, 0]]));
+      const { body } = await request(real.app.getHttpServer()).get(`/api/groups/${finance}`).set('Authorization', `Bearer ${admin.token}`);
+      expect(body.data.grantCount).toBe(1);
+    });
+
+    it('the file has a row "everyone" of the default one for each person', async () => {
+      const rows = await file('type=ai_model');
+      const open = rows.filter((row) => row.item_id === ids.open);
+      expect(open).toHaveLength(everybody);
+      expect(new Set(open.map((row) => row.email)).size).toBe(everybody);
+      expect(new Set(open.map((row) => [row.item_type, row.owner, row.access_through, row.group, row.level].join()))).toEqual(new Set(['ai_model,,everyone,,use']));
+      expect(rows.slice(everybody).map((row) => [row.item, row.person, row.access_through, row.group])).toEqual([
+        ['Group', 'Luis Vega', 'group', 'Finance'],
+        ['Person', 'Ana Torres', 'person', ''],
+        ['Unused', 'Ana Torres', 'person', ''],
+      ]);
+      expect((await file(`type=ai_model&subjectKind=user&subjectId=${luis.id}`)).map((row) => [row.item, row.access_through])).toEqual([['Everyday', 'everyone'], ['Group', 'group']]);
+      expect((await file(`type=ai_model&subjectKind=group&subjectId=${finance}`)).map((row) => row.item)).toEqual(['Group']);
+      expect(await file(`type=ai_model&subjectKind=user&subjectId=${admin.id}`)).toHaveLength(5);
+    });
+
+    it('a default one that is also shared with everyone and with a person is not counted twice', async () => {
+      const before = await file('type=ai_model&shared=everyone');
+      await grant('ai_model', ids.open, null);
+      expect(await file('type=ai_model&shared=everyone')).toEqual(before);
+      await grant('ai_model', ids.open, { userId: ana.id });
+      expect((await review('&shared=everyone')).items).toMatchObject([{ id: ids.open, everyone: 'use', grantCount: 1, peopleCount: everybody }]);
+      expect(await file('type=ai_model&shared=everyone')).toHaveLength(everybody + 1);
+      // Another default: what is left are its grants
+      await prisma.llmModel.update({ where: { id: ids.open }, data: { isDefault: false } });
+      await prisma.accessGrant.deleteMany({ where: { llmModelId: ids.open, subject: 'everyone' } });
+      expect((await review('&type=ai_model&shared=some&q=every')).items).toMatchObject([{ id: ids.open, everyone: null, peopleCount: 1 }]);
+    });
+  });
+
   describe('generated sets', () => {
     /** Items with owners, grants to people and groups and to everyone; returns the people. */
     async function generate(people: number, items: number, groups: number, groupSize: number) {
@@ -349,14 +451,15 @@ describeAccessPg('Access review on PostgreSQL (#1384)', () => {
       });
       const grants: ReturnType<typeof grantData>[] = [];
       for (const type of ACCESS_ITEM_TYPES) {
-        const rows = Array.from({ length: Math.ceil(items / 3) }, (_, n) => itemData(type, `Item ${n}`, random() < 0.1 ? null : pick(made).id));
+        const rows = Array.from({ length: Math.ceil(items / ACCESS_ITEM_TYPES.length) }, (_, n) => itemData(type, `Item ${n}`, random() < 0.1 ? null : pick(made).id));
         await table(type).createMany({ data: rows });
+        if (type === 'ai_model') await prisma.llmModel.update({ where: { id: rows[0].id }, data: { isDefault: true, enabled: true } });
         for (const { id } of rows) {
           if (random() < 0.2) grants.push(grantData(type, id, null));
           const users = new Set(Array.from({ length: Math.floor(random() * 6) }, () => pick(made).id));
           users.forEach((userId) => grants.push(grantData(type, id, { userId })));
           const shared = new Set(Array.from({ length: Math.floor(random() * 4) }, () => pick(groupIds)));
-          shared.forEach((groupId) => grants.push(grantData(type, id, { groupId }, type === 'connection' ? 'use' : 'edit')));
+          shared.forEach((groupId) => grants.push(grantData(type, id, { groupId }, ACCESS_ITEMS[type].grantLevels.at(-1)!)));
         }
       }
       await prisma.accessGrant.createMany({ data: grants });
@@ -374,7 +477,8 @@ describeAccessPg('Access review on PostgreSQL (#1384)', () => {
         expect(found.sort()).toEqual(isActive ? expected.sort() : []);
         if (isActive && role !== 'admin') for (const itemId of found) reached.set(itemId, (reached.get(itemId) ?? new Set()).add(id));
       }
-      // Two people of the other tests, who reach what everyone does
+      expect(await prisma.llmModel.count({ where: { isDefault: true, grants: { none: { subject: 'everyone' } } } })).toBe(1);
+      // People of the other tests, who reach what everyone does
       const outside = await prisma.user.count({ where: { isActive: true, id: { notIn: people.map(({ id }) => id) }, userRoles: { none: { role: { name: 'admin' } } } } });
       const items = await all();
       expect(items.map(({ type }) => ORDER.indexOf(type))).toEqual(items.map(({ type }) => ORDER.indexOf(type)).sort());

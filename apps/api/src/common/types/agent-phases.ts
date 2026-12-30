@@ -43,6 +43,17 @@ export interface AgentPhaseConfig {
   temperature?: number;
 }
 
+/** One step of a registered model (`llm_models.steps`). */
+export interface ModelStepConfig extends AgentPhaseConfig {
+  /**
+   * Azure OpenAI only, written by the upgrade to registered models (#1387):
+   * the name the capability, context window and price are looked up by, and
+   * that records hold. The address keeps the deployment (`model`, or the
+   * registered model).
+   */
+  lookupModel?: string;
+}
+
 export type AgentPhasesConfig = Partial<
   Record<DataAgentModelPhase, AgentPhaseConfig>
 >;

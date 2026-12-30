@@ -22,6 +22,7 @@ const SRC = join(__dirname, '../../src');
 const LIMIT_CALLS = [
   'hit',
   'assertMayCheck',
+  'assertMayTest',
   'assertRate',
   'checkBulkRateLimit',
   'checkDriftRateLimit',
@@ -62,6 +63,7 @@ const ENTRY_POINTS = [
   'restore',
   'restoreElement',
   'restoreLayer',
+  'runModelTest',
   'upload',
   'usage', // CatalogUsageService
 ];

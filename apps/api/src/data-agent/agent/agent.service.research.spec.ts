@@ -29,6 +29,7 @@ jest.mock('./research/graph', () => ({ buildResearchGraph: jest.fn() }));
 
 import { buildDataAgentGraph } from './graph';
 import { buildResearchGraph } from './research/graph';
+import { testAnswerModel } from '../../../test/helpers/answer-model';
 
 const chatId = 'chat-1';
 const messageId = 'msg-1';
@@ -141,6 +142,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
   let storedSettings: Record<string, unknown>;
   let researchDeps: any;
   let invoke: jest.Mock;
+  let modelFacts: jest.Mock;
   let prisma: ReturnType<typeof createMockPrismaService>;
   let grounding: { buildContextPack: jest.Mock };
 
@@ -162,6 +164,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
       getPhaseModels: jest.fn().mockResolvedValue({ models: { default: {} }, info: { default: { model: 'm' } } }),
       getToolCallingModel: toolModelCalls,
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
+      modelFacts: (modelFacts = jest.fn().mockResolvedValue([])),
       resolveModelName: jest.fn().mockResolvedValue('m'),
     };
     const settings = {
@@ -216,7 +219,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
   afterEach(() => jest.clearAllMocks());
 
   const run = (mode?: 'standard' | 'deep_research', events: any[] = []) =>
-    service.executeAgent(chatId, messageId, 'Why is EU revenue highest?', userId, (e) => events.push(e), undefined, undefined, false, mode ? { mode } : undefined);
+    service.executeAgent(chatId, messageId, 'Why is EU revenue highest?', userId, (e) => events.push(e), testAnswerModel(), false, mode ? { mode } : undefined);
 
   it('streams the research events in order and stores metadata.research, the evidence and the turn summary', async () => {
     const events: any[] = [];
@@ -241,6 +244,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(status).toBe('complete');
     expect(content).toBe(report.answer);
     expect(metadata.mode).toBe('deep_research');
+    expect(metadata.answerModel).toEqual({ id: null, name: 'test-model', provider: 'openai' });
     expect(metadata.research).toMatchObject({ brief, report, scopeOutcome: 'brief', reflections: [], located: [] });
     expect(metadata.research.limits).not.toHaveProperty('maxParallel');
     expect(metadata.research.budget).toMatchObject({ queries: 1, maxQueries: 20 });
@@ -253,6 +257,25 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(metadata.toolCalls).toEqual([{ phase: 'research_scope', name: 'search_concepts', args: {}, result: 'ok: 1 concepts' }]);
     // The run is unregistered once it ends
     expect(registry.size).toBe(0);
+  });
+
+  it('prices a run as stated for the models of its provider, read once (#1390)', async () => {
+    const own = { provider: 'openai', model: 'own', inputPerMTok: 1, outputPerMTok: 2 };
+    const setting = { ...own, inputPerMTok: 9 };
+    storedSettings = { benchmarks: { prices: [setting] } };
+    await run('deep_research');
+    expect(researchDeps.priceOverrides).toEqual([setting]);
+
+    modelFacts.mockClear();
+    modelFacts.mockResolvedValue([{ provider: 'openai', model: 'own', contextWindow: null, prices: { inputPerMTok: 1, outputPerMTok: 2 } }]);
+    const as = (id: string | null) =>
+      service.executeAgent(chatId, messageId, 'Why?', userId, () => undefined, { ...testAnswerModel(), id }, false, { mode: 'deep_research' });
+    await as('0c0a8010-0000-4000-8000-000000000001');
+    expect(researchDeps.priceOverrides).toEqual([own]);
+    expect(modelFacts).toHaveBeenCalledTimes(1);
+    // A benchmark arm: the settings come first
+    await as(null);
+    expect(researchDeps.priceOverrides).toEqual([setting, { ...own, fallback: true }]);
   });
 
   it('gives the research graph the asker\'s day and zone, and stores the day without the zone (#1160)', async () => {
@@ -405,7 +428,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
       { role: 'user', content: original, status: 'complete', metadata: {} },
     ] as any);
 
-    await service.executeAgent(chatId, messageId, reply, userId, () => undefined, undefined, undefined, false, { mode: 'deep_research' });
+    await service.executeAgent(chatId, messageId, reply, userId, () => undefined, testAnswerModel(), false, { mode: 'deep_research' });
 
     const question = `${original}\n\nAssumptions to use: Net revenue`;
     expect(grounding.buildContextPack.mock.calls[0][1]).toBe(question);
@@ -439,7 +462,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     ] as any);
     invoke.mockResolvedValueOnce(runResult({ scope: { ...runResult().scope, clarificationResolved: 'ordinal' } }));
 
-    await service.executeAgent(chatId, messageId, 'the second', userId, () => undefined, undefined, undefined, false, { mode: 'deep_research' });
+    await service.executeAgent(chatId, messageId, 'the second', userId, () => undefined, testAnswerModel(), false, { mode: 'deep_research' });
 
     expect(invoke).toHaveBeenCalledWith(
       expect.objectContaining({ chosenReading: gross, chosenHow: 'ordinal', shownOptions: [net, gross], clarificationRound: 1 }),
@@ -540,6 +563,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     const [, , metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
     expect(status).toBe('failed');
     expect(metadata.error).toBe('research_failed');
+    expect(metadata.answerModel).toEqual({ id: null, name: 'test-model', provider: 'openai' });
     expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'research_failed' });
     expect(registry.size).toBe(0);
   });

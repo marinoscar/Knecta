@@ -48,6 +48,11 @@ export class AgentService {
     return { provider, model };
   }
 
+  /** What an administrator stated about the models of a run's provider, for the cost of its calls (BM.19). */
+  modelFacts(provider: string) {
+    return this.llmService.modelFacts(provider);
+  }
+
   /**
    * The provider a run answers on and its `agentConfigs.semanticModel` entry
    * (SMQ.3, #311). The provider is resolved first (the default provider when
@@ -69,9 +74,9 @@ export class AgentService {
    * inside a request (#828): a run in the background has none.
    */
   private async phaseModels(llmProvider?: string) {
-    const { provider, agentConfig, client } = await this.resolveAgentConfig(llmProvider);
+    const { provider, agentConfig, client, facts } = await this.resolveAgentConfig(llmProvider);
     try {
-      return { provider, maxOutputTokens: client.maxOutputTokens, ...(await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined })) };
+      return { provider, facts, maxOutputTokens: client.maxOutputTokens, ...(await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined })) };
     } catch (error) {
       // What `LlmService` throws for a provider that is missing or lacks a setting
       if (error instanceof BadRequestException) throw new LlmNotConfiguredException('semantic model generation');
@@ -106,7 +111,7 @@ export class AgentService {
     }
     const selectedTables = tables.map(runTableName);
 
-    const { provider, models, info, maxOutputTokens } = await this.phaseModels(llmProvider);
+    const { provider, facts, models, info, maxOutputTokens } = await this.phaseModels(llmProvider);
 
     // One llm_traces row per LLM call of the run, written as each call ends.
     const tracer = new SemanticModelTracer(runId, provider, info, (row) =>
@@ -117,7 +122,7 @@ export class AgentService {
     const systemSettings = await this.systemSettingsService.getSettings();
     const semanticModelSettings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const windows = Object.fromEntries(
-      Object.entries(info ?? {}).map(([phase, i]) => [phase, phaseWindow(phase, provider, i.model, maxOutputTokens)]),
+      Object.entries(info ?? {}).map(([phase, i]) => [phase, phaseWindow(phase, { provider, info: i, facts }, maxOutputTokens)]),
     ) as PhaseWindows;
     const { denyPatterns, maxValuesPerField } = resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex;
     const generationSettings = {

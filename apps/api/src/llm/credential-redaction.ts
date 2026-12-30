@@ -19,9 +19,12 @@ export function rememberCredentials(...values: unknown[]): void {
   for (const value of values) if (typeof value === 'string' && value.trim().length >= MIN_LENGTH) inUse.add(value);
 }
 
-/** The credentials in the settings of a provider. */
+/** Every credential in the settings of a provider, each value of a list of headers (`openai_compatible`) included. */
 export const credentialsOf = (type: ProviderType, config: Record<string, unknown>): string[] =>
-  (SENSITIVE_FIELDS[type] ?? []).map((field) => config?.[field]).filter((value): value is string => typeof value === 'string' && value.trim() !== '');
+  (SENSITIVE_FIELDS[type] ?? [])
+    .map((field) => config?.[field])
+    .flatMap((value) => (typeof value === 'object' && value !== null ? Object.values(value) : [value]))
+    .filter((value): value is string => typeof value === 'string' && value.trim() !== '');
 
 /** Hides each secret, as stored, trimmed or URL-encoded, and the shortened key some providers quote back (`sk-ab***wxyz`). */
 export function hideSecrets(text: string, secrets: Iterable<string>): string {

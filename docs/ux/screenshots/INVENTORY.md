@@ -8,11 +8,24 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 124 Markdown files (this one not counted): 55 have a section by document, 47 are listed without images, and 22 newer ones are in neither list. The sections by document have 506 rows.
-- 1858 committed pictures in `docs/ux/screenshots/`, each with a row here.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007). #1058 added 4 (`web-admin-answers-questions` and `web-admin-answers-questions-unused`). #1059 added 2 (`web-admin-answers-suggestions`) and regenerated 23 of Answers, whose tab bar now shows Questions or whose tab has new cards. #1083 regenerated 18 files of Answers after the last fixes of epic #1051, and added or removed none. #1172 added 4 (`web-admin-change-history` and `web-admin-change-history-shorten`). #1178 regenerated 21 files used by README and the docs, whose rail now says Change history or whose ontology tab bar now shows History (`web-admin-*` rail pictures, `web-admin-hub`, `web-ontology-detail`, `web-ontology-domains`); older pictures of Administration and of ontology pages still show the earlier rail and tab bar. #1223 added 8 (`web-semantic-model-ai-instructions-*`) and regenerated the 4 of `web-semantic-model-overview-connections`, which now show the Instructions for AI card. #1229 added 18 (`web-ontologies-business-only`, `web-ontology-new*` and `web-ontology-business-only*`). #1235 added 14 (`web-ontology-data-gaps*`, `web-agent-missing-data`, `web-agent-partial-answer` and `web-shared-missing-data`) and regenerated the 2 of `web-ontology-business-only`, whose banner links to Data gaps. #1237 (journey) added 5 (`web-ontology-connected-graph`, `-gaps` and `-history`) and regenerated 17 (`web-ontology-business-only*`, `web-ontology-data-gaps*`, `web-ontology-connected`, `web-ontology-concept-form` and `web-ontology-connect-data`), whose page header or Data gaps tab now shows Connect data. #1253 regenerated 73 pictures of ontology pages that documents embed, whose tab bar, header or toolbar now shows Data gaps, Connect data or New concept, and the concept form on a business-only ontology; it added and removed none. Later changes merged from `main` added 108 more. Epic #1334 (semantic context and evidence) added 40 with #1337 and #1340. #1351, which closes it, took the 812 pictures of every screen the epic changed: it added 167 (`web-semantic-model-context-card*`, `-context-impact*`, `-review-*`, `-*-source`, `-run-report-blocks`, `-wizard-tables-*`, `-wizard-query-history*`, `web-connection-query-history` and others), regenerated 343, left 302 as they were and removed the 54 of the former table step of the wizard. #1384 added 22 (`web-access-groups`, `-new-group`, `-delete-group`, `-review`, `-review-manage`, `-change-owner` and `-connections-switch`) and regenerated 119: the desktop files of Administration, whose rail now has Groups and Access review, and the 2 phone files of `web-admin-hub`. #1385 added 16 (`web-access-home-viewer`, `-nothing-shared`, `-not-found` and `-chat-removed`).
+- 126 Markdown files (this one not counted): 56 have a section by document and 70 are listed without images. The sections by document have 531 rows.
+- 1929 committed pictures in `docs/ux/screenshots/`, each with a row here.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007). #1058 added 4 (`web-admin-answers-questions` and `web-admin-answers-questions-unused`). #1059 added 2 (`web-admin-answers-suggestions`) and regenerated 23 of Answers, whose tab bar now shows Questions or whose tab has new cards. #1083 regenerated 18 files of Answers after the last fixes of epic #1051, and added or removed none. #1172 added 4 (`web-admin-change-history` and `web-admin-change-history-shorten`). #1178 regenerated 21 files used by README and the docs, whose rail now says Change history or whose ontology tab bar now shows History (`web-admin-*` rail pictures, `web-admin-hub`, `web-ontology-detail`, `web-ontology-domains`); older pictures of Administration and of ontology pages still show the earlier rail and tab bar. #1223 added 8 (`web-semantic-model-ai-instructions-*`) and regenerated the 4 of `web-semantic-model-overview-connections`, which now show the Instructions for AI card. #1229 added 18 (`web-ontologies-business-only`, `web-ontology-new*` and `web-ontology-business-only*`). #1235 added 14 (`web-ontology-data-gaps*`, `web-agent-missing-data`, `web-agent-partial-answer` and `web-shared-missing-data`) and regenerated the 2 of `web-ontology-business-only`, whose banner links to Data gaps. #1237 (journey) added 5 (`web-ontology-connected-graph`, `-gaps` and `-history`) and regenerated 17 (`web-ontology-business-only*`, `web-ontology-data-gaps*`, `web-ontology-connected`, `web-ontology-concept-form` and `web-ontology-connect-data`), whose page header or Data gaps tab now shows Connect data. #1253 regenerated 73 pictures of ontology pages that documents embed, whose tab bar, header or toolbar now shows Data gaps, Connect data or New concept, and the concept form on a business-only ontology; it added and removed none. Later changes merged from `main` added 108 more. Epic #1334 (semantic context and evidence) added 40 with #1337 and #1340. #1351, which closes it, took the 812 pictures of every screen the epic changed: it added 167 (`web-semantic-model-context-card*`, `-context-impact*`, `-review-*`, `-*-source`, `-run-report-blocks`, `-wizard-tables-*`, `-wizard-query-history*`, `web-connection-query-history` and others), regenerated 343, left 302 as they were and removed the 54 of the former table step of the wizard. #1394 added 25 (`web-ask-*`, `web-agent-long-names`, `-model-list`, `-model-removed`, `-options` and `web-settings-ai-model`) and regenerated 192 that show the question box, an answer's model or the AI model card. #1395 added 4 (`web-benchmarks-new-models` and `-unknown-price`) and regenerated 19 of benchmarks, AI usage and Insights, which now name registered models. #1392 added 2 (`web-admin-llm-model-access`) and regenerated 8 (`web-admin-llm-providers` and `web-admin-llm-model-default`), which now say Admins only and show the action for who can use a model. #1384 added 22 (`web-access-groups`, `-new-group`, `-delete-group`, `-review`, `-review-manage`, `-change-owner` and `-connections-switch`) and regenerated 119: the desktop files of Administration, whose rail now has Groups and Access review, and the 2 phone files of `web-admin-hub`. With models in Access review, #1392 regenerated 66 more and added none: `web-access-review` (4), which now lists AI models, 8 of Groups, whose description names them, and 54 of LLM providers, agent configuration, AI usage, Insights, the hub and benchmarks, which now show both the rail with Groups and Access review and the registered models. #1385 added 16 (`web-access-home-viewer`, `-nothing-shared`, `-not-found` and `-chat-removed`). With models in the question box, #1392 regenerated 8 of them and added none: `web-access-home-viewer`, which now shows the model picker, and `web-access-chat-removed`, whose answer now names its model. With the access epic finished, #1392 regenerated 4 more and added none: `web-admin-llm-model-access`, whose avatars now have the brand colour, and the desktop files of `web-access-new-group`, whose page behind the dialog now names AI models.
 
 ## Images by document
+
+### docs/guides/AI-MODELS.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `web-admin-llm-model-add` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-llm-model-default` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-llm-model-steps` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-llm-providers` | screenshot (ux-screens) | desktop dark | no | regenerated |
+| `web-agent-model-removed` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ask-models` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-benchmarks-new-models` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-settings-ai-model` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/guides/AI-USAGE.md
 
@@ -86,6 +99,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-admin-answer` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answers` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answers-insights` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-llm-providers` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-users` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-agent-activity-log` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-agent-answer-card` | screenshot (ux-screens) | desktop dark, phone dark | yes | unchanged |
@@ -93,6 +107,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-agent-evidence` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-agent-research-report` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
 | `web-agent-research-running` | screenshot (ux-screens) | desktop dark | yes | regenerated |
+| `web-ask-models` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-benchmarks-compare` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-benchmarks-detail` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-home` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
@@ -233,6 +248,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-admin-authentication` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-admin-change-history` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-hub` | screenshot (ux-screens) | desktop dark, phone dark | no | regenerated |
+| `web-admin-llm-model-steps` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-llm-providers` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-admin-users` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-agent` | screenshot (ux-screens) | desktop dark, phone dark, w360 dark | no | unchanged |
@@ -244,8 +260,14 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-agent-answer-card` | screenshot (ux-screens) | desktop dark, phone dark | yes | unchanged |
 | `web-agent-answer-card-table` | screenshot (ux-screens) | desktop dark, phone dark | yes | regenerated |
 | `web-agent-cross-connection` | screenshot (ux-screens) | desktop dark | no | unchanged |
+| `web-agent-model-removed` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-agent-more-menu` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
 | `web-agent-streaming` | screenshot (ux-screens) | desktop dark, w360 dark | yes | unchanged |
+| `web-ask-deep-research` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-ask-long-names` | screenshot (ux-screens) | w360 dark | no | added |
+| `web-ask-models` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
+| `web-ask-one-model` | screenshot (ux-screens) | phone dark | no | added |
+| `web-ask-options` | screenshot (ux-screens) | desktop dark, phone dark | no | added |
 | `web-benchmarks-detail` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-benchmarks-list` | screenshot (ux-screens) | desktop dark | yes | regenerated |
 | `web-chats` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
@@ -513,6 +535,8 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-benchmarks-detail` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-benchmarks-list` | screenshot (ux-screens) | desktop dark | yes | regenerated |
 | `web-benchmarks-new` | screenshot (ux-screens) | desktop dark | no | regenerated |
+| `web-benchmarks-new-models` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-benchmarks-new-unknown-price` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-benchmarks-suite` | screenshot (ux-screens) | desktop dark | yes | regenerated |
 | `web-benchmarks-suite-uninstalling` | screenshot (ux-screens) | desktop dark | yes | added |
 | `web-benchmarks-trial` | screenshot (ux-screens) | desktop dark | no | regenerated |
@@ -586,7 +610,13 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 | Image | Kind | Variants embedded | Screen changed by #812 | State |
 |---|---|---|---|---|
+| `web-admin-llm-model-add` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-llm-model-advanced` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-llm-model-proposal` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-llm-provider-add` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-llm-providers` | screenshot (ux-screens) | desktop dark | no | regenerated |
+| `web-ask-models` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-settings-ai-model` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/specs/NOTIFICATIONS.md
 
@@ -812,6 +842,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 - `apps/api/scripts/README.md`
 - `apps/api/src/device-auth/README.md`
 - `apps/api/src/ontologies/business/spec/README.md`
+- `apps/api/src/sample-data/adventure-works/NOTICE.md`
 - `apps/api/src/semantic-models/agent/osi/schema/README.md`
 - `apps/api/src/storage/processing/processors/README.md`
 - `apps/api/test/auth/README-REGRESSION-TESTS.md`
@@ -821,21 +852,43 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 - `apps/api/test/benchmark/reports/da2-8-after/benchmark-report.md`
 - `apps/api/test/benchmark/reports/da2-8-before/benchmark-report.md`
 - `apps/api/test/fixtures/ossie/README.md`
+- `apps/api/test/semantic-context-checks/section-matching/common-word.md`
+- `apps/api/test/semantic-context-checks/section-matching/dictionary.md`
+- `apps/api/test/semantic-context-checks/section-matching/every-table.md`
+- `apps/api/test/semantic-context-checks/section-matching/no-table.md`
 - `docs/API.md`
 - `docs/DEVELOPMENT.md`
 - `docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md`
+- `docs/guides/PRIVATE-MODELS.md`
 - `docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md`
+- `docs/research/agentic-data-systems-2026-12.md`
+- `docs/research/data-agent-assessment-2026-12.md`
 - `docs/research/data-agent-field-test-2026-12.md`
+- `docs/research/data-agent-lessons-2026-12.md`
 - `docs/research/data-agent-v2.md`
 - `docs/research/datasets-from-a-query.md`
 - `docs/research/ontology-landscape-2026-12.md`
+- `docs/research/semantic-intelligence-v2-white-paper.md`
 - `docs/research/semantic-model-authoring.md`
 - `docs/research/semantic-models-across-connections.md`
+- `docs/research/verified-answers.md`
+- `docs/specs/ACCESS-CONTROL.md`
+- `docs/specs/EXCEL-WORKBOOKS.md`
 - `docs/specs/MCP.md`
+- `docs/specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md`
+- `docs/ux/mocks/access-control/README.md`
 - `docs/ux/mocks/ai-usage/README.md`
 - `docs/ux/mocks/answers/README.md`
 - `docs/ux/mocks/auth/README.md`
+- `docs/ux/mocks/business-first-ontology/README.md`
+- `docs/ux/mocks/change-history/README.md`
+- `docs/ux/mocks/model-selection/README.md`
 - `docs/ux/mocks/ontology/README.md`
+- `docs/ux/mocks/question-usage/README.md`
+- `docs/ux/mocks/semantic-model-ai-instructions/README.md`
+- `docs/ux/mocks/semantic-model-context-and-evidence/README.md`
+- `docs/ux/mocks/semantic-model-query-connection/README.md`
+- `docs/ux/mocks/time-zones/README.md`
 - `examples/adventure-works/NOTICE.md`
 - `examples/adventure-works/README.md`
 - `infra/deploy/DEPLOY.md`
@@ -879,6 +932,7 @@ A shot still writes them.
 | `web-admin-add-user-password` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-add-user-sso` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-agents-live-activity` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
+| `web-admin-agents-models` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-admin-agents-partial-answer-on` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-admin-agents-partial-answer` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-admin-agents-research-phases` | desktop light, phone dark, phone light | no | regenerated |
@@ -905,8 +959,18 @@ A shot still writes them.
 | `web-admin-change-history` | phone dark | no | added |
 | `web-admin-deep-research` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-hub` | desktop light, phone light | no | regenerated |
-| `web-admin-llm-provider-checks` | desktop dark, phone dark | no | added |
-| `web-admin-llm-providers` | desktop light | no | regenerated |
+| `web-admin-llm-model-access` | desktop dark, phone dark | no | added |
+| `web-admin-llm-model-add` | desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-advanced` | phone dark | no | added |
+| `web-admin-llm-model-default` | desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-proposal` | phone dark | no | added |
+| `web-admin-llm-model-refused` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-steps` | desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-steps-fine` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-provider-add` | desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-provider-advanced` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-provider-checks` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-providers` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-ontology-doctor` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-sample-data-blocked` | desktop dark, phone dark | no | added |
 | `web-admin-sample-data-failed` | desktop dark, phone dark | no | added |
@@ -947,6 +1011,10 @@ A shot still writes them.
 | `web-agent-insights-sheet` | w360 dark, w360 light | no | unchanged |
 | `web-agent-insights` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-agent-list-hidden` | desktop dark, desktop light | no | unchanged |
+| `web-agent-long-names` | desktop dark, w360 dark | no | added |
+| `web-agent-model-list` | desktop dark, phone dark | no | added |
+| `web-agent-model-removed` | phone dark | no | added |
+| `web-agent-options` | desktop dark, phone dark | no | added |
 | `web-agent-partial-answer` | phone dark | no | added |
 | `web-agent-query-dataset-queries` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
 | `web-agent-query-dataset-refusal` | desktop light, phone dark, phone light | no | unchanged |
@@ -961,6 +1029,10 @@ A shot still writes them.
 | `web-agent-streaming` | desktop light, phone dark, phone light, tablet dark, tablet light, w1024 dark, w1024 light, w360 light, w900 dark, w900 light | yes | unchanged |
 | `web-agent-verified` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-agent` | desktop light, phone light, w360 light | no | unchanged |
+| `web-ask-deep-research` | phone dark, w360 dark | no | added |
+| `web-ask-long-names` | desktop dark | no | added |
+| `web-ask-long-names-list` | desktop dark, w360 dark | no | added |
+| `web-ask-one-model` | desktop dark | no | added |
 | `web-benchmark-suite-two-sources` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
 | `web-benchmarks-compare` | desktop light, phone dark, phone light | no | regenerated |
 | `web-benchmarks-detail` | desktop light, phone dark, phone light | no | regenerated |
@@ -969,6 +1041,8 @@ A shot still writes them.
 | `web-benchmarks-jobs-running` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-benchmarks-list` | desktop light, phone dark, phone light | yes | regenerated |
 | `web-benchmarks-new` | desktop light, phone dark, phone light | no | regenerated |
+| `web-benchmarks-new-models` | phone dark | no | added |
+| `web-benchmarks-new-unknown-price` | phone dark | no | added |
 | `web-benchmarks-suite-connection-lost` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-benchmarks-suite-generating-connection-lost` | desktop dark, desktop light, phone dark, phone light | yes | added |
 | `web-benchmarks-suite-generating` | desktop dark, desktop light, phone dark, phone light | yes | added |
@@ -1354,6 +1428,7 @@ A shot still writes them.
 | `web-semantic-models-empty` | desktop light, phone dark, phone light | no | added |
 | `web-semantic-models` | desktop light, phone dark, phone light | yes | added |
 | `web-settings-access-tokens` | desktop dark, desktop light, phone dark, phone light | no | unchanged |
+| `web-settings-ai-model` | desktop light, phone dark, phone light | no | added |
 | `web-settings-ai-usage` | desktop light, phone dark, phone light | no | added |
 | `web-settings-appearance` | desktop light, phone light | no | unchanged |
 | `web-settings-change-password` | desktop dark, desktop light, phone dark, phone light | no | unchanged |

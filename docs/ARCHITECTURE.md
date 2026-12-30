@@ -495,7 +495,7 @@ flowchart LR
   NeoO --> Neo[("Neo4j<br/>ontology graph v2")]
   Disc --> Pool["WarehouseConnectionPool"]
   Pool --> WH[("Warehouse<br/>read-only")]
-  LLM --> Prov["OpenAI / Anthropic / Azure OpenAI /<br/>Snowflake Cortex / Databricks"]
+  LLM --> Prov["OpenAI / Anthropic / Azure OpenAI /<br/>Snowflake Cortex / Databricks /<br/>a server of your own"]
 ```
 
 | Component | Location | Role |
@@ -508,12 +508,13 @@ flowchart LR
 | Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words; first and last date of time fields |
 | Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
+| Models | `apps/api/src/llm/` | Providers and their registered models; `ModelAccessService` says who may use a model and `ModelChoiceService` which one a question runs on. Both read the database each time ([LLM-PROVIDERS](specs/LLM-PROVIDERS.md#which-model-a-question-runs-on-1393)) |
 | AI usage | `apps/api/src/ai-usage/` | One usage row per chat or embedding model call, recorded where `LlmService` builds the chat model and around the embedding provider, with the person and the feature from an async context ([AI-USAGE](specs/AI-USAGE.md)) |
 | Benchmark | `apps/api/src/benchmarks/`, `apps/api/test/benchmark/` | The product feature and the developer runner: accuracy, latency and LLM calls ([BENCHMARKS](specs/BENCHMARKS.md)) |
 
 **Data flow for a question**
 
-1. The web UI creates a message pair (`POST /api/data-agent/chats/:id/messages`) and opens the SSE stream for the pending assistant message.
+1. The web UI creates a message pair (`POST /api/data-agent/chats/:id/messages`, with a `modelId` when the person chose a model) and opens the SSE stream for the pending assistant message. The server decides which model answers, checks that the person may use it, and checks it again when the answer starts.
 2. For an ontology without a semantic model, `AgentService.executeAgent` hands the question to the business-only module and steps 3 and 4 do not happen. Otherwise it builds the conversation context from earlier turns, loads the user's preferences and calls `GroundingService.buildContextPack`. The question is embedded once; fields, metrics and datasets of the ontology are retrieved by exact cosine similarity fused with a lexical match; the join tree between the candidates (with bridge tables) comes from the resolver. No LLM call is made.
 3. The LangGraph runs. With the fast path on (`dataAgent.fastPath.enabled`) it starts at the Router, which writes the query for a simple question; Validate checks it in code and the Planner path is used for analytical questions or when the checks fail twice. Each node emits SSE events (`phase_start`, `llm_call_start`, `step_result`, `message_chunk`, and so on). Each LLM call goes through `DataAgentTracer`, which records provider, model, reasoning effort, tokens and timing into `llm_traces`.
 4. The executor sends SQL to the warehouse through `DiscoveryService` (dry run, then run with the row cap at the warehouse).
@@ -679,7 +680,7 @@ API processes share PostgreSQL, Neo4j and file storage, and nothing tells one pr
 | `BusinessItemsReader.entries` | Items of the business model | Layer version, checked before use | Not late |
 | `QueryColumnsCache` (`DatasetColumnsService`) | Columns of a query dataset's result | Key: model version and a digest of the dataset's source. A change in the warehouse or in the connection does not change the key | 10 minutes, the same on one server |
 | `ClientMetadataDocumentsService.jwksCache` | Public keys of an AI app that signs in with `private_key_jwt` | Expiry only (the cache headers of the keys, 5 minutes to 24 hours). A refreshed client document drops them on that process only; a signature with an unknown key fetches them again | Up to 24 hours: another server can still accept a key the app has withdrawn |
-| `LlmProviderService` | Decrypted provider settings; the provider list | Expiry only | 60 seconds: another server can still use a disabled provider that is chosen by name, or a replaced key, and list the old providers. The default provider is read on every call |
+| `LlmProviderService` | Decrypted provider settings; the provider list; registered models read by id (their steps) | Expiry only | 60 seconds: another server can still use a disabled provider that is chosen by name, or a replaced key, and list the old providers. The default provider, the default model and who may use a model are read on every call |
 | Password sign-in switch, API reference switch | One flag each | Expiry only | 5 seconds |
 | `CatalogListingCache` | Listings, search results and table counts of a connection; the names a context section is matched to come from it too | Key holds the connection's `updated_at`, and the connection row is read on every request: a changed connection has a new key and a deleted one answers 404. After a refresh the web sends its `readAt` as `notBefore`, and no server uses a listing whose read began earlier | Not late for a change of the connection; a change in the warehouse up to 5 minutes, or after a refresh the difference between the servers' clocks |
 | `CatalogUsageService.answers`, `QueryHistoryService.accesses` and `summaries` | From the query history of a connection: tables used with counts, that it may be read, counts of queries and people. Never a text or a person | Key: the update times of the connection and of its history settings, read on every call with the switches. A missing permission and an error are not kept | Not late for a change of the connection, its settings or a switch; new queries and a permission taken away in the warehouse up to 15 minutes |
@@ -830,7 +831,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 | Semantic models | `semantic_models`, `semantic_model_sources`, `semantic_model_runs`, `semantic_model_drafts`, `semantic_model_context_parts`, `semantic_model_context_sections`, `semantic_model_context_file_jobs`, `semantic_model_elements`, `semantic_model_evidence_claims`, `semantic_model_evidence_reads`, `semantic_model_history_watermarks`, `connection_query_history` |
 | Change history | `change_versions`, `change_items`, `change_snapshots`, `change_blobs` |
 | Ontologies | `ontologies`, `ontology_builds`, `ontology_deletions`, `ontology_field_values`, `ontology_field_value_stats`, `ontology_business_models`, `ontology_concepts`, `ontology_concept_relationships`, `ontology_concept_mappings`, `ontology_doctor_runs`, `ontology_doctor_findings`, `ontology_doctor_acknowledgements`, `ontology_doctor_schedules` |
-| Data Agent and LLM | `data_chats`, `data_chat_messages`, `data_chat_shares`, `data_agent_preferences`, `data_agent_verified_queries`, `data_agent_answer_feedback`, `data_agent_answer_reviews`, `data_agent_answer_usage`, `data_agent_answer_usage_elements`, `data_agent_query_suggestion_dismissals`, `data_agent_usage_rebuilds`, `llm_traces`, `llm_providers` |
+| Data Agent and LLM | `data_chats`, `data_chat_messages`, `data_chat_shares`, `data_agent_preferences`, `data_agent_verified_queries`, `data_agent_answer_feedback`, `data_agent_answer_reviews`, `data_agent_answer_usage`, `data_agent_answer_usage_elements`, `data_agent_query_suggestion_dismissals`, `data_agent_usage_rebuilds`, `llm_traces`, `llm_providers`, `llm_models` |
 | Benchmarks | `benchmark_suite_installs`, `benchmarks`, `benchmark_trials`, `benchmark_check_runs` |
 | Sample data | `sample_data_installs` |
 | Excel workbooks | `excel_jobs`, `excel_job_contents` |
@@ -847,7 +848,6 @@ The diagram covers the core tables only (columns are a selection). The other tab
     "useProviderImage": true,
     "customImageUrl": "string | null"
   },
-  "defaultProvider": "optional",
   "notifications": { "browser": true, "email": true, "sms": false },
   "dataAgent": { "activityLogOpen": false }
 }
@@ -1143,7 +1143,7 @@ The commit comes from the Docker build args `GIT_SHA`, `GIT_REF` and `BUILD_TIME
 | Chats (Data Agent) | `/agent`, `/agent/:chatId` | Required | by permission | Questions and answers |
 | Build | `/connections`, `/semantic-models`, `/ontologies`, `/data-imports` | Required | by permission | Data sources, models, ontologies, imports |
 | Shared chat | `/share/:shareToken` | Public | - | Read-only shared chat |
-| Settings hub | `/settings` | Required | Any | Cards, each its own page (`/settings/profile`, `/settings/appearance`, `/settings/security`, `/settings/tokens`, `/settings/ai-provider`, `/settings/connected-apps`) |
+| Settings hub | `/settings` | Required | Any | Cards, each its own page (`/settings/profile`, `/settings/appearance`, `/settings/security`, `/settings/tokens`, `/settings/ai-model`, `/settings/connected-apps`) |
 | Administration hub | `/admin/settings` | Required | Admin | Cards, each its own page, guarded by its permission (`/admin/settings/users`, `allowlist`, `authentication`, `llm-providers`, `agents` and more; the list is `apps/web/src/config/adminSections.ts`) |
 | Device Activation | `/activate` | Required | Any | Device auth approval |
 | Test Login | `/testing/login` | Public | - | Test auth bypass (dev only) |

@@ -7,6 +7,7 @@
 import { ControlArmService } from '../control-arm.service';
 import { parseControlReply } from '../control-prompt';
 import { validateReadOnly } from '../../../connections/drivers/read-only-sql';
+import { testAnswerModel } from '../../../../test/helpers/answer-model';
 
 type Emit = (event: { type: string; [k: string]: any }) => void;
 
@@ -66,8 +67,7 @@ function setup(opts: { replies: Array<string | Error>; badSql?: (sql: string) =>
       question: 'How many orders are there?',
       connectionId: 'conn-1',
       databaseName: 'knecta_benchmark',
-      provider: 'openai',
-      providerConfig: { model: 'fake-model' },
+      model: testAnswerModel('openai', { model: 'fake-model' }),
       onEvent,
     });
   return { run, model, llmService, discoveryService, dataAgentService, suiteRegistry, events };
@@ -105,7 +105,11 @@ describe('ControlArmService', () => {
     expect(t.dataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
       'msg-1',
       expect.any(String),
-      expect.objectContaining({ benchmarkControl: { mode: 'schema_only', repaired: false }, llmCallCount: 1 }),
+      expect.objectContaining({
+        benchmarkControl: { mode: 'schema_only', repaired: false },
+        answerModel: { id: null, name: 'fake-model', provider: 'openai' },
+        llmCallCount: 1,
+      }),
       'complete',
     );
   });
@@ -187,6 +191,9 @@ describe('ControlArmService', () => {
     const written = traces(t.dataAgentService);
     expect(written).toHaveLength(1);
     expect(written[0].error).toContain('429');
+    expect(t.dataAgentService.updateAssistantMessage.mock.calls[0][2]).toMatchObject({
+      answerModel: { id: null, name: 'fake-model', provider: 'openai' },
+    });
     expect(t.events[t.events.length - 1]).toMatchObject({ type: 'message_error' });
     expect(t.discoveryService.validateQuery).not.toHaveBeenCalled();
   });

@@ -299,11 +299,11 @@ describeIfDb('data gaps in a large business model (integration, #1233)', () => {
     );
     // Another connection holds the table: every read of the business model waits
     const other = connect('?connection_limit=2');
-    /** Connections of the pool of `prisma` that wait for the table or run a statement. */
+    /** Connections of the pool of `prisma` that wait for the table or run a statement; an autovacuum worker names these tables too. */
     const atWork = async () =>
       Number((await other.$queryRaw<Array<{ n: bigint }>>`
         SELECT count(*) AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active' AND query LIKE '%ontology_concept%'`)[0].n);
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend' AND state = 'active' AND query LIKE '%ontology_concept%'`)[0].n);
     let release!: () => void;
     let locked!: () => void;
     const isLocked = new Promise<void>((resolve) => (locked = resolve));

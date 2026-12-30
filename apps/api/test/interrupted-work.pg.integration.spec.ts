@@ -30,6 +30,7 @@ import { createRegenerationRunSchema } from '../src/semantic-models/dto/create-r
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
 import { SEMANTIC_MODEL_RUN, SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
+import { fixedModelChoice } from './helpers/model-choice';
 import { asAdmin } from './helpers/people';
 
 /** An agent whose work ends only when it is told to stop. */
@@ -115,7 +116,7 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
     return { id: answer.id, chatId: chat.id };
   }
   const readAnswer = (id: string) => db.dataChatMessage.findUniqueOrThrow({ where: { id } });
-  const agentService = (p: Process) => new DataAgentService(p.prisma, { get: () => undefined } as never, new AccessService(p.prisma));
+  const agentService = (p: Process) => new DataAgentService(p.prisma, { get: () => undefined } as never, new AccessService(p.prisma), fixedModelChoice());
 
   // ─── Imports ────────────────────────────────────────────────────────────
 

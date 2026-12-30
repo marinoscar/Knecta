@@ -534,6 +534,8 @@ export const BenchmarkArmSchema = component(
     label: z.string(),
     provider: z.string(),
     model: z.string().nullable().describe("The arm's model; else the provider model of the settings snapshot; null when neither names one."),
+    modelId: z.string().nullable().describe('The registered model of the arm; null for an arm that names provider and model itself. `provider` and `model` are then its provider type and its name at the provider.'),
+    modelName: z.string().nullable().describe('Its display name when the benchmark started.'),
     mode: z.enum(['ontology', 'schema_only']),
     semantics: z.enum(['generated', 'gold']).nullable().describe('Semantics of an ontology arm: gold unless set; null for schema-only.'),
     agentMode: z.literal('deep_research').optional().describe('Present only for a deep_research arm; absent means standard.'),
@@ -562,7 +564,7 @@ export const BenchmarkListItemSchema = component(
       }),
     }),
     budgetUsd: z.number().nullable(),
-    spentUsd: z.number(),
+    spentUsd: z.number().nullable().describe('Null: unknown, since trials ran and no model of theirs has a price. With `costKnown` false, a lower bound.'),
     costKnown: z.boolean(),
     topArm: z.object({
       ref: z.string(),
@@ -765,9 +767,9 @@ export const ScorecardArmSchema = component(
       }),
       reliabilityScore: z.number().nullable().describe('Mean over judged trials: +1 pass, 0 abstained on an answerable question, -1 otherwise.'),
       cost: z.object({
-        totalUsd: z.number().describe('Sum over every trial with a cost (pass, fail, error, skipped).'),
+        totalUsd: z.number().nullable().describe('Sum over every trial with a cost (pass, fail, error, skipped); null when the cost of none is known.'),
         medianPerTrialUsd: z.number().nullable(),
-        perCorrectUsd: z.number().nullable().describe('totalUsd / passes; null with no pass.'),
+        perCorrectUsd: z.number().nullable().describe('totalUsd / passes; null with no pass, or without a known cost.'),
         atLeast: z.boolean().describe('A price was unknown (or a trial that ran has no cost): every figure is a lower bound.'),
       }),
       latency: z.object({
@@ -815,9 +817,9 @@ export const ScorecardArmSchema = component(
     }),
     reliabilityScore: z.number().nullable().describe('Mean over judged trials: +1 pass, 0 abstained on an answerable question, -1 otherwise.'),
     cost: z.object({
-      totalUsd: z.number().describe('Sum over every trial with a cost (pass, fail, error, skipped).'),
+      totalUsd: z.number().nullable().describe('Sum over every trial with a cost (pass, fail, error, skipped); null when the cost of none is known.'),
       medianPerTrialUsd: z.number().nullable(),
-      perCorrectUsd: z.number().nullable().describe('totalUsd / passes; null with no pass.'),
+      perCorrectUsd: z.number().nullable().describe('totalUsd / passes; null with no pass, or without a known cost.'),
       atLeast: z.boolean().describe('A price was unknown (or a trial that ran has no cost): every figure is a lower bound.'),
     }),
     latency: z.object({
@@ -1004,19 +1006,21 @@ export const BenchmarkEstimateSchema = component(
     spendUsd: z.object({
       low: z.number(),
       high: z.number(),
-    }),
-    costKnown: z.boolean().describe('False when a model price is unknown: the range is a lower bound.'),
+    }).nullable().describe('Null: unknown, no arm has a price.'),
+    costKnown: z.boolean().describe('False when a model price is unknown: the range is a lower bound, or there is none.'),
     durationSeconds: z.object({
       low: z.number(),
       high: z.number(),
     }),
     budgetUsd: z.number(),
-    mayExceedBudget: z.boolean().describe('The high end of the spend is above the budget: the run may stop early (`budget_reached`).'),
+    mayExceedBudget: z.boolean().nullable().describe('The high end of the spend is above the budget: the run may stop early (`budget_reached`). Null: cannot be told, a price is unknown.'),
     perArm: z.array(z.object({
       ref: z.string(),
       label: z.string(),
       provider: z.string(),
       model: z.string().nullable(),
+      modelId: z.string().nullable().describe('The registered model of the arm; null for an arm that names a provider.'),
+      modelName: z.string().nullable().describe('Its display name.'),
       mode: z.enum(['ontology', 'schema_only']),
       semantics: z.enum(['generated', 'gold']).nullable(),
       agentMode: z.literal('deep_research').optional().describe('Present only for a Deep research arm.'),
@@ -1024,7 +1028,7 @@ export const BenchmarkEstimateSchema = component(
       spendUsd: z.object({
         low: z.number(),
         high: z.number(),
-      }),
+      }).nullable().describe('Null: the model of the arm has no price.'),
       priced: z.boolean(),
     })),
     basis: EstimateBasisSchema,
@@ -1049,7 +1053,7 @@ export const BenchmarkDetailSchema = component(
     semanticsFingerprint: z.string().nullable(),
     baselineId: z.string().nullable(),
     userId: z.string().nullable(),
-    settingsSnapshot: z.unknown().describe('`dataAgent`, `agentConfigs.dataAgent`, prices and health threshold at start.'),
+    settingsSnapshot: z.unknown().describe('`dataAgent`, `agentConfigs.dataAgent`, prices (settings and registered models), health threshold, and `models`: by id, each registered model of the arms with its steps, `outputMode`, `contextWindow` and `prices`, all as at the start. No credential and no address.'),
     updatedAt: z.string(),
     id: z.string(),
     name: z.string(),
@@ -1069,7 +1073,7 @@ export const BenchmarkDetailSchema = component(
       }),
     }),
     budgetUsd: z.number().nullable(),
-    spentUsd: z.number(),
+    spentUsd: z.number().nullable().describe('Null: unknown, since trials ran and no model of theirs has a price. With `costKnown` false, a lower bound.'),
     costKnown: z.boolean(),
     topArm: z.object({
       ref: z.string(),

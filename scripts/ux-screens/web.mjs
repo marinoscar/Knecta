@@ -1818,6 +1818,15 @@ const HOME_SUMMARY_FIRST_RUN = {
   },
   sectionErrors: [],
 };
+// `GET /llm/models`: the models a person may use (#1394), and what the question box shows of them.
+const askProviders = { anthropic: { id: 'p-1', name: 'Anthropic' }, azure: { id: 'p-2', name: 'Azure OpenAI, East US' }, own: { id: 'p-3', name: 'In-house models' } };
+const ASK_MODELS = [
+  { id: 'lm-1', name: 'Claude Sonnet', description: 'Balanced, for everyday questions', provider: askProviders.anthropic, isDefault: true },
+  { id: 'lm-2', name: 'Claude Opus', description: 'Best for hard analysis', provider: askProviders.anthropic, isDefault: false },
+  { id: 'lm-4', name: 'GPT', description: 'Strong general model', provider: askProviders.azure, isDefault: false },
+  { id: 'lm-5', name: 'In-house model', description: 'Runs inside our own network', provider: askProviders.own, isDefault: false },
+];
+const answeredBy = (index) => ({ answerModel: { id: ASK_MODELS[index].id, name: ASK_MODELS[index].name, provider: ASK_MODELS[index].provider.name } });
 const chatDetail = {
   ...chats[0],
   messages: [
@@ -1826,7 +1835,7 @@ const chatDetail = {
       id: 'msg-2', chatId: 'ch-1', role: 'assistant', status: 'complete', createdAt: ago(29),
       content: 'Your top five customers brought in **$4.82M** last quarter, 31% of revenue.\n\n| Customer | Q3 revenue | Change vs Q2 |\n|---|---:|---:|\n| Northwind Energy | $1.42M | +12% |\n| Contoso Drilling | $1.10M | +4% |\n| Fabrikam Midstream | $0.91M | −6% |\n| Tailspin Logistics | $0.74M | +21% |\n| Adatum Services | $0.65M | +2% |\n\nTailspin grew fastest, driven by two new contracts in the Permian territory. Fabrikam is the only one that shrank.',
       metadata: {
-        datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 },
+        datasetsUsed: ['customers', 'orders', 'territories'], ...answeredBy(0), durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 },
         // DA4.22: next questions built in code from the answer's receipt.
         followUps: [
           { text: 'Top 5 customers by revenue by sales territory', kind: 'drill' },
@@ -1847,7 +1856,7 @@ const verifiedChatDetail = {
       id: 'msg-4', chatId: 'ch-3', role: 'assistant', status: 'complete', createdAt: ago(60 * 26 - 1),
       content: 'Net revenue last quarter was **$15.6M**.\n\n| Region | Net revenue |\n|---|---:|\n| Permian | $6.10M |\n| Gulf Coast | $4.72M |\n| Rockies | $2.95M |\n| Mid-Continent | $1.83M |\n\nThe Permian region alone brought in 39%.',
       metadata: {
-        datasetsUsed: ['orders', 'territories'], durationMs: 5200, tokensUsed: { prompt: 3900, completion: 410, total: 4310 },
+        datasetsUsed: ['orders', 'territories'], ...answeredBy(0), durationMs: 5200, tokensUsed: { prompt: 3900, completion: 410, total: 4310 },
         toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: revenueSql }, result: '4 rows' }],
         verifiedQueryUsed: { id: 'vq-1', question: 'Net revenue by region for a quarter' },
       },
@@ -1867,7 +1876,7 @@ const insightsChatDetail = {
       id: 'msg-42', chatId: 'ch-6', role: 'assistant', status: 'complete', createdAt: ago(5),
       content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n| Permian | 128 | 9.4 |\n| Eagle Ford | 97 | 7.1 |\n| Bakken | 64 | 12.8 |\n| Marcellus | 41 | 5.2 |\n| Haynesville | 33 | 6.0 |\n| Gulf Coast | 18 | 3.7 |',
       metadata: {
-        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3650, completion: 560, total: 4210 },
+        datasetsUsed: ['work_orders', 'assets'], ...answeredBy(1), durationMs: 6900, tokensUsed: { prompt: 3650, completion: 560, total: 4210 },
         plan: { complexity: 'analytical', intent: 'Overdue work orders by region', steps: [{ id: 1, description: 'Overdue work orders by region', strategy: 'sql' }] },
         executedQueries: [
           xq({ id: 'step-1', origin: 'repaired', sql: insightsOverdueSql, rowCount: 6, durationMs: 412 }),
@@ -2017,7 +2026,7 @@ const researchReportChatDetail = {
   id: 'ch-9', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(20), updatedAt: ago(17),
   messages: [
     { id: 'msg-61', chatId: 'ch-9', role: 'user', content: RESEARCH_QUESTION, status: 'complete', createdAt: ago(20) },
-    { id: 'msg-62', chatId: 'ch-9', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: researchMetadata, feedback: null },
+    { id: 'msg-62', chatId: 'ch-9', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: { ...researchMetadata, ...answeredBy(1) }, feedback: null },
   ],
 };
 // DA4.18: answer feedback. ch-2 is an answer the owner can rate; the Review tab lists
@@ -2031,7 +2040,7 @@ const feedbackChatDetail = {
       id: 'msg-6', chatId: 'ch-2', role: 'assistant', status: 'complete', createdAt: ago(60 * 3 - 1),
       content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97. Bakken has fewer, but the longest delays.',
       metadata: {
-        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3800, completion: 410, total: 4210 },
+        datasetsUsed: ['work_orders', 'assets'], ...answeredBy(0), durationMs: 6900, tokensUsed: { prompt: 3800, completion: 410, total: 4210 },
         toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueSql }, result: '6 rows' }],
       },
       feedback: null,
@@ -2070,7 +2079,7 @@ const evidenceChatDetail = {
       id: 'msg-6', chatId: 'ch-4', role: 'assistant', status: 'complete', createdAt: ago(39),
       content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97.',
       metadata: {
-        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3600, completion: 610, total: 4210 },
+        datasetsUsed: ['work_orders', 'assets'], ...answeredBy(1), durationMs: 6900, tokensUsed: { prompt: 3600, completion: 610, total: 4210 },
         toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: evidenceOverdueSql }, result: '6 rows' }],
         verificationReport: { status: 'passed', passed: true, checks: [{ name: 'row_count', passed: true, message: '6 rows' }] },
         dataLineage: { datasets: ['work_orders', 'assets'], joins: [{ from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }], grain: 'region', rowCount: 6, timeWindow: '1 to 21 December 2026' },
@@ -2166,6 +2175,93 @@ const llmProviders = [
   { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: { connection: passedCheck, structuredOutput: passedCheck, toolCalling: { status: 'failed', message: '400 Function tools with reasoning_effort are not supported for this model in /v1/chat/completions.' } } },
   { id: 'p-3', type: 'azure', name: 'Azure OpenAI', enabled: false, isDefault: false, model: 'gpt-4o', lastTestedAt: null, lastTestResult: null, lastTestMessage: null, lastTestChecks: null },
 ];
+// The same providers with their models, as administrators see them (`?scope=all`, #1391).
+const allChecksPassed = { connection: passedCheck, structuredOutput: passedCheck, toolCalling: passedCheck };
+const toolCheckFailed = { ...allChecksPassed, toolCalling: { status: 'failed', message: 'The model answered without calling the tool.' } };
+const adminModel = (providerId, id, model, name, description, change = {}) => ({
+  id, providerId, model, name, description, enabled: true, isDefault: false, sharedWith: 'administrators', steps: null, position: 0, contextWindow: null, prices: null,
+  lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: allChecksPassed, needsTest: false, createdAt: ago(60 * 24 * 30), updatedAt: ago(60 * 24), ...change,
+});
+const adminProvider = (id, type, name, config, models, change = {}) => ({
+  id, type, name, enabled: true, isDefault: false, model: '', config, models, lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: null, createdAt: ago(60 * 24 * 30), updatedAt: ago(60), ...change,
+});
+const adminLlmProviders = [
+  adminProvider('p-1', 'anthropic', 'Anthropic', { apiKey: '********' }, [
+    adminModel('p-1', 'lm-1', 'claude-sonnet', 'Claude Sonnet', 'Balanced, for everyday questions', { isDefault: true }),
+    adminModel('p-1', 'lm-2', 'claude-opus', 'Claude Opus', 'Best for hard analysis, slower', { sharedWith: 'some' }),
+    adminModel('p-1', 'lm-3', 'claude-haiku', 'Claude Haiku', 'Fastest, for simple lookups'),
+  ]),
+  adminProvider('p-2', 'azure_openai', 'Azure OpenAI, Europe', { apiKey: '********', endpoint: 'https://sample.openai.azure.com', deployment: 'gpt-main' }, [
+    adminModel('p-2', 'lm-4', 'gpt-main', 'GPT', 'Strong general model', { sharedWith: 'everyone' }),
+  ], { lastTestChecks: { ...allChecksPassed, toolCalling: { status: 'failed', message: 'Function tools are not supported for this deployment.' } } }),
+  adminProvider('p-3', 'openai_compatible', 'In-house models', { baseUrl: 'https://models.example.internal/v1', apiKey: '********' }, [
+    adminModel('p-3', 'lm-5', 'house-70b', 'House large', 'Runs in our own data center'),
+    adminModel('p-3', 'lm-6', 'house-8b', 'House small', 'For simple questions', { enabled: false, lastTestResult: false, lastTestChecks: toolCheckFailed, needsTest: true }),
+  ]),
+];
+// The longest names the API allows: 100 characters for a model, and as long an ontology name.
+const LONG_MODELS = [
+  { ...ASK_MODELS[1], id: 'lm-long', name: 'Claude Opus for the quarterly analysis of maintenance spend, budgets and suppliers in all regions 20', description: 'The longest name an administrator can give a model, with a description that needs more than one line on a phone', isDefault: true },
+  ...ASK_MODELS.slice(2),
+];
+const longNames = (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/llm\/models$/.test(p)) return { models: LONG_MODELS };
+  if (/\/home\/summary$/.test(p)) return { ...HOME_SUMMARY, ontologies: HOME_SUMMARY.ontologies.map((o) => ({ ...o, name: 'Maintenance spend, budgets and suppliers of all regions and all plants since the start of the year' })) };
+  if (/\/data-agent\/chats\/ch-6$/.test(p)) return { ...insightsChatDetail, model: { id: 'lm-long', name: LONG_MODELS[0].name }, ontology: { ...insightsChatDetail.ontology, name: 'Maintenance spend, budgets and suppliers of all regions and all plants since the start of the year' } };
+  return undefined;
+};
+const oneModel = (method, path) => (method === 'GET' && /\/llm\/models$/.test(path) ? { models: ASK_MODELS.slice(0, 1), available: true } : undefined);
+const openAnswerOptions = async (p) => {
+  await p.getByRole('button', { name: 'Answer options' }).click();
+  await p.getByRole('menuitemradio', { name: /^Deep research/ }).waitFor();
+  await p.waitForTimeout(400);
+};
+const openModelList = async (p) => {
+  await openAnswerOptions(p);
+  await p.getByRole('menuitem', { name: /^Model/ }).click();
+  await p.getByRole('menuitemradio', { name: /^Claude|^GPT/ }).first().waitFor();
+  await p.waitForTimeout(400);
+};
+const modelRemoved = (method, path) => (method === 'GET' && /\/data-agent\/chats\/ch-6$/.test(path) ? { ...insightsChatDetail, model: { id: 'lm-1', name: 'Claude Sonnet' }, modelNotice: { code: 'model_unavailable', from: 'Claude Opus', to: 'Claude Sonnet' } } : undefined);
+const noModelYet = { status: 'skipped', message: 'Not run: the provider has no model yet.' };
+/** Who can use a model: a group and a person; the default model (lm-1) is everyone's. */
+const modelAccess = (method, path) => {
+  const id = /\/llm\/models\/([^/]+)\/access$/.exec(path)?.[1];
+  if (method !== 'GET' || !id) return undefined;
+  return {
+    owner: null, myLevel: 'owner', canShare: true, isDefault: id === 'lm-1', everyone: null, everyoneGrantId: null,
+    grants: [
+      { id: 'mg-1', subject: { kind: 'group', id: 'g-modelers', name: 'Data modelers', detail: 2 }, level: 'use' },
+      { id: 'mg-2', subject: { kind: 'user', id: 'u-javier', name: 'Javier Castillo', detail: 'javier.castillo@example.com' }, level: 'use' },
+    ],
+  };
+};
+/** Answers for the tests and refusals of the page. */
+const llmAdminReplies = (method, path) => {
+  if (method === 'POST' && /\/llm\/providers\/test$/.test(path)) return { success: true, message: 'The server answers and offers 3 models.', checks: { connection: { status: 'passed', message: 'The server answers and offers 3 models.' }, structuredOutput: noModelYet, toolCalling: noModelYet } };
+  if (method === 'POST' && /\/llm\/providers\/[^/]+\/models\/test$/.test(path)) return { success: true, message: 'OK', checks: allChecksPassed, testToken: 'sample' };
+  return undefined;
+};
+const fillModel = async (p) => {
+  await p.getByRole('button', { name: 'Add model to In-house models' }).click();
+  await p.getByLabel(/^Model ID/).fill('house-coder-30b');
+  await p.getByLabel(/^Display name/).fill('House coder');
+  await p.getByLabel(/^Short description/).fill('Good at SQL');
+};
+const passModelTest = async (p) => {
+  await p.getByRole('button', { name: 'Test', exact: true }).click();
+  await p.getByText('Test passed', { exact: true }).waitFor();
+  await p.waitForTimeout(400);
+};
+const fillOwnServer = async (p) => {
+  await p.getByRole('button', { name: 'Add provider' }).click();
+  await p.getByRole('combobox', { name: /Provider type/ }).click();
+  await p.getByRole('option', { name: 'OpenAI-compatible (your own server)' }).click();
+  await p.getByLabel(/^Name/).first().fill('In-house models, test');
+  await p.getByLabel(/^Server address/).fill('https://models-test.example.internal/v1');
+};
 // Users with their sign-in methods and status (epic #381, issue #391; mock 07).
 const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
   id, email, displayName, providerDisplayName: displayName, profileImageUrl: null, isActive: true, roles: [role],
@@ -2195,7 +2291,7 @@ const allowlist = [
   { id: 'a-2', email: 'james.chen@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 24 * 61), claimedBy: { id: 'u-2', email: 'james.chen@example.com' }, claimedAt: ago(60 * 24 * 60), notes: 'Data engineering' },
   { id: 'a-3', email: 'lena.fischer@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 5), claimedBy: null, claimedAt: null, notes: 'Finance analyst' },
 ];
-const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
+const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultModelId: 'lm-2', updatedAt: ago(60), version: 3 };
 // Settings > Access tokens: one of each status.
 const accessTokens = [
   { id: 't-1', name: 'Nightly report script', tokenPrefix: 'pat_9f2c', durationValue: 90, durationUnit: 'days', expiresAt: ago(-60 * 24 * 71), lastUsedAt: ago(60 * 7), createdAt: ago(60 * 24 * 19), revokedAt: null },
@@ -2611,16 +2707,12 @@ const askAndWaitForAnswer = async (p) => {
 };
 
 // DA4.16: the mode control set to Deep research, with its hint, under a Standard answer.
-// The composer's mode control (HOME.10): a toggle from `sm` up, a menu on a phone.
+// Deep research is chosen in the plus menu of the question box (#1394); on a phone in its sheet.
 const pickDeepResearch = async (p) => {
-  const toggle = p.getByRole('button', { name: 'Deep research', exact: true });
-  if (await toggle.isVisible().catch(() => false)) {
-    await toggle.click();
-  } else {
-    await p.getByRole('button', { name: /^Answer mode:/ }).click();
-    await p.getByRole('menuitemradio', { name: 'Deep research' }).click();
-  }
+  await openAnswerOptions(p);
+  await p.getByRole('menuitemradio', { name: /^Deep research/ }).click();
   await p.getByText(/^Deep research plans the work/).waitFor();
+  await p.waitForTimeout(300);
 };
 const chooseDeepResearch = async (p) => {
   await pickDeepResearch(p);
@@ -3422,8 +3514,8 @@ const answersInsights = () => {
     reasons: [['wrong_number', 9], ['misunderstood', 6], ['wrong_data', 3], ['incomplete', 2], ['other', 1]].map(([reason, count]) => ({ reason, count })),
     datasets: [['orders', 188, 52, 44, 6], ['order_items', 97, 24, 17, 2], ['products', 74, 12, 10, 3], ['inventory', 53, 8, 4, 0], ['suppliers', 11, 3, 2, null]]
       .map(([dataset, answers, rated, helpful, verifiedQueries]) => ({ dataset, answers, rated, helpful, verifiedQueries })),
-    models: [['openai', 'gpt-5.5', 266, 60, 45, 7400, 18400], ['anthropic', 'claude-sonnet-5-6', 142, 35, 29, 5900, 16900], [null, null, 4, 1, 1, null, null]]
-      .map(([provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer]) => ({ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer })),
+    models: [['azure_openai', 'gpt-main', 'GPT', 266, 60, 45, 7400, 18400], ['anthropic', 'claude-sonnet', 'Claude Sonnet', 142, 35, 29, 5900, 16900], [null, null, null, 4, 1, 1, null, null]]
+      .map(([provider, model, modelName, answers, rated, helpful, medianDurationMs, tokensPerAnswer]) => ({ provider, model, modelName, answers, rated, helpful, medianDurationMs, tokensPerAnswer })),
     cannotAnswer: [['Returns', 'concept', 7, 4], ['Store staffing', 'concept', 5, 3], ['Supplier costs', 'concept', 3, 2], ['no_join_path', 'reason', 2, 2], ['Sales forecast', 'concept', 1, 1]]
       .map(([topic, kind, questions, people]) => ({ topic, kind, questions, people })),
   };
@@ -3687,7 +3779,8 @@ function respond(method, path) {
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
     [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
-    [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
+    [/^\/llm\/models$/, () => ({ models: ASK_MODELS, available: true })],
+    [/^\/llm\/providers$/, () => ({ providers: q.get('scope') === 'all' ? adminLlmProviders : llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
     [/^\/oauth\/mcp-info$/, () => mcpInfo],
     [/^\/oauth\/requests\/([^/]+)$/, () => consentRequest],
@@ -3995,6 +4088,17 @@ const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // #1394: the plus menu of the question box, its model list, Deep research as a tag, one model only, and the longest names.
+  { name: 'ask-options', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], action: openAnswerOptions },
+  { name: 'ask-models', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], action: openModelList },
+  { name: 'ask-deep-research', path: '/', settle: 1200, viewports: ['desktop', 'phone', 'w360'], modes: ['dark'], action: pickDeepResearch },
+  { name: 'ask-one-model', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], respond: oneModel, action: openAnswerOptions },
+  { name: 'ask-long-names', path: '/', settle: 1200, viewports: ['desktop', 'w360'], modes: ['dark'], respond: longNames, action: pickDeepResearch },
+  { name: 'ask-long-names-list', path: '/', settle: 1200, viewports: ['desktop', 'w360'], modes: ['dark'], respond: longNames, action: openModelList },
+  { name: 'agent-long-names', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'w360'], modes: ['dark'], respond: longNames },
+  { name: 'agent-options', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], webSearch: true, action: openAnswerOptions },
+  { name: 'agent-model-list', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByTestId('ask-model').click(); await p.getByRole('menuitemradio', { name: /^GPT/ }).waitFor(); await p.waitForTimeout(400); } },
+  { name: 'agent-model-removed', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'phone'], modes: ['dark'], respond: modelRemoved },
   // Nothing is connected yet: an administrator may start with the sample data (#1007).
   { name: 'home-first-run-connect', path: '/', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? { ...HOME_SUMMARY_FIRST_RUN, state: 'new', setup: { step: 'connect', connection: null, run: null } } : undefined) },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
@@ -5120,9 +5224,21 @@ const SHOTS = [
     },
   },
   { name: 'admin-authentication-turn-off', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('switch', { name: 'Allow email and password sign-in' }).click(); await p.waitForTimeout(500); } },
-  { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light', 'dark'] },
-  // DA6.5 (#849): the three checks of a provider's last test, opened from its row.
-  { name: 'admin-llm-provider-checks', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: /^Last test of OpenAI/ }).click(); await p.waitForTimeout(500); } },
+  // MDL.5 (#1391): the providers with their models; mocks 01 to 04 and 16 of docs/ux/mocks/model-selection.
+  { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // DA6.5 (#849): the three checks of a provider's last test, opened from its card.
+  { name: 'admin-llm-provider-checks', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /^Last test of Azure/ }).click(); await p.waitForTimeout(500); } },
+  { name: 'admin-llm-provider-add', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillOwnServer(p); await p.getByLabel(/^API key/).fill('sample-key-of-the-server'); await p.getByRole('button', { name: 'Test', exact: true }).click(); await p.getByText(/^Test passed/).waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-llm-provider-advanced', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillOwnServer(p); await p.getByRole('button', { name: /Advanced settings/ }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Add header' }).click(); await p.getByLabel('Header name').fill('X-Team'); await p.getByLabel('Value', { exact: true }).fill('analytics'); await p.getByLabel('Header name').scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
+  { name: 'admin-llm-model-add', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillModel(p); await passModelTest(p); } },
+  { name: 'admin-llm-model-advanced', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillModel(p); await p.getByRole('button', { name: /Advanced settings/ }).click(); await p.waitForTimeout(400); await p.getByLabel('Context window').fill('131072'); await p.getByLabel('Input price', { exact: true }).fill('0.2'); await p.getByLabel('Output price').fill('0.6'); await p.getByLabel('Cached input price').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
+  { name: 'admin-llm-model-proposal', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], dialog: true, respond: (m, p) => (m === 'POST' && /\/models\/test$/.test(p) ? { success: true, message: 'Connection successful', checks: { ...allChecksPassed, structuredOutput: { status: 'failed', message: 'HTTP 400. The server did not accept the request. It works with "tool": choose that for structured replies.' } }, structuredOutputProposal: 'tool' } : undefined), action: async (p) => { await fillModel(p); await p.getByRole('button', { name: 'Test', exact: true }).click(); await p.getByRole('button', { name: /^Use Tool call/ }).waitFor(); await p.waitForTimeout(500); } },
+  { name: 'admin-llm-model-steps', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillModel(p); await p.getByRole('button', { name: /Step settings/ }).click(); await p.waitForTimeout(400); await p.getByRole('combobox', { name: 'Planner model' }).click(); await p.getByRole('option', { name: 'House large' }).click(); await p.waitForTimeout(400); } },
+  { name: 'admin-llm-model-steps-fine', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: (m, p) => (m === 'GET' && /\/llm\/providers$/.test(p) ? { providers: [adminLlmProviders[0]] } : undefined), action: async (p) => { await p.getByRole('button', { name: 'Edit Claude Sonnet' }).click(); await p.getByRole('button', { name: /Step settings/ }).click(); await p.waitForTimeout(400); await p.getByLabel('Set effort and temperature too').click(); await p.waitForTimeout(400); } },
+  { name: 'admin-llm-model-default', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Make Claude Opus the default' }).click(); await p.waitForTimeout(500); } },
+  // Who can use a model (#1392): the Share dialog of the access screens. Mock 05-model-access.png.
+  { name: 'admin-llm-model-access', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], dialog: true, respond: modelAccess, action: async (p) => { await p.getByRole('button', { name: 'Who can use Claude Opus', exact: true }).click(); await p.getByText('Everyone else').waitFor(); await p.mouse.move(2, 2); await p.waitForTimeout(500); } },
+  { name: 'admin-llm-model-refused', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], mock: (m, p) => (m === 'PATCH' && /\/models\/lm-6$/.test(p) ? { status: 409, json: { statusCode: 409, code: 'MODEL_NOT_TESTED', message: 'Not tested' } } : undefined), action: async (p) => { await p.getByLabel('House small enabled').click(); await p.getByText(/must pass its test first/).waitFor(); await p.getByText(/must pass its test first/).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); } },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   {
@@ -5135,8 +5251,12 @@ const SHOTS = [
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   // BF.6 (#1233): the three modes for attributes without data, as stored, and "Answer the rest" chosen with its warning
   ...['', '-on'].map((state) => ({ name: `admin-agents-partial-answer${state}`, path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { if (state) await p.getByRole('radio', { name: 'Answer the rest (not measured)' }).check(); await p.getByRole('heading', { name: 'Attributes without data' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } })),
+  // #1391: the Data Agent part says where its models are chosen
+  { name: 'admin-agents-models', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Data Agent Configuration' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // #1394: the person's own default model.
+  { name: 'settings-ai-model', path: '/settings/ai-model', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   // A person's own AI usage, near their daily cap (#997, mock 06 of docs/ux/mocks/ai-usage).
   { name: 'settings-ai-usage', path: '/settings/ai-usage', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, tall: true, respond: AI_USAGE.respondMine(1_620_000, 2_000_000) },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -5210,6 +5330,24 @@ const SHOTS = [
     name: 'benchmarks-new', path: `/admin/settings/benchmarks/new?from=${BENCH.ids.release}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500,
     // The "Prefilled from" notice is dismissed: the shot shows the form and its estimate.
     action: async (p) => { await p.getByRole('alert').filter({ hasText: 'Prefilled from' }).getByRole('button', { name: /close/i }).click(); await p.waitForTimeout(400); },
+  },
+  // MDL.9 (#1395): the registered models an arm can run on, and a model without a price.
+  {
+    name: 'benchmarks-new-models', path: `/admin/settings/benchmarks/new?from=${BENCH.ids.release}`, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500,
+    action: async (p) => { const model = p.getByRole('combobox', { name: /^Model\b/ }).first(); await model.scrollIntoViewIfNeeded(); await model.click(); await p.waitForTimeout(500); },
+  },
+  {
+    name: 'benchmarks-new-unknown-price', path: '/admin/settings/benchmarks/new', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1500, respond: BENCH.respondUnpriced,
+    action: async (p) => {
+      await p.getByRole('textbox', { name: /^Name/ }).fill('House large, first run');
+      await p.getByRole('combobox', { name: /^Model\b/ }).click();
+      await p.getByRole('option', { name: 'House large' }).click();
+      await p.getByRole('button', { name: 'Add arm' }).click();
+      await p.getByRole('combobox', { name: /^Mode\b/ }).last().click();
+      await p.getByRole('option', { name: /Schema only/ }).click();
+      await p.getByText('Unknown', { exact: true }).first().waitFor();
+      await p.waitForTimeout(500);
+    },
   },
   // The detail page runs on through every trial: the shot stops after the questions that did not always pass begin.
   { name: 'benchmarks-detail', path: `/admin/settings/benchmarks/${BENCH.ids.release}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 2600, phone: 7200 }, settle: 2000 },
@@ -5317,7 +5455,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, publicLinks: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: shot.webSearch === true }, suggestions: { enabled: true }, publicLinks: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);

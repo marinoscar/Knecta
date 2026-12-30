@@ -8,11 +8,11 @@ vi.mock('../../hooks/useDataChat', () => ({
   useDataChat: vi.fn(() => ({
     chat: { id: 'chat-1', name: 'Contracts ending soon', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Supplier management', status: 'ready' }, ownerId: 'user-1' },
     messages: [], isLoading: false, isStreaming: false, streamEvents: [], preferenceSuggestions: [], autoSavedPreferences: [], error: null, ontologyUnavailable: false,
-    loadChat: vi.fn(), sendMessage: vi.fn(), changeProvider: vi.fn(), toggleWebSearch: vi.fn(), cancelStream: vi.fn(), clearError: vi.fn(), clearPreferenceSuggestions: vi.fn(), clearAutoSavedPreferences: vi.fn(),
+    loadChat: vi.fn(), sendMessage: vi.fn(), chosenModel: null, chooseModel: vi.fn(), modelNotice: null, toggleWebSearch: vi.fn(), cancelStream: vi.fn(), clearError: vi.fn(), clearPreferenceSuggestions: vi.fn(), clearAutoSavedPreferences: vi.fn(),
   })),
 }));
 vi.mock('../../hooks/useAgentPreferences', () => ({ useAgentPreferences: vi.fn(() => ({ preferences: [], isLoading: false, fetchPreferences: vi.fn(), addPreference: vi.fn(), editPreference: vi.fn(), removePreference: vi.fn(), clearAll: vi.fn() })) }));
-vi.mock('../../hooks/useLlmProviders', () => ({ useLlmProviders: vi.fn(() => ({ providers: [], defaultProvider: null, isLoading: false, error: null })) }));
+vi.mock('../../hooks/useLlmModels', () => ({ useLlmModels: vi.fn(() => ({ models: [], isLoading: false, error: null, refresh: vi.fn() })) }));
 vi.mock('../../hooks/useUserSettings', () => ({ useUserSettings: vi.fn(() => ({ settings: null })) }));
 vi.mock('../../hooks/useSystemSettings', () => ({ useSystemSettings: vi.fn(() => ({ settings: null })) }));
 vi.mock('../../services/api', () => ({ getHomeSummary: vi.fn(() => new Promise(() => {})), getDataChats: vi.fn(() => new Promise(() => {})), getDataAgentFeatures: vi.fn() }));

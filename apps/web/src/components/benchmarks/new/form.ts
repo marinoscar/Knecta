@@ -14,6 +14,7 @@ import type {
   EstimateBenchmarkBody,
 } from '../../../types/benchmarks';
 import type { LLMProviderInfo } from '../../../types';
+import { NO_MODELS, providerRef, type ModelCatalogue, type ModelOption } from './models';
 
 /** The `benchmarks` settings the form defaults from (`settings.schema.ts`). */
 export interface BenchmarkFormDefaults {
@@ -84,7 +85,11 @@ export interface ArmDraft {
   /** Client-side key for React and for focus; never sent. */
   key: string;
   label: string;
-  /** An `llm_providers` id; empty until chosen. */
+  /** A registered model (MDL.9, #1395); `providerId` and `model` are not used then. Absent: an arm by provider and model name. */
+  modelId?: string;
+  /** Its display name in the benchmark being run again, for when it is not listed any more. */
+  modelName?: string;
+  /** An `llm_providers` id, or a provider of the environment (`withProviderIds`); empty until chosen. */
   providerId: string;
   /** Empty: the provider's saved model. */
   model: string;
@@ -110,7 +115,7 @@ export interface BenchmarkFormState {
   hints: boolean;
 }
 
-export type ArmErrors = Partial<Record<'label' | 'providerId' | 'model' | 'mode' | 'semantics', string>>;
+export type ArmErrors = Partial<Record<'label' | 'modelId' | 'providerId' | 'model' | 'mode' | 'semantics', string>>;
 
 export interface FormErrors {
   name?: string;
@@ -138,20 +143,50 @@ export function defaultProviderId(providers: readonly LLMProviderInfo[]): string
   return (providers.find((p) => p.isDefault) ?? providers[0])?.id ?? '';
 }
 
+/** The model a new arm starts with: the default model, else the first one that is on. Null when no registered model can run. */
+export function defaultModel(models: readonly ModelOption[]): ModelOption | null {
+  const usable = models.filter((m) => !m.unavailable);
+  return usable.find((m) => m.isDefault && !m.off) ?? usable.find((m) => !m.off) ?? usable[0] ?? null;
+}
+
+/** The first arm of the form: on the default model, else by provider. */
+export function firstArm(providers: readonly LLMProviderInfo[], models: readonly ModelOption[]): ArmDraft {
+  const model = defaultModel(models);
+  return model ? { ...newArm(''), modelId: model.id } : newArm(defaultProviderId(providers));
+}
+
+/** Another arm on the model (or the provider) of `last`. */
+export function nextArm(last: ArmDraft | undefined, providers: readonly LLMProviderInfo[], models: readonly ModelOption[]): ArmDraft {
+  if (last?.modelId) return { ...newArm(''), modelId: last.modelId, modelName: last.modelName };
+  return last?.providerId ? newArm(last.providerId) : firstArm(providers, models);
+}
+
 /** "OpenAI · gpt-5.5": the provider's name and saved model. */
 export function providerOptionLabel(p: LLMProviderInfo): string {
   return p.model ? `${p.name} · ${p.model}` : p.name;
 }
 
-/** The label the API gives an arm without one: "<provider> · <model>" plus " (control)" for schema only. */
-export function effectiveArmLabel(arm: ArmDraft, providers: readonly LLMProviderInfo[]): string {
+/** The label the API gives an arm without one: the display name of its model, else "<provider> · <model>", plus " (control)" for schema only. */
+export function effectiveArmLabel(arm: ArmDraft, providers: readonly LLMProviderInfo[], models: readonly ModelOption[] = []): string {
   if (arm.label.trim()) return arm.label.trim();
+  const suffix = arm.mode === 'schema_only' ? ' (control)' : arm.semantics === 'generated' ? ' (generated)' : '';
+  if (arm.modelId) return `${models.find((m) => m.id === arm.modelId)?.name ?? arm.modelName ?? 'model'}${suffix}`;
   const p = providers.find((x) => x.id === arm.providerId);
   const provider = p?.type ?? p?.name ?? 'provider';
   const model = arm.model.trim() || p?.model;
-  const base = model ? `${provider} · ${model}` : provider;
-  if (arm.mode === 'schema_only') return `${base} (control)`;
-  return arm.semantics === 'generated' ? `${base} (generated)` : base;
+  return `${model ? `${provider} · ${model}` : provider}${suffix}`;
+}
+
+/**
+ * Why an arm cannot run on its registered model: the model is gone, or its
+ * provider is off. Null when it can, and when the list does not show every
+ * model: the API then decides.
+ */
+export function modelProblem(arm: Pick<ArmDraft, 'modelId' | 'modelName'>, catalogue: ModelCatalogue): string | null {
+  if (!arm.modelId) return null;
+  const model = catalogue.models.find((m) => m.id === arm.modelId);
+  if (model) return model.unavailable;
+  return catalogue.complete ? `${arm.modelName ?? 'This model'} is no longer registered. Choose another model.` : null;
 }
 
 /** A whole number in [min, max], or an error message. */
@@ -173,6 +208,7 @@ export function validateForm(
   providers: readonly LLMProviderInfo[],
   maxArms: number,
   generatedReason: string | null = null,
+  catalogue: ModelCatalogue = NO_MODELS,
 ): FormErrors {
   const errors: FormErrors = { armErrors: state.arms.map(() => ({})) };
   const name = state.name.trim();
@@ -187,13 +223,14 @@ export function validateForm(
   const seen = new Map<string, number>();
   state.arms.forEach((arm, i) => {
     const e = errors.armErrors[i];
-    if (!arm.providerId) e.providerId = 'Choose a provider.';
+    if (arm.modelId) e.modelId = modelProblem(arm, catalogue) ?? undefined;
+    else if (!arm.providerId) e.providerId = catalogue.models.length > 0 ? 'Choose a model.' : 'Choose a provider.';
     else if (!providers.some((p) => p.id === arm.providerId)) e.providerId = 'This provider is no longer configured.';
-    if (arm.model.trim().length > LIMITS.model) e.model = `At most ${LIMITS.model} characters.`;
+    if (!arm.modelId && arm.model.trim().length > LIMITS.model) e.model = `At most ${LIMITS.model} characters.`;
     if (arm.label.trim().length > LIMITS.label) e.label = `At most ${LIMITS.label} characters.`;
     if (arm.mode === 'schema_only' && ontologySuite) e.mode = 'An ontology suite has no schema dump: choose With ontology.';
     if (arm.mode === 'ontology' && arm.semantics === 'generated' && generatedReason) e.semantics = generatedReason;
-    const label = effectiveArmLabel(arm, providers).toLowerCase();
+    const label = effectiveArmLabel(arm, providers, catalogue.models).toLowerCase();
     if (seen.has(label)) e.label = 'Two arms have this label: give each a different one.';
     else seen.set(label, i);
   });
@@ -219,11 +256,11 @@ export function isValid(errors: FormErrors, ignoreName = false): boolean {
 
 function armBody(arm: ArmDraft): CreateBenchmarkArm {
   return {
-    providerId: arm.providerId,
+    // A registered model, or a provider with a model name: the API refuses both.
+    ...(arm.modelId ? { modelId: arm.modelId } : { ...providerRef(arm.providerId), ...(arm.model.trim() ? { model: arm.model.trim() } : {}) }),
     mode: arm.mode,
     // A schema-only arm has no semantics: the API refuses one.
     ...(arm.mode === 'ontology' ? { semantics: arm.semantics } : {}),
-    ...(arm.model.trim() ? { model: arm.model.trim() } : {}),
     ...(arm.label.trim() ? { label: arm.label.trim() } : {}),
   };
 }
@@ -292,6 +329,10 @@ export interface PrefillResult {
   categories: string[] | null;
   /** Labels of the arms whose provider is no longer configured. */
   missingProviders: string[];
+  /** The arms whose registered model is gone or cannot run, each with the reason. */
+  modelProblems: Array<{ label: string; reason: string }>;
+  /** Labels of the arms whose registered model is not in a list that does not show every model. */
+  modelsNotListed: string[];
   /** The source ran a hand-picked set of questions; the form selects whole categories. */
   questionIdsDropped: boolean;
 }
@@ -308,21 +349,33 @@ export function matchProvider(arm: Pick<BenchmarkArmSummary, 'provider' | 'model
  * arms (label, provider, model, mode, semantics), trials per question, budget,
  * timeout and hints (on only when the source recorded `hints: true`).
  * A value the source did not record takes the settings' default. The model is
- * left empty when it is the provider's saved model.
+ * left empty when it is the provider's saved model. An arm on a registered
+ * model keeps it, also when it is gone: the form then says so.
  */
 export function formFromBenchmark(
   source: BenchmarkDetail,
   providers: readonly LLMProviderInfo[],
   defaults: BenchmarkFormDefaults,
   suite: string,
+  catalogue: ModelCatalogue = NO_MODELS,
 ): PrefillResult {
   const missingProviders: string[] = [];
+  const modelProblems: PrefillResult['modelProblems'] = [];
+  const modelsNotListed: string[] = [];
   const arms: ArmDraft[] = source.arms.map((a) => {
+    const label = a.label.slice(0, LIMITS.label);
+    const semantics: BenchmarkArmSemantics = a.mode === 'ontology' && a.semantics === 'generated' ? 'generated' : 'gold';
+    if (a.modelId) {
+      const arm: ArmDraft = { key: newArmKey(), label, modelId: a.modelId, modelName: a.modelName ?? undefined, providerId: '', model: '', mode: a.mode, semantics };
+      const reason = modelProblem(arm, catalogue);
+      if (reason) modelProblems.push({ label: a.label, reason });
+      else if (!catalogue.models.some((m) => m.id === a.modelId)) modelsNotListed.push(a.label);
+      return arm;
+    }
     const p = matchProvider(a, providers);
     if (!p) missingProviders.push(a.label);
     const model = a.model && a.model !== p?.model ? a.model.slice(0, LIMITS.model) : '';
-    const semantics: BenchmarkArmSemantics = a.mode === 'ontology' && a.semantics === 'generated' ? 'generated' : 'gold';
-    return { key: newArmKey(), label: a.label.slice(0, LIMITS.label), providerId: p?.id ?? '', model, mode: a.mode, semantics };
+    return { key: newArmKey(), label, providerId: p?.id ?? '', model, mode: a.mode, semantics };
   });
   const suffix = ' (again)';
   const name = `${source.name.slice(0, LIMITS.name - suffix.length)}${suffix}`;
@@ -332,7 +385,7 @@ export function formFromBenchmark(
       name,
       suite,
       categories: [],
-      arms: arms.length > 0 ? arms : [newArm(defaultProviderId(providers))],
+      arms: arms.length > 0 ? arms : [firstArm(providers, catalogue.models)],
       trials: String(source.trialsPerQuestion || defaults.defaultTrials),
       budget: String(source.budgetUsd ?? defaults.defaultBudgetUsd),
       timeout: String(source.trialTimeoutSeconds ?? defaults.trialTimeoutSeconds),
@@ -340,6 +393,8 @@ export function formFromBenchmark(
     },
     categories: filter?.categories && filter.categories.length > 0 ? [...filter.categories] : null,
     missingProviders,
+    modelProblems,
+    modelsNotListed,
     questionIdsDropped: !!filter?.questionIds && filter.questionIds.length > 0,
   };
 }

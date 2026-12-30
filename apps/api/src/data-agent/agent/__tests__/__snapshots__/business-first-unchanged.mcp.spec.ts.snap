@@ -2791,6 +2791,8 @@ South | 75",
 
 Follow-up questions: Revenue by customer name
 
+Model: test-model
+
 Chat id: chat-1",
         "type": "text",
       },
@@ -2929,6 +2931,7 @@ Chat id: chat-1",
         "source": "parsed_sql",
         "timeWindow": null,
       },
+      "model": "test-model",
       "status": "complete",
     },
   },
@@ -5396,6 +5399,8 @@ South | 75",
 
 {"evidence":{"concepts":[],"path":[],"mappings":[],"metrics":[{"name":"revenue","expression":"SUM(orders.amount)","fingerprint":"bb8be2f010ec1c16842d5357569dfa968e869eee50d487a08d818d6bfdb47f89","usage":"verbatim"}],"datasets":["orders","customers","regions"],"columns":["orders.customer_id","customers.id","customers.region_id","regions.id","regions.region_name","orders.amount"],"joins":[{"relationship":"orders_customers","from":"orders","to":"customers","on":"orders.customer_id = customers.id"},{"relationship":"customers_regions","from":"customers","to":"regions","on":"customers.region_id = regions.id"}],"filters":[],"timeWindow":null,"grain":"regions.region_name","queries":[{"queryId":"q1","sql":"SELECT r.region_name, SUM(o.amount) AS revenue FROM public.orders o JOIN public.customers c ON o.customer_id = c.id JOIN public.regions r ON c.region_id = r.id GROUP BY r.region_name","engine":"warehouse","rowCount":2,"truncated":false,"executedAt":"2026-01-15T12:00:00.000Z"}],"checks":[{"name":"row_count (step 1)","outcome":"ok","detail":"Step 1: 2 row(s) returned."},{"name":"grain (step 1)","outcome":"ok","detail":"Step 1: Each combination of region_name is unique (2 rows)."},{"name":"null_keys (step 1)","outcome":"ok","detail":"Step 1: Null share in group-by columns is at most 20%."},{"name":"fan_out_reconcile (step 1)","outcome":"not_applicable","detail":"Step 1: Joins are many-to-one from every measure; no reconciliation needed."},{"name":"truncated (step 1)","outcome":"ok","detail":"Step 1: The result is complete (below the row cap)."},{"name":"metric_conformance","outcome":"ok"}],"caveats":[],"source":"parsed_sql"}}
 
+Model: test-model
+
 Chat id: chat-1",
         "type": "text",
       },
@@ -5513,6 +5518,7 @@ Chat id: chat-1",
         "source": "parsed_sql",
         "timeWindow": null,
       },
+      "model": "test-model",
       "status": "complete",
     },
   },
@@ -8399,6 +8405,8 @@ South | 75",
 
 Follow-up questions: Revenue by customer name
 
+Model: test-model
+
 Chat id: chat-1",
         "type": "text",
       },
@@ -8537,6 +8545,7 @@ Chat id: chat-1",
         "source": "parsed_sql",
         "timeWindow": null,
       },
+      "model": "test-model",
       "status": "complete",
     },
   },
@@ -9943,6 +9952,8 @@ Caveats: The business model defines Supplier, but no data is mapped to it yet; n
 
 {"lineage":{"datasets":[],"joins":[],"timeWindow":null,"filters":[],"grain":"","rowCount":null}}
 
+Model: test-model
+
 Chat id: chat-1",
         "type": "text",
       },
@@ -9971,6 +9982,7 @@ Chat id: chat-1",
       "missingConcepts": [
         "supplier",
       ],
+      "model": "test-model",
       "reason": "no_data_yet",
       "status": "cannot_answer",
     },

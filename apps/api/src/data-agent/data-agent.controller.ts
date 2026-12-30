@@ -286,7 +286,7 @@ export class DataAgentController {
   @ApiOperation({ summary: 'Send a message', description: 'Stores your message and a pending answer. The stream route then runs the Data Agent.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(SentMessageSchema, { status: 201, description: 'Message sent, assistant response pending' })
-  @ApiResponse({ status: 403, description: 'ONTOLOGY_ACCESS_REMOVED: you no longer have access to the ontology of the chat' })
+  @ApiResponse({ status: 403, description: 'ONTOLOGY_ACCESS_REMOVED: you no longer have access to the ontology of the chat. MODEL_NOT_AVAILABLE: you cannot use the model in `modelId`, or it does not exist; nothing is stored' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   @ApiResponse({
     status: 409,
@@ -297,11 +297,8 @@ export class DataAgentController {
     @Body() dto: SendMessageDto,
     @CurrentUser() user: RequestUser,
   ) {
-    // DA4.15: Standard keeps today's call; deep_research is stored on the pending message
-    if (dto.mode === 'deep_research') {
-      return this.dataAgentService.createMessagePair(id, dto.content, user, { mode: 'deep_research' });
-    }
-    return this.dataAgentService.createMessagePair(id, dto.content, user);
+    const { content, mode, modelId } = dto;
+    return this.dataAgentService.createMessagePair(id, content, user, { mode, ...(modelId ? { modelId } : {}) });
   }
 
   // ─── Share management endpoints (owner-only) ───

@@ -139,7 +139,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
     const agent = new AgentService(
       new DiscoveryService(prisma),
       prisma,
-      { getDefaultProvider: async () => 'openai', getSemanticModelPhaseModels: async () => ({ models: stubLlm({}, METRICS), info: {} }) } as any,
+      { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: stubLlm({}, METRICS), info: {} }) } as any,
       settings,
       { getSpecText: async () => '' } as any,
     );

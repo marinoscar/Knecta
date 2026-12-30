@@ -16,7 +16,7 @@ import { extractTextContent } from '../../data-agent/agent/utils/content-extract
 import { invokeStructured } from '../agent/nodes/verify-model';
 import { orAborted } from '../catalog/catalog-listing';
 import { extractTokenUsage } from '../agent/utils';
-import { modelWindowTokens } from '../../llm/model-windows';
+import { windowOf, type RegisteredModelFacts } from '../../llm/registered-model-facts';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { ContextCall, ContextExceedsModelWindowError, assertContextFits } from '../context/context-window';
 import { lengthWithoutContext, type PromptContext } from '../context/context-block';
@@ -33,6 +33,8 @@ export interface TracedCallInput {
   llm: BaseChatModel;
   provider: string;
   info: PhaseModelInfo;
+  /** Of the provider's models (`resolveSemanticModelAgentConfig`). */
+  facts: readonly RegisteredModelFacts[];
   /** Phase of `agentConfigs.semanticModel` the call ran on. */
   phase: string;
   /** Also the name of the structured output. */
@@ -79,8 +81,7 @@ export async function tracedStructuredCall(
   const llm = input.signal ? endingWith(input.signal, input.llm) : input.llm;
   const contextCall: ContextCall = {
     phase,
-    model: info?.model,
-    windowTokens: modelWindowTokens(provider, info?.model),
+    ...windowOf(input),
     context: input.context,
     // A person asks for suggestions and drafts one after the other
     cache: true,

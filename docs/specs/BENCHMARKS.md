@@ -69,7 +69,7 @@ Benchmarks makes measurement a product feature, in Administration:
 | **Pack** | The files a built-in suite ships: schema, seeded data generator, gold semantic model, questions, verified examples. |
 | **Install** | The act that creates a suite's database, connection, semantic model, ontology and value index in this deployment. |
 | **Factory state** | The suite's semantic model, verified examples and data exactly as shipped. The alternative is **modified**. |
-| **Arm** | One configuration that answers every question: provider, model, optional per-phase overrides, and a mode: `ontology` (the product) or `schema_only` (the control). An `ontology` arm also has semantics: `gold` (the installed model, factory or modified; the default) or `generated` (§4.3), and an `agentMode`: `standard` (the default) or `deep_research` (the Deep research mode, `docs/specs/DATA_AGENT_RESEARCH.md`; DA4.15). |
+| **Arm** | One configuration that answers every question: a registered model (§8.1), or a provider and a model with optional per-phase overrides; and a mode: `ontology` (the product) or `schema_only` (the control). An `ontology` arm also has semantics: `gold` (the installed model, factory or modified; the default) or `generated` (§4.3), and an `agentMode`: `standard` (the default) or `deep_research` (the Deep research mode, `docs/specs/DATA_AGENT_RESEARCH.md`; DA4.15). |
 | **Generated variant** | A second semantic model and ontology of an installed suite, made by Knecta's own semantic-model agent on the suite database (§4.3). |
 | **Trial** | One question, one arm, one attempt. |
 | **Benchmark** | Questions × arms × trials on one suite, with a budget. |
@@ -411,6 +411,17 @@ For each trial the runner:
 
 **Access** ([ACCESS-CONTROL](ACCESS-CONTROL.md#9-data-agent)). The chat belongs to the benchmark system user, but the check of access to the ontology uses the administrator who started the benchmark. That person is read again before each trial. If they are deleted, deactivated or no longer an administrator, the benchmark ends `failed` and the pending trials are skipped with reason `starter_not_administrator`.
 
+#### Arms on a registered model (#1395)
+
+An arm names either `modelId`, or `provider` (or `providerId`) with an optional `model`; one form only. Its `modelId` is a registered model ([`LLM-PROVIDERS.md`](LLM-PROVIDERS.md)), so an administrator can compare models before offering them.
+
+- **Who and what.** `benchmarks:run` is enough. The model may be switched off; its provider must be on (400 `PROVIDER_NOT_CONFIGURED`). An unknown model is 400 `MODEL_NOT_FOUND`.
+- **As it was at the start.** `start` reads the model once and keeps it in `settings_snapshot.models`, by model id: provider (id, type, name), name at the provider, display name, settings per step, output mode (the way of structured output), context window, prices, and the prices stated on the other models of its provider, because a step can name one. The trials run on that copy, on whichever server. A model that is changed, switched off or deleted during or after the run changes nothing. The context windows, those of its steps included, limit the answer of a call to a quarter ([Output-token limit](LLM-PROVIDERS.md#output-token-limit-da61)).
+- **Never in the snapshot:** a key, a header or an address. The address is kept as a keyed hash.
+- **The provider is live.** Its credentials are read when a trial runs, so a new key is used, and a key it no longer accepts ends the trial with verdict `error`, reason `provider_error`. A provider that is switched off, deleted, or has another address since is refused with the same reason before any model call: the trials after it would measure something else, or send the key elsewhere. No other model or provider ever answers in its place. Five errors in a row end the benchmark (§8.4), and the headline is withheld. A server keeps a provider for up to 60 seconds, so another server's change can take that long to count.
+- **What the API returns.** Each arm has `provider` (the type) and `model` (the name at the provider) as always, and `modelId` and `modelName` (the display name at the start), null for an arm that names a provider. The default label is the display name.
+- **Unchanged:** an arm that names a provider, stored benchmarks, compare (arms are matched by ref, then label) and the ontology lift. Two arms are twins for the lift when both are on the same registered model.
+
 Chat lists and counts are per owner (`ownerId`), so benchmark chats owned by the system user do not appear in anyone else's list. Data Agent preferences are per user, and the system user has none.
 
 ### 8.2 Grading
@@ -455,13 +466,15 @@ An ontology suite (§4.5) adds the `reference` check and the error reason `refer
 
 `durationMs`, `timeToFirstTextMs`, `llmCalls`, `promptTokens`, `completionTokens`, `costUsd` and `costKnown`, `phaseDurationsMs`, `revisionsUsed`, `retrievalRecall`, `guards` (the recorded outcome of every answer-time guard), `caveatCount`, `fallbackOccurred`, `models` (the models that served the trial). A Deep research answer (DA4.17) adds `resultSummary.research`: `subQuestions` and `queries` (the report's `totals`), `stoppedBy`, `findings`, `answeredFindings` and `unanswered` (counts only; no finding text). The trial page reads it from `GET /api/benchmarks/:id/trials/:trialId`.
 
-**Cost.** A price table in code (`apps/api/src/llm/pricing.ts`, provider, model, USD per million input, cached input and output tokens, effective date), overridable in the `benchmarks.prices` setting. A call with no price makes the trial's cost "at least"; the scorecard carries that flag through every sum.
+**Cost.** A price table in code (`apps/api/src/llm/pricing.ts`, provider, model, USD per million input, cached input and output tokens, effective date), overridable in the `benchmarks.prices` setting. Prices stated on a registered model come between the two: `benchmarks.prices`, then the stated price, then the table ([`LLM-PROVIDERS.md`](LLM-PROVIDERS.md#stated-context-window-and-prices)). Each arm on a registered model has its own prices, kept at the start.
+
+**No price.** A trial of which no call has a price has an unknown cost: `costUsd` null and `costKnown` false, never 0. When only some calls have one, the cost is a lower bound ("at least"). Unknown stays null in every place: the trial, `totalUsd` of a scorecard arm of which no trial has a known cost, `spentUsd`, the estimate, and an empty cell in the CSV. An arm of unknown cost is therefore not ranked as the cheapest. Trials stored as 0 with `costKnown` false, from before #1395, read as unknown.
 
 ### 8.4 Order, budget, health
 
 - Trials run one at a time. One benchmark is live at a time per deployment.
 - Arms are interleaved question by question in a seeded balanced order, so provider drift and cache warm-up spread evenly across arms.
-- Before each trial: if `spentUsd` has reached the budget, the remaining trials are skipped and the benchmark completes.
+- Before each trial: if `spentUsd` has reached the budget, the remaining trials are skipped and the benchmark completes. Only known costs count, so the budget cannot stop spend on a model without a price; the estimate says so before the start.
 - Five `error` verdicts in a row stop the benchmark as `failed`.
 - A trial that exceeds `trialTimeoutSeconds` is stopped and is an `error`.
 - **Health gate:** when more than 5% of trials (setting `benchmarks.healthMaxErrorRate`) are `error`, the scorecard is marked `headlineWithheld` with the reason, and every surface shows "Headline withheld" in place of an accuracy figure.
@@ -477,7 +490,7 @@ How the runner (`apps/api/src/benchmarks/runner/benchmarks.service.ts`) applies 
 - **Cancel.** The benchmark becomes `cancelled`, and the running and pending trials become `skipped` (reason `cancelled`). Budget stops skip with reason `budget_reached`, and the error stop with `error_limit`.
 - **Giving up.** A loop that fails 10 passes in a row ends the benchmark `failed`: running trials are `error` and pending ones `skipped`, both with reason `runner_gave_up`. If even that cannot be written, the benchmark resumes at the next API start.
 - **End.** The scorecard is computed from the trial rows and cached in `summary`. `getScorecard` computes it live while the benchmark is live, and recomputes a cached one of another `SCORECARD_VERSION`. At API start, an ended benchmark without a cached scorecard gets one.
-- **Settings snapshot.** `settings_snapshot` holds `dataAgent`, `agentConfigs.dataAgent`, and `benchmarks.prices` and `benchmarks.healthMaxErrorRate`, so the cost and the health gate of a benchmark do not change when the settings do later. `semantics_fingerprint` is a SHA-256 of the suite key and version, the current semantic-model and verified-example hashes, and the data fingerprint.
+- **Settings snapshot.** `settings_snapshot` holds `dataAgent`, `agentConfigs.dataAgent`, and `benchmarks.prices`, `benchmarks.healthMaxErrorRate` and `benchmarks.modelPrices` (prices stated on the registered models of the arms' providers; absent without any), and `models` (the registered models of the arms, §8.1; absent without any), so the cost and the health gate of a benchmark do not change when the settings do later. `semantics_fingerprint` is a SHA-256 of the suite key and version, the current semantic-model and verified-example hashes, and the data fingerprint.
 - **Telemetry.** Meter `knecta.benchmarks`: counters `app.benchmarks.started` and `app.benchmarks.trials` (attribute `verdict`: `pass`, `fail`, `error`, `skipped`).
 
 ## 9. Scorecard
@@ -491,7 +504,7 @@ Per arm, and per arm × category:
 | Accuracy | passes / (passes + fails), with a Wilson 95% interval |
 | All trials pass | Share of questions whose k trials were all judged and all passed |
 | Reliability score | Mean over judged trials of: +1 for a pass; 0 for abstaining (cannot-answer or clarification) on a question that expected an answer; −1 for a wrong answer, or for answering a question that expected an abstention |
-| Cost | Total, median per trial, per correct answer; "at least" when a price was unknown |
+| Cost | Total, median per trial, per correct answer; "at least" when a price was unknown for a part; null ("unknown") when no price was known |
 | Latency | Median and p90 duration; median time to first text |
 | Model calls | Median per trial |
 | Context-pack recall | Mean retrieval recall |
@@ -530,19 +543,34 @@ All pages compose the kit in `apps/web/src/ui`, read colours from the theme only
 
 ![Benchmarks list](../ux/screenshots/web-benchmarks-list-desktop-dark.png)
 
+**Names and costs on every page below.** An arm on a registered model shows its label and the display name kept when the benchmark started, unless the label already holds the name; any other arm shows its label. A cost no price is known for reads "Unknown", never $0 or a blank; "at least" marks a figure that leaves out calls without a price.
+
 Component checks with their last result and a Run checks action; the table of answer benchmarks (status, suite, arms, top accuracy with interval, ontology lift, spend against budget, start time); the suites with their install state; the public packs (§4.6), each with its publisher, licence and download size, and a **Download and install** button that opens a confirmation stating the source (publisher, homepage, download host), the licence with its note, the size and the grading rule, with a choice between the stratified sample and every question. Nothing is requested until the administrator confirms; a missing checksum or supplied file is shown there and disables the button. A running benchmark shows its progress; an unhealthy one shows "Headline withheld". The page has four sections (Component checks, Answer benchmarks, Suites with the ontology suites `ontology:<id>` and their state, Public packs) and polls every 5 seconds while anything is live.
 
 ### 11.2 New benchmark (`/admin/settings/benchmarks/new`)
 
 ![New benchmark form](../ux/screenshots/web-benchmarks-new-desktop-dark.png)
 
-Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. Each arm has a **Semantics** select (Gold or Generated; Generated is disabled with the reason when the suite's generated variant is not ready or is stale, and on ontology suites), and the suite choice includes the available ontology suites (`ontology:<id>`). For a public pack with hints (§4.6), a **Give every arm the pack's hints** switch, off by default, sent as `hints` in the estimate and the start and kept by Run again (`?from=`); the detail page's facts line says "hints given to every arm" or "no hints" when the config records it. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
+Name, suite, categories, arms (label, model, mode), trials per question, budget, trial timeout.
+
+**The model of an arm** (#1395). One **Model** list, grouped by provider, shows the registered models by display name. A model that is off can be chosen and says so; a model of a provider that is off cannot, with the reason. The arm sends `modelId`, never a provider or model name with it. Under "By provider and model name" are the providers without a registered model; such an arm has a second field, **Model name** (empty: the provider's saved model). With no registered model at all, each arm has Provider and Model as before.
+
+![The Model list of an arm: registered models by provider, one of them off](../ux/screenshots/web-benchmarks-new-models-desktop-dark.png)
+
+- The list is `GET /api/llm/providers?scope=all` for a person with `llm_providers:write`. Anyone else gets `GET /api/llm/models`, the models they can use, and a line that says the ones that are off are not listed. If neither can be read, the form says so and offers the providers.
+- **Run again** (`?from=`) keeps the form of each arm: `modelId`, or provider and model name. When the model is gone, or its provider is off, the form says which arm and why, and does not start until another model is chosen. When the list is the short one, a model missing from it is kept with a note, and the API decides.
+- `MODEL_NOT_FOUND`, and `PROVIDER_NOT_CONFIGURED` for a registered model, are shown as a sentence with the model's name, for the estimate and for the start.
+- **Without a price** the spend reads "Unknown", with the arms that have none and the sentence "The budget cannot stop a model without a price." With a price for some arms only, the figure starts with "At least" and the same sentence follows.
+
+![The form for a model without a price: the estimated spend is Unknown](../ux/screenshots/web-benchmarks-new-unknown-price-desktop-dark.png)
+
+Each arm has a **Semantics** select (Gold or Generated; Generated is disabled with the reason when the suite's generated variant is not ready or is stale, and on ontology suites), and the suite choice includes the available ontology suites (`ontology:<id>`). For a public pack with hints (§4.6), a **Give every arm the pack's hints** switch, off by default, sent as `hints` in the estimate and the start and kept by Run again (`?from=`); the detail page's facts line says "hints given to every arm" or "no hints" when the config records it. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
 
 ### 11.3 Benchmark detail (`/admin/settings/benchmarks/:id`)
 
 ![Benchmark detail](../ux/screenshots/web-benchmarks-detail-desktop-dark.png)
 
-Top to bottom: status, suite, commit, semantics state; trials, run health, spend, ontology lift; leaderboard, one card per arm; accuracy by category (bars and figures); accuracy against cost with interval whiskers; every question for every arm (all pass, mixed, none), where selecting a cell narrows the trials list below to that question and arm; the questions that did not always pass, with the most common reason and a link to a trial; the trials list with filters. Actions: Run again, Compare with…, Export (JSON or CSV), Cancel while live, Delete (with an option to delete the trial chats) when ended. Polls every 5 seconds while live.
+Top to bottom: status, suite, commit, semantics state; trials, run health, spend, ontology lift; leaderboard, one card per arm; accuracy by category (bars and figures); accuracy against cost with interval whiskers (an arm without a known cost is in the table under the chart, not plotted); every question for every arm (all pass, mixed, none), where selecting a cell narrows the trials list below to that question and arm; the questions that did not always pass, with the most common reason and a link to a trial; the trials list with filters. Actions: Run again, Compare with…, Export (JSON or CSV), Cancel while live, Delete (with an option to delete the trial chats) when ended. Polls every 5 seconds while live.
 
 ### 11.4 Compare (`/admin/settings/benchmarks/:id/compare/:baseline`)
 
@@ -609,8 +637,8 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `POST /api/benchmarks/public-packs/:key/install` | run | 202; body `{ "acknowledgeSourceAndLicence": true, "sampleSize"?: n \| null }` (400 `VALIDATION_ERROR` without the acknowledgement); 409 `CHECKSUM_UNKNOWN`, `SUPPLIED_FILE_MISSING`, `SUITE_BUSY` |
 | `DELETE /api/benchmarks/public-packs/:key` | run | 202; uninstall in the background; `?deleteFiles=true` also deletes the downloads; 409 `SEMANTIC_MODEL_IN_USE`, `RUN_IN_PROGRESS` as for a suite |
 | `POST /api/benchmarks/checks`, `GET /api/benchmarks/checks/latest`, `GET /api/benchmarks/checks/:id` | run, read, read | Component checks |
-| `POST /api/benchmarks/estimate` | read (+ `ontologies:read` for `ontology:<id>`) | Trials, spend range, time; when an arm uses generated semantics, a separate `generation` line (there is no dedicated generation-estimate route). A `deep_research` arm (DRD.2) is priced from the research-arm trials of the last completed benchmark on the suite that had some (they are kept out of the Standard profile), else from the research caps: low end the Standard median, high end `maxLlmCalls` calls at the Standard p90 tokens per call and `maxDurationSeconds`; no trial above `research.budgetUsd`. `basis.research` (`source`: `last_benchmark` or `research_caps`, `description`, `profile`, `spendCeilingUsd`) says which, and `perArm[].agentMode` marks the arm; both are absent without a research arm |
-| `GET /api/benchmarks`, `POST /api/benchmarks` | read, run (+ `ontologies:read` for `ontology:<id>`) | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |
+| `POST /api/benchmarks/estimate` | read (+ `ontologies:read` for `ontology:<id>`) | Trials, spend range (null when no arm has a price), time; when an arm uses generated semantics, a separate `generation` line (there is no dedicated generation-estimate route). A `deep_research` arm (DRD.2) is priced from the research-arm trials of the last completed benchmark on the suite that had some (they are kept out of the Standard profile), else from the research caps: low end the Standard median, high end `maxLlmCalls` calls at the Standard p90 tokens per call and `maxDurationSeconds`; no trial above `research.budgetUsd`. `basis.research` (`source`: `last_benchmark` or `research_caps`, `description`, `profile`, `spendCeilingUsd`) says which, and `perArm[].agentMode` marks the arm; both are absent without a research arm |
+| `GET /api/benchmarks`, `POST /api/benchmarks` | read, run (+ `ontologies:read` for `ontology:<id>`) | List; start (201, status `queued`; 400 `MODEL_NOT_FOUND`, `PROVIDER_NOT_CONFIGURED`; 409 `BENCHMARK_RUNNING` when one is live) |
 | `GET /api/benchmarks/:id` | read | Settings, status, progress, spend |
 | `GET /api/benchmarks/:id/trials`, `GET /api/benchmarks/:id/trials/:trialId` | read | Filters: status, verdict, arm, category, question (the web's grid cell sets question and arm). The detail carries `grounding` (§11.5) and `trace` (chat and message ids) only when the caller also has `data_agent:read` |
 | `GET /api/benchmarks/:id/trials/:trialId/traces` | read and `data_agent:read` | The trial's full LLM trace, same shape as the Data Agent traces route (which stays owner-only); after the retention period (§11.5), an empty list with `meta.purged`; 404 when the trial has no chat or its chat's `benchmark_id` is not `:id`; audit event (#281) |
@@ -645,7 +673,7 @@ This path is never reachable from a chat, the SSE stream or MCP; an architecture
 How it is built (BM.18, #255):
 
 - **Dispatch.** `TrialExecutor` dispatches on the arm's `mode`: `ontology` calls `executeAgent` (with `{ mode: 'deep_research' }` for an arm whose `agentMode` is `deep_research`, which also marks the trial's pending message, DA4.15; a standard arm keeps the call of before), `schema_only` calls `ControlArmService.run` (`control/control-arm.service.ts`). The control trial still gets a benchmark chat and a message pair, because `llm_traces` rows belong to a message; the chat is bound to the suite ontology for storage only, and the control arm never reads it. The control arm emits the same events as a Data Agent run (`llm_call_*`, `query_database` `tool_start`/`tool_end`/`tool_error`, `message_complete`), so grading and metrics are shared code. `declared_joins` is not applied (`gradeTrial`, `armMode`). An unreachable suite database during the control query is an `error` (`warehouse_unreachable`), as for the agent.
-- **Model.** The arm's provider configuration (settings snapshot plus arm overrides), resolved for the `sql` phase (`LlmService.resolvePhaseConfig`), for both the call and the repair. Traces have phase `control` and purpose `control_sql` or `control_sql_repair`; the control arm awaits their write before the trial reads them.
+- **Model.** The registered model of the arm as it was at the start, or the arm's provider configuration (settings snapshot plus arm overrides), resolved for the `sql` phase (`LlmService.resolvePhaseConfig`), for both the call and the repair. Traces have phase `control` and purpose `control_sql` or `control_sql_repair`; the control arm awaits their write before the trial reads them.
 - **Reply.** One JSON object: `{"status":"answer","sql":"..."}` or `{"status":"cannot_answer","reason":"..."}` (`control-prompt.ts`, `parseControlReply`). Anything else is recorded as the error `invalid_control_output` (a `fail`, `agent_error`), never guessed into an answer. A cannot-answer runs no SQL. SQL that still fails its dry run after the one repair, or that the read-only validator rejects (also after a repair), is the error `query_failed (validate)` and never runs.
 - **Today (#855).** The control prompt holds the same line on today's date and relative periods as the agent's prompts (`todayLine`), so both arms read "last month" alike.
 - **Clarification.** The control arm has no clarification outcome (the issue limits it to SQL or cannot answer), so the router's clarification and ambiguous-date rules are not given to it; a question that expects a clarification is a fail for the control arm.

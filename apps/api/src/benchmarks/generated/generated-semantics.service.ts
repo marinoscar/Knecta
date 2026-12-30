@@ -44,6 +44,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { hashSemanticModel } from '../../semantic-models/utils/semantic-model-hash';
 import { costOfAnswer, costOfCall, type PriceOverride } from '../../llm/pricing';
+import { statedPrices, withBenchmarkPrices } from '../../llm/registered-model-facts';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { PersonActor } from '../../access/access-actor';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
@@ -97,6 +98,9 @@ export interface GenerationEstimate {
 }
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** The cost of a generation; null when no call of it had a price: unknown, never 0. */
+const priced = (cost: StoredGeneration['cost']) => (cost && (cost.known || cost.usd > 0) ? cost : null);
 
 /** Canonical JSON (sorted keys) for hashing. */
 function canonical(value: unknown): string {
@@ -233,7 +237,7 @@ export class GeneratedSemanticsService {
           }
         : null,
       usage: stored?.usage ?? null,
-      cost: stored?.cost ?? null,
+      cost: priced(stored?.cost),
       score: (row.generatedScore as unknown as SemanticModelScore | null) ?? null,
     };
   }
@@ -248,7 +252,8 @@ export class GeneratedSemanticsService {
     const suite = this.registry.load(key);
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } });
     const stored = (row && isObject(row.generatedSettings) ? row.generatedSettings : null) as StoredGeneration | null;
-    const lastCost = stored?.cost ? { usd: stored.cost.usd, known: stored.cost.known } : null;
+    const known = priced(stored?.cost);
+    const lastCost = known && { usd: known.usd, known: known.known };
     if (row && row.status === 'ready' && row.generatedStatus === 'ready') {
       const current = await this.currentSettings(suite, row).catch(() => null);
       if (current && row.generatedCacheKey === generationCacheKey(current)) {
@@ -268,9 +273,9 @@ export class GeneratedSemanticsService {
     }
     const cost = costOfCall(
       { provider: last.llmProvider, model: last.llmModel, promptTokens: last.promptTokens ?? 0, completionTokens: last.completionTokens ?? 0 },
-      prices,
+      await this.withStated(prices, last.llmProvider),
     );
-    return { cached: false, needsGeneration: true, usd: cost.usd, known: cost.known, basis: 'last_generation', lastCost };
+    return { cached: false, needsGeneration: true, usd: cost.known ? cost.usd : null, known: cost.known, basis: 'last_generation', lastCost };
   }
 
   /**
@@ -537,7 +542,7 @@ export class GeneratedSemanticsService {
       else await job.stepEnded('score', 'done');
 
       // 4. Cost of the run, call by call
-      const prices = await this.prices();
+      const prices = await this.withStated(await this.prices(), settings.provider);
       const cost = costOfAnswer(
         usage.calls.map((c) => ({
           provider: settings.provider,
@@ -681,6 +686,11 @@ export class GeneratedSemanticsService {
       model: llm.model,
       agentConfig: (settings.agentConfigs as any)?.semanticModel ?? null,
     };
+  }
+
+  /** With the prices stated for the models of the provider (#1389), after the settings. */
+  private async withStated(prices: readonly PriceOverride[], provider: string): Promise<PriceOverride[]> {
+    return withBenchmarkPrices(prices, statedPrices(await this.agent.modelFacts(provider)));
   }
 
   private async prices(): Promise<PriceOverride[]> {

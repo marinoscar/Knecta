@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as yaml from 'js-yaml';
 import { assertAiBudget, startAiUsage } from '../ai-usage/ai-usage-context';
+import { ProviderNotAvailableException } from '../llm/provider-ref';
 import { TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
 import { AccessService } from '../access/access.service';
 import { toRequestUser } from '../auth/interfaces/authenticated-user.interface';
@@ -16,9 +17,10 @@ import {
   DataAgentAgentService,
 } from '../data-agent/agent/agent.service';
 import { DataAgentMessageMetadata } from '../data-agent/agent/types';
-import { resolveDataAgentProviderConfig } from '../data-agent/agent/provider-config';
 import { AGENT_MODES, AgentMode, ResearchReport } from '../data-agent/agent/research/types';
-import { UserSettingsService } from '../settings/user-settings/user-settings.service';
+import type { PersonActor } from '../access/access-actor';
+import type { AnswerModel } from '../llm/llm.service';
+import { ModelChoiceService, ModelNotAvailableException } from '../llm/model-choice.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { BusinessOntologyReadService } from '../ontologies/business/business-ontology-read.service';
@@ -155,7 +157,9 @@ export const MCP_TOOL_DEFINITIONS = {
       'the status is "cannot_answer" with reason "no_data_for_period" and the dates the data covers in "details". ' +
       'mode "deep_research" investigates the question in several checked steps and ' +
       'returns a report with findings, their status and evidence, and what could not be answered; ' +
-      'it takes minutes and costs more than the default mode "standard".',
+      'it takes minutes and costs more than the default mode "standard". ' +
+      '"model" asks one of the AI models the user may use, by its name or id; without it, the default model of the user\'s Knecta settings answers. ' +
+      'Do not set it unless the user names a model. The result says which model answered.',
   },
 } as const;
 
@@ -214,6 +218,10 @@ const getDatasetSchemaOutput = {
 const askQuestionOutput = {
   chatId: z.string(),
   answer: z.string(),
+  /** The display name of the model that answers (#1393). */
+  model: z.string().optional(),
+  /** The user's default model is no longer available to them: the name of it, and of the one that answered instead (#1393). */
+  modelNotice: z.object({ from: z.string(), to: z.string() }).optional(),
   status: z.enum(['complete', 'partial', 'clarification_needed', 'cannot_answer']),
   missingConcepts: z.array(z.string()).optional(),
   /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data`, `no_data_yet` (BO.13), `source_changed` (OD.17), `read_only` (a request to change data, DA6.12) or, for data in several connections (#649), `connection_link_not_checked` or `input_truncated`. `no_data_for_period` (#855): the query ran, and the data has nothing for the period. */
@@ -290,6 +298,31 @@ class McpToolFailure extends Error {
 const budgetExceeded = ({ details }: TokenBudgetExceededException) =>
   new McpToolFailure('budget_exceeded', `Today's AI budget is used up. Try again after ${details.resetsAt}.`);
 
+/** The model went off between the question and its answer. */
+const providerNotAvailable = () =>
+  new McpToolFailure(
+    'provider_not_available',
+    'The model of this question is switched off. No data was queried. Name another one in "model", or ask an administrator.',
+  );
+
+/** Most model names in one refusal. */
+const MODEL_NAMES_LIMIT = 50;
+
+const listed = (names: string[]) =>
+  names.slice(0, MODEL_NAMES_LIMIT).join('; ') + (names.length > MODEL_NAMES_LIMIT ? `; and ${names.length - MODEL_NAMES_LIMIT} more` : '');
+
+/** A model that does not exist and one the person may not use read the same (#1393). The text they sent is not repeated. */
+const modelNotAvailable = (names: string[] = []) =>
+  new McpToolFailure(
+    'model_not_available',
+    names.length
+      ? `This model is not available to the user. Available: ${listed(names)}. Leave "model" out to use the default.`
+      : 'This model is not available to the user. Leave "model" out to use the default.',
+  );
+
+const modelAmbiguous = (names: string[]) =>
+  new McpToolFailure('model_ambiguous', `Several models have this name: ${listed(names)}. Name one of them, with its provider, or use its id.`);
+
 interface ParsedField {
   name?: unknown;
   description?: unknown;
@@ -319,7 +352,7 @@ export class McpToolsService {
     private readonly neoOntologyService: NeoOntologyService,
     private readonly dataAgentService: DataAgentService,
     private readonly agentService: DataAgentAgentService,
-    private readonly userSettingsService: UserSettingsService,
+    private readonly models: ModelChoiceService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly mcpSettings: McpSettingsService,
     private readonly metrics: McpMetricsService,
@@ -502,6 +535,12 @@ export class McpToolsService {
               'standard (default): one answer in seconds. deep_research: a report from several checked queries, ' +
                 'in minutes and at a higher cost.',
             ),
+          model: z
+            .string()
+            .min(1)
+            .max(250)
+            .optional()
+            .describe('AI model to answer with: its name, "name (provider)" or id. Default: the user\'s own default model.'),
         },
         askQuestionOutput,
       ),
@@ -535,7 +574,14 @@ export class McpToolsService {
         result = out.result;
         outcome = out.outcome ?? (result.isError ? 'error' : 'success');
       } catch (thrown) {
-        const error = thrown instanceof TokenBudgetExceededException ? budgetExceeded(thrown) : thrown;
+        const error =
+          thrown instanceof TokenBudgetExceededException
+            ? budgetExceeded(thrown)
+            : thrown instanceof ProviderNotAvailableException
+              ? providerNotAvailable()
+              : thrown instanceof ModelNotAvailableException
+                ? modelNotAvailable()
+                : thrown;
         if (error instanceof McpToolFailure) {
           outcome = error.outcome;
           result = errorResult(error.code, error.detail);
@@ -849,7 +895,7 @@ export class McpToolsService {
   // ─── ask_question ───
 
   private async askQuestion(
-    args: { ontologyId: string; question: string; mode?: AgentMode },
+    args: { ontologyId: string; question: string; mode?: AgentMode; model?: string },
     auth: McpAuthContext,
     extra: McpToolExtra = {},
   ): Promise<{ result: McpToolResult; outcome?: McpToolOutcome }> {
@@ -859,20 +905,13 @@ export class McpToolsService {
     const person = toRequestUser(auth.user);
     const { askQuestionTimeoutSeconds } = await this.mcpSettings.get();
 
+    // The ontology, the model, the budget: all before the chat exists, so a refusal leaves nothing behind
     await this.loadReadyOntology(ontologyId, auth);
-    // Before the chat exists; `executeAgent` does not check again (#991)
+    const modelId = args.model === undefined ? undefined : await this.modelIdOf(args.model, person);
+    // `executeAgent` does not check again (#991)
     await assertAiBudget({ userId, feature: deepResearch ? 'deep_research' : 'data_agent' });
 
-    const userSettings = await this.userSettingsService.getSettings(userId);
-    const provider = userSettings.defaultProvider || undefined;
     const systemSettings = await this.systemSettingsService.getSettings();
-    // The Agent configuration of the provider the run will use (#1093): the person's
-    // default, else the system default provider's. The chat's provider is not changed.
-    const providerConfig = await resolveDataAgentProviderConfig(
-      systemSettings.agentConfigs?.dataAgent,
-      provider,
-      this.agentService,
-    );
     // DRD.2 (#448): a Deep research answer waits as long as its own time budget allows
     const waitSeconds = askQuestionWaitSeconds(
       args.mode,
@@ -884,16 +923,26 @@ export class McpToolsService {
     const clientLabel = (auth.clientName || 'MCP client').slice(0, 60);
     const chatName = `[${clientLabel}] ${question}`.slice(0, 255);
 
-    const chat = await this.dataAgentService.createChat(
-      { name: chatName, ontologyId, llmProvider: provider } as any,
-      person,
-    );
-    const { assistantMessage } = deepResearch
-      ? await this.dataAgentService.createMessagePair(chat.id, question, person, { mode: 'deep_research' })
-      : await this.dataAgentService.createMessagePair(chat.id, question, person);
+    const chat = await this.dataAgentService.createChat({ name: chatName, ontologyId }, person);
+    const { assistantMessage } = await this.dataAgentService.createMessagePair(chat.id, question, person, {
+      mode: args.mode,
+      ...(modelId ? { modelId } : {}),
+    });
     const claimed = await this.dataAgentService.claimMessage(assistantMessage.id);
     if (!claimed) {
       throw new McpToolFailure('busy', 'The question could not be started. Try again.');
+    }
+    // As the web stream does: the model stored with the message, checked again (#1393)
+    let model: AnswerModel;
+    try {
+      const choice = await this.dataAgentService.modelForAnswer(person, assistantMessage.id);
+      model = await this.agentService.resolveAnswerModel(choice, systemSettings.agentConfigs?.dataAgent);
+    } catch (error) {
+      await this.dataAgentService.failAnswer(
+        assistantMessage.id,
+        error instanceof ProviderNotAvailableException ? 'provider_not_available' : 'setup_failed',
+      );
+      throw error;
     }
 
     // ── Progress notifications ──
@@ -938,8 +987,7 @@ export class McpToolsService {
             );
           }
         },
-        provider,
-        providerConfig,
+        model,
         // DA4.15: the options argument is passed only for Deep research, so a standard call is unchanged
         ...((deepResearch ? [false, { mode: 'deep_research' }] : []) as [boolean?, { mode: AgentMode }?]),
       )
@@ -972,20 +1020,29 @@ export class McpToolsService {
           `The Data Agent is still working on this question. The answer will appear in the Knecta chat "${chatName}" ` +
           `(id ${chat.id}). Tell the user to open it in Knecta, or ask again later.`,
         status: 'partial' as const,
+        ...modelOutput(model),
       };
       return {
-        result: okResult('Partial result: the question is still running.', structured),
+        result: okResult(`Partial result: the question is still running. ${modelLine(model)}`, structured),
         outcome: 'partial',
       };
     }
 
-    return { result: this.buildAnswer(chat.id, events, outcome) };
+    return { result: this.buildAnswer(chat.id, events, outcome, model) };
+  }
+
+  /** The id of the model `ask_question` names. Refused with the names this person may use, never guessed. */
+  private async modelIdOf(text: string, person: PersonActor): Promise<string> {
+    const named = await this.models.named(person, text);
+    if ('id' in named) return named.id;
+    throw named.problem === 'ambiguous' ? modelAmbiguous(named.names) : modelNotAvailable(named.names);
   }
 
   private buildAnswer(
     chatId: string,
     events: AgentStreamEvent[],
     outcome: 'done' | 'failed',
+    model: AnswerModel,
   ): McpToolResult {
     const completeEvent = events.find((e) => e.type === 'message_complete');
     const errorEvent = events.find((e) => e.type === 'message_error');
@@ -1033,9 +1090,10 @@ export class McpToolsService {
           )
           .join('\n\n') +
         '\n\nAnswer these and ask again with the clarifications.';
-      return okResult(answer, {
+      return okResult(`${answer}\n\n${modelLine(model)}`, {
         chatId,
         answer,
+        ...modelOutput(model),
         status: 'clarification_needed',
         clarificationQuestions: questions,
         ...(metadata.mode === 'deep_research' ? { mode: 'deep_research' } : {}),
@@ -1062,6 +1120,7 @@ export class McpToolsService {
     const structured: Record<string, unknown> = {
       chatId,
       answer: String(completeEvent.content || ''),
+      ...modelOutput(model),
       status: cannotAnswer ? 'cannot_answer' : 'complete',
     };
     // BO.13: the reason code, e.g. no_data_yet (the business model defines the concept, but no data is mapped yet)
@@ -1118,6 +1177,7 @@ export class McpToolsService {
       structured.evidence ? JSON.stringify({ evidence: structured.evidence }) : '',
       structured.report ? JSON.stringify({ report: { ...(structured.report as Record<string, unknown>), answer: undefined } }) : '',
       followUps.length ? `Follow-up questions: ${followUps.map((f) => f.text).join(' | ')}` : '',
+      modelLine(model),
       `Chat id: ${chatId}`,
     ]
       .filter(Boolean)
@@ -1169,6 +1229,15 @@ export class McpToolsService {
     }
   }
 }
+
+/** Which model answers, for the structured result: names only. */
+const modelOutput = ({ name, notice }: AnswerModel) => ({
+  model: name,
+  ...(notice ? { modelNotice: { from: notice.from, to: notice.to } } : {}),
+});
+
+const modelLine = ({ name, notice }: AnswerModel) =>
+  `Model: ${name}${notice ? ` (${notice.from} is no longer available to the user)` : ''}`;
 
 /**
  * The report of a Deep research answer for `ask_question` (DA4.15): the

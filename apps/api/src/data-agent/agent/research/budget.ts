@@ -53,7 +53,7 @@ export interface ResearchBudgetOptions {
   now?: () => number;
   /** The run's abort signal ("Answer now"). */
   signal?: AbortSignal;
-  /** `benchmarks.prices` overrides, when the caller has them. */
+  /** `benchmarks.prices` with the stated prices of the models, when the caller has them. */
   priceOverrides?: readonly PriceOverride[];
 }
 

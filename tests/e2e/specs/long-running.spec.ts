@@ -125,7 +125,10 @@ async function askSample(page: Page, question: string): Promise<void> {
     await menu.click();
     await page.getByRole('menuitem', { name: ONTOLOGY().name }).or(page.getByRole('menuitemradio', { name: ONTOLOGY().name })).click();
   }
-  await page.getByRole('button', { name: 'Deep research' }).click();
+  // The answer mode is in the plus menu; a tag in the box says that Deep research is on
+  await page.getByTestId('ask-options').click();
+  await page.getByRole('menuitemradio', { name: /^Deep research/ }).click();
+  await expect(page.getByTestId('ask-mode-tag')).toBeVisible();
   await page.getByRole('textbox', { name: 'Your question' }).fill(question);
   await page.getByRole('button', { name: 'Ask', exact: true }).click();
 }

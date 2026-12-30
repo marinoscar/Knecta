@@ -24,11 +24,11 @@ vi.mock('../../../ui', async () => {
 
 import {
   AskComposer,
-  MODE_HINT,
-  MODE_LABEL,
+  DEEP_RESEARCH_HINT,
   SCOPE_SEARCH_THRESHOLD,
   type AskComposerProps,
 } from '../../../components/ask/AskComposer';
+import { MODELS, GPT, OPUS, SONNET } from '../../helpers/models';
 
 const TWO = [
   { id: 'ont-1', name: 'Sales DB' },
@@ -58,6 +58,18 @@ function setup(props: Partial<AskComposerProps> = {}) {
 const box = () => screen.getByRole('textbox', { name: 'Your question' });
 const scopeButton = () => screen.getByRole('button', { name: 'Change the data this question is asked of' });
 
+const MODES: AskComposerProps['modes'] = ['standard', 'deep_research'];
+const plus = () => screen.getByRole('button', { name: 'Answer options' });
+const tag = () => screen.getByRole('button', { name: 'Deep research is on. Turn it off' });
+const noTag = () => expect(screen.queryByTestId('ask-mode-tag')).not.toBeInTheDocument();
+const modelButton = (name: string) => screen.getByRole('button', { name: `Model: ${name}` });
+
+async function chooseDeepResearch(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(plus());
+  await user.click(await screen.findByRole('menuitemradio', { name: /^Deep research/ }));
+  await waitFor(() => expect(screen.queryByRole('menuitemradio')).not.toBeInTheDocument());
+}
+
 describe('AskComposer', () => {
   beforeEach(() => {
     breakpoint.isPhone = false;
@@ -78,15 +90,10 @@ describe('AskComposer', () => {
   });
 
   describe('modes', () => {
-    it('renders no mode control without modes', () => {
-      setup();
-      expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
-      expect(screen.queryByText(MODE_HINT.standard)).not.toBeInTheDocument();
-    });
-
-    it('renders no mode control with a single mode', () => {
-      setup({ modes: ['standard'] });
-      expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+    it.each([undefined, ['standard'] as const])('has no plus button without a choice of modes (%s)', (modes) => {
+      setup({ modes: modes as AskComposerProps['modes'] });
+      expect(screen.queryByRole('button', { name: 'Answer options' })).not.toBeInTheDocument();
+      expect(screen.queryByText(DEEP_RESEARCH_HINT)).not.toBeInTheDocument();
     });
 
     it('submits standard when only one mode is offered', async () => {
@@ -96,52 +103,146 @@ describe('AskComposer', () => {
       expect(onSubmit).toHaveBeenCalledWith({ text: 'hello', ontologyId: 'ont-1', mode: 'standard' });
     });
 
-    it('renders the toggle with Standard pressed and its hint when both modes exist', () => {
-      setup({ modes: ['standard', 'deep_research'] });
-      const group = screen.getByRole('group', { name: 'Answer mode' });
-      expect(within(group).getByRole('button', { name: MODE_LABEL.standard })).toHaveAttribute('aria-pressed', 'true');
-      expect(within(group).getByRole('button', { name: MODE_LABEL.deep_research })).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByText(MODE_HINT.standard)).toBeInTheDocument();
+    it('shows nothing for Standard, and explains both modes in the menu', async () => {
+      const { user } = setup({ modes: MODES });
+      noTag();
+      expect(screen.queryByText(DEEP_RESEARCH_HINT)).not.toBeInTheDocument();
+      expect(box()).not.toHaveAccessibleDescription();
+
+      await user.click(plus());
+      const menu = await screen.findByRole('menu', { name: 'Answer options' });
+      const items = within(menu).getAllByRole('menuitemradio');
+      expect(items.map((i) => i.textContent)).toEqual([
+        'StandardA direct answer, usually in seconds',
+        'Deep researchA report with its evidence, takes a few minutes',
+      ]);
+      expect(items.map((i) => i.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+      expect(items[0]).toHaveAccessibleDescription('How to answer');
+      expect(items[0]).toHaveFocus();
     });
 
-    it('switches the hint and submits the chosen mode, then resets to Standard', async () => {
-      const { user, onSubmit } = setup({ modes: ['standard', 'deep_research'] });
-      await user.click(screen.getByRole('button', { name: MODE_LABEL.deep_research }));
-      expect(screen.getByText(MODE_HINT.deep_research)).toBeInTheDocument();
+    it('shows Deep research as a tag with its hint, submits it, then goes back to Standard', async () => {
+      const { user, onSubmit } = setup({ modes: MODES });
+      await chooseDeepResearch(user);
+      expect(tag()).toHaveTextContent('Deep research');
+      expect(box()).toHaveAccessibleDescription(DEEP_RESEARCH_HINT);
 
-      await user.type(box(), '  why did revenue fall  ');
-      await user.click(screen.getByRole('button', { name: 'Ask' }));
-
-      expect(onSubmit).toHaveBeenCalledWith({
-        text: 'why did revenue fall',
-        ontologyId: 'ont-1',
-        mode: 'deep_research',
-      });
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: MODE_LABEL.standard })).toHaveAttribute('aria-pressed', 'true'),
-      );
-      expect(screen.getByText(MODE_HINT.standard)).toBeInTheDocument();
-    });
-
-    // Ported from #349's toggle in ChatInput (HOME.10)
-    it('sends Standard for the next question after a Deep research one (Enter)', async () => {
-      const { user, onSubmit } = setup({ modes: ['standard', 'deep_research'] });
-      await user.click(screen.getByRole('button', { name: MODE_LABEL.deep_research }));
-      await user.type(box(), 'Why did cost rise?{Enter}');
+      await user.type(box(), '  Why did cost rise?  {Enter}');
       expect(onSubmit).toHaveBeenLastCalledWith({ text: 'Why did cost rise?', ontologyId: 'ont-1', mode: 'deep_research' });
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: MODE_LABEL.standard })).toHaveAttribute('aria-pressed', 'true'),
-      );
+      await waitFor(noTag);
+      expect(screen.queryByText(DEEP_RESEARCH_HINT)).not.toBeInTheDocument();
+
       await user.type(box(), 'And in Q2?{Enter}');
       expect(onSubmit).toHaveBeenLastCalledWith({ text: 'And in Q2?', ontologyId: 'ont-1', mode: 'standard' });
     });
 
+    it('the tag turns Deep research off and leaves the focus in the box', async () => {
+      const { user } = setup({ modes: MODES });
+      await chooseDeepResearch(user);
+      await user.click(tag());
+      noTag();
+      expect(plus()).toHaveFocus();
+    });
+
     it('chooses the mode from the keyboard', async () => {
-      const { user } = setup({ modes: ['standard', 'deep_research'] });
-      screen.getByRole('button', { name: MODE_LABEL.deep_research }).focus();
+      const { user } = setup({ modes: MODES });
+      plus().focus();
       await user.keyboard('{Enter}');
-      expect(screen.getByRole('button', { name: MODE_LABEL.deep_research })).toHaveAttribute('aria-pressed', 'true');
-      expect(box()).toHaveAccessibleDescription(MODE_HINT.deep_research);
+      await screen.findByRole('menu', { name: 'Answer options' });
+      await user.keyboard('{ArrowDown}{Enter}');
+      expect(await screen.findByTestId('ask-mode-tag')).toBeInTheDocument();
+      await waitFor(() => expect(plus()).toHaveFocus());
+    });
+  });
+
+  describe('models', () => {
+    const choice = (over: Partial<NonNullable<AskComposerProps['models']>> = {}) => ({ models: MODELS, selectedId: OPUS.id, onChange: vi.fn(), ...over });
+
+    it.each([0, 1])('says nothing about models with %s of them', async (count) => {
+      const { user } = setup({ modes: MODES, models: choice({ models: MODELS.slice(0, count) }) });
+      expect(screen.queryByTestId('ask-model')).not.toBeInTheDocument();
+      await user.click(plus());
+      await screen.findByRole('menu', { name: 'Answer options' });
+      expect(screen.queryByRole('menuitem', { name: /Model/ })).not.toBeInTheDocument();
+    });
+
+    it('names the model, and opens the list grouped by provider', async () => {
+      const models = choice();
+      const { user } = setup({ models });
+      await user.click(modelButton('Claude Opus'));
+      const menu = await screen.findByRole('menu', { name: 'Model' });
+      const items = within(menu).getAllByRole('menuitemradio');
+      expect(items.map((i) => i.textContent)).toEqual([
+        'Claude SonnetDefaultBalanced, for everyday questions',
+        'Claude OpusBest for hard analysis',
+        'GPT',
+      ]);
+      expect(items.map((i) => i.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+      expect(items[0]).toHaveAccessibleDescription('Anthropic');
+      expect(items[2]).toHaveAccessibleDescription('Azure OpenAI, East US');
+      expect(items[1]).toHaveFocus();
+      await user.click(items[2]);
+      expect(models.onChange).toHaveBeenCalledWith(GPT);
+      await waitFor(() => expect(screen.queryByRole('menu', { name: 'Model' })).not.toBeInTheDocument());
+    });
+
+    it('names the default one when the chosen one is not in the list', () => {
+      setup({ models: choice({ selectedId: 'gone' }) });
+      expect(modelButton('Claude Sonnet')).toBeInTheDocument();
+    });
+
+    it('goes through the list by keyboard: type-ahead, and Escape back to the button', async () => {
+      const { user } = setup({ models: choice() });
+      modelButton('Claude Opus').focus();
+      await user.keyboard('{Enter}');
+      await screen.findByRole('menu', { name: 'Model' });
+      await user.keyboard('g');
+      expect(screen.getByRole('menuitemradio', { name: /^GPT/ })).toHaveFocus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(modelButton('Claude Opus')).toHaveFocus());
+    });
+
+    it('opens the list beside the menu with the right arrow, and goes back with the left arrow or Escape', async () => {
+      const models = choice();
+      const { user } = setup({ modes: MODES, models });
+      await user.click(plus());
+      const row = await screen.findByRole('menuitem', { name: 'Model Claude Opus' });
+      expect(row).toHaveAttribute('aria-haspopup', 'menu');
+      for (const back of ['{ArrowLeft}', '{Escape}']) {
+        await user.keyboard('{End}');
+        expect(row).toHaveFocus();
+        await user.keyboard('{ArrowRight}');
+        await screen.findByRole('menu', { name: 'Model' });
+        await user.keyboard(back);
+        await waitFor(() => expect(screen.queryByRole('menu', { name: 'Model' })).not.toBeInTheDocument());
+        expect(screen.getByRole('menu', { name: 'Answer options' })).toBeInTheDocument();
+        expect(row).toHaveFocus();
+      }
+      await user.keyboard('{ArrowRight}');
+      await screen.findByRole('menu', { name: 'Model' });
+      await user.keyboard('{Home}{Enter}');
+      expect(models.onChange).toHaveBeenCalledWith(SONNET);
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+      expect(plus()).toHaveFocus();
+    });
+
+    it('puts the list in the place of the menu in a window without room beside it', async () => {
+      const width = window.innerWidth;
+      window.innerWidth = 320;
+      try {
+        const { user } = setup({ modes: MODES, models: choice() });
+        await user.click(plus());
+        await user.click(await screen.findByRole('menuitem', { name: /^Model/ }));
+        await screen.findByRole('menu', { name: 'Model' });
+        expect(screen.getAllByRole('menu')).toHaveLength(1);
+        expect(screen.getByRole('menuitemradio', { name: /^Claude Opus/ })).toHaveFocus();
+        await user.keyboard('{Escape}');
+        expect(await screen.findByRole('menu', { name: 'Answer options' })).toBeInTheDocument();
+        await user.keyboard('{Escape}');
+        await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+      } finally {
+        window.innerWidth = width;
+      }
     });
   });
 
@@ -211,11 +312,11 @@ describe('AskComposer', () => {
     it('keeps the selected mode when the submit is rejected', async () => {
       const onSubmit = vi.fn<AskComposerProps['onSubmit']>().mockRejectedValue(new Error('nope'));
       const { user } = setup({ onSubmit, modes: ['standard', 'deep_research'] });
-      await user.click(screen.getByRole('button', { name: MODE_LABEL.deep_research }));
+      await chooseDeepResearch(user);
       await user.type(box(), 'q');
       await user.click(screen.getByRole('button', { name: 'Ask' }));
       await screen.findByRole('alert');
-      expect(screen.getByRole('button', { name: MODE_LABEL.deep_research })).toHaveAttribute('aria-pressed', 'true');
+      expect(tag()).toBeInTheDocument();
     });
   });
 
@@ -280,43 +381,27 @@ describe('AskComposer', () => {
   });
 
   describe('tab order', () => {
-    it('goes text, scope, mode, options, Ask', async () => {
-      const { user } = setup({
-        modes: ['standard', 'deep_research'],
-        options: <span>Model selector</span>,
-        value: 'q',
-      });
+    it('goes text, plus, scope, tag, model, Ask', async () => {
+      const { user } = setup({ modes: MODES, models: { models: MODELS, selectedId: OPUS.id, onChange: vi.fn() }, value: 'q' });
+      await chooseDeepResearch(user);
       await user.click(box());
-      expect(box()).toHaveFocus();
-      await user.tab();
-      expect(scopeButton()).toHaveFocus();
-      await user.tab();
-      expect(screen.getByRole('button', { name: MODE_LABEL.standard })).toHaveFocus();
-      await user.tab();
-      expect(screen.getByRole('button', { name: MODE_LABEL.deep_research })).toHaveFocus();
-      await user.tab();
-      expect(screen.getByRole('button', { name: 'More options' })).toHaveFocus();
-      await user.tab();
-      expect(screen.getByRole('button', { name: 'Ask' })).toHaveFocus();
+      for (const next of [plus, scopeButton, tag, () => modelButton('Claude Opus'), () => screen.getByRole('button', { name: 'Ask' })]) {
+        await user.tab();
+        expect(next()).toHaveFocus();
+      }
     });
   });
 
-  describe('options', () => {
-    it('is hidden when there are no options', () => {
-      setup();
-      expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument();
-    });
-
-    it('is hidden for empty options values', () => {
-      setup({ options: null });
-      expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument();
-    });
-
-    it('opens a dialog with the options', async () => {
-      const { user } = setup({ options: <span>Model selector</span> });
-      await user.click(screen.getByRole('button', { name: 'More options' }));
-      const dialog = await screen.findByRole('dialog', { name: 'More options' });
-      expect(within(dialog).getByText('Model selector')).toBeInTheDocument();
+  describe('web search', () => {
+    it('is a checkbox row that keeps the menu open', async () => {
+      const onToggle = vi.fn();
+      const { user } = setup({ webSearch: { checked: true, onToggle } });
+      await user.click(plus());
+      const row = await screen.findByRole('menuitemcheckbox', { name: 'Web search' });
+      expect(row).toHaveAttribute('aria-checked', 'true');
+      await user.click(row);
+      expect(onToggle).toHaveBeenCalledTimes(1);
+      expect(row).toBeInTheDocument();
     });
   });
 
@@ -343,14 +428,15 @@ describe('AskComposer', () => {
         disabled: true,
         disabledReason: 'No data is ready yet.',
         value: 'q',
-        modes: ['standard', 'deep_research'],
-        options: <span>opt</span>,
+        modes: MODES,
+        models: { models: MODELS, selectedId: OPUS.id, onChange: vi.fn() },
       });
       expect(screen.getByText('No data is ready yet.')).toBeInTheDocument();
       expect(box()).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
       expect(scopeButton()).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'More options' })).toBeDisabled();
+      expect(plus()).toBeDisabled();
+      expect(modelButton('Claude Opus')).toBeDisabled();
       await user.type(box(), '{Enter}');
       expect(onSubmit).not.toHaveBeenCalled();
     });
@@ -383,8 +469,8 @@ describe('AskComposer', () => {
     const docked: Partial<AskComposerProps> = {
       variant: 'docked',
       scopeLocked: true,
-      modes: ['standard', 'deep_research'],
-      options: <span>opts</span>,
+      modes: MODES,
+      models: { models: MODELS, selectedId: OPUS.id, onChange: vi.fn() },
       busy: true,
       onStop: vi.fn(),
     };
@@ -397,20 +483,21 @@ describe('AskComposer', () => {
       expect(style.minWidth).toMatch(/^0(px)?$/);
       for (const el of [
         screen.getByTestId('ask-scope-label'),
-        screen.getByRole('group', { name: 'Answer mode' }),
-        screen.getByRole('button', { name: 'More options' }),
+        plus(),
+        modelButton('Claude Opus'),
         screen.getByRole('button', { name: 'Stop generating' }),
       ]) {
         expect(controls).toContainElement(el);
       }
     });
 
-    it('shrinks the scope label, never the mode switch or Stop', () => {
+    it('shrinks the scope label, never the plus button or Stop', () => {
       setup(docked);
       const scope = getComputedStyle(screen.getByTestId('ask-scope-label'));
-      expect(scope.flexShrink).toBe('1');
-      expect(scope.minWidth).toMatch(/^0(px)?$/);
-      expect(getComputedStyle(screen.getByRole('group', { name: 'Answer mode' })).flexShrink).toBe('0');
+      expect(scope.flexShrink).not.toBe('0');
+      // It keeps a readable width
+      expect(scope.minWidth).toBe('84px');
+      expect(getComputedStyle(plus().closest('.ask-plus')!).flexShrink).toBe('0');
       expect(getComputedStyle(screen.getByRole('button', { name: 'Stop generating' })).flexShrink).toBe('0');
     });
 
@@ -421,7 +508,7 @@ describe('AskComposer', () => {
         .concat(Array.from(document.styleSheets).flatMap((sh) => Array.from(sh.cssRules).map((r) => r.cssText)))
         .join('\n');
       expect(css).toMatch(/container-type:\s*inline-size/);
-      expect(css).toMatch(/@container \(min-width: 760px\)/);
+      expect(css).toMatch(/@container \(min-width: 700px\)/);
     });
   });
 
@@ -445,44 +532,61 @@ describe('AskComposer', () => {
       expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
     });
 
-    it('replaces the mode toggle with a compact menu', async () => {
-      const { user, onSubmit } = setup({ modes: ['standard', 'deep_research'] });
-      expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+    it('opens a sheet with the modes, and the models on its second page', async () => {
+      const onChange = vi.fn();
+      const { user } = setup({ modes: MODES, models: { models: MODELS, selectedId: OPUS.id, onChange } });
+      await user.click(plus());
+      const sheet = await screen.findByRole('dialog', { name: 'Answer options' });
+      expect(within(sheet).getAllByRole('menuitemradio')).toHaveLength(2);
+      expect(within(sheet).getByRole('menuitemradio', { name: /^Standard/ })).toHaveFocus();
 
-      await user.click(screen.getByRole('button', { name: 'Answer mode: Standard' }));
-      const items = await screen.findAllByRole('menuitemradio');
-      expect(items.map((i) => i.textContent)).toEqual([MODE_LABEL.standard, MODE_LABEL.deep_research]);
-      await user.click(items[1]);
+      await user.click(within(sheet).getByRole('menuitem', { name: /^Model/ }));
+      expect(await screen.findByRole('dialog', { name: 'Model' })).toBe(sheet);
+      expect(within(sheet).getByRole('menuitemradio', { name: /^Claude Opus/ })).toHaveFocus();
+      await user.click(within(sheet).getByRole('button', { name: 'Back to the answer options' }));
+      expect(await screen.findByRole('dialog', { name: 'Answer options' })).toBe(sheet);
 
-      expect(await screen.findByRole('button', { name: 'Answer mode: Deep research' })).toBeInTheDocument();
-      expect(screen.getByText(MODE_HINT.deep_research)).toBeInTheDocument();
+      await user.click(within(sheet).getByRole('menuitem', { name: /^Model/ }));
+      await user.click(within(sheet).getByRole('menuitemradio', { name: /^GPT/ }));
+      expect(onChange).toHaveBeenCalledWith(GPT);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
 
+    it('opens the models from the name in the box, and closes with the X', async () => {
+      const { user } = setup({ models: { models: MODELS, selectedId: OPUS.id, onChange: vi.fn() } });
+      await user.click(modelButton('Claude Opus'));
+      const sheet = await screen.findByRole('dialog', { name: 'Model' });
+      await user.click(within(sheet).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('sends the mode chosen in the sheet; the tag is outside the row of controls', async () => {
+      const { user, onSubmit } = setup({ modes: MODES });
+      await chooseDeepResearch(user);
+      expect(screen.getByTestId('ask-controls')).not.toContainElement(tag());
       await user.type(box(), 'q');
       await user.click(screen.getByRole('button', { name: 'Ask' }));
       expect(onSubmit).toHaveBeenCalledWith({ text: 'q', ontologyId: 'ont-1', mode: 'deep_research' });
-      expect(await screen.findByRole('button', { name: 'Answer mode: Standard' })).toBeInTheDocument();
     });
 
-    it('opens the scope menu and the options dialog', async () => {
-      const { user, onOntologyChange } = setup({ options: <span>Model selector</span> });
+    it('keeps the controls on one row: the names shorten, the scope keeps 84 px', () => {
+      setup({ models: { models: MODELS, selectedId: OPUS.id, onChange: vi.fn() } });
+      expect(getComputedStyle(screen.getByTestId('ask-controls')).flexWrap).toBe('nowrap');
+      expect(getComputedStyle(screen.getByTestId('ask-scope')).minWidth).toBe('84px');
+      expect(getComputedStyle(screen.getByTestId('ask-model')).minWidth).toMatch(/^0(px)?$/);
+    });
+
+    it('opens the scope menu', async () => {
+      const { user, onOntologyChange } = setup();
       await user.click(scopeButton());
       await user.click(await screen.findByRole('menuitemradio', { name: 'Inventory DB' }));
       expect(onOntologyChange).toHaveBeenCalledWith('ont-2');
-
-      await user.click(screen.getByRole('button', { name: 'More options' }));
-      const dialog = await screen.findByRole('dialog', { name: 'More options' });
-      expect(within(dialog).getByText('Model selector')).toBeInTheDocument();
-    });
-
-    it('hides options when empty', () => {
-      setup();
-      expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument();
     });
   });
 
   describe('source', () => {
-    it('uses no hex colours in AskComposer.tsx', () => {
-      const file = resolve(__dirname, '../../../components/ask/AskComposer.tsx');
+    it.each(['AskComposer.tsx', 'AnswerOptions.tsx'])('uses no hex colours in %s', (name) => {
+      const file = resolve(__dirname, '../../../components/ask', name);
       const code = readFileSync(file, 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/^\s*\/\/.*$/gm, '');

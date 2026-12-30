@@ -62,6 +62,8 @@ model User {
   dataImportRuns            DataImportRun[]          @relation("UserDataImportRuns")
   llmProvidersCreated       LlmProvider[]            @relation("UserLlmProvidersCreated")
   llmProvidersUpdated       LlmProvider[]            @relation("UserLlmProvidersUpdated")
+  llmModelsCreated          LlmModel[]               @relation("UserLlmModelsCreated")
+  llmModelsUpdated          LlmModel[]               @relation("UserLlmModelsUpdated")
   oauthClientsCreated   OAuthClient[]            @relation("UserOAuthClientsCreated")
   oauthGrants           OAuthGrant[]             @relation("UserOAuthGrants")
   mcpSessions           McpSession[]             @relation("UserMcpSessions")
@@ -220,10 +222,17 @@ model UserSettings {
   value     Json
   version   Int      @default(1)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  /// The model the person asks with by default (#1393). Beside `value`, not in it: a server of the version before drops keys of `value` it does not know.
+  /// A `defaultProvider` in `value` was written by such a server or before the upgrade, and wins (`ModelChoiceService`).
+  defaultModelId   String? @map("default_model_id") @db.Uuid
+  /// Its display name when it was chosen; stays when the model is deleted
+  defaultModelName String? @map("default_model_name") @db.VarChar(100)
 
   // Relations
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  defaultModel LlmModel? @relation(fields: [defaultModelId], references: [id], onDelete: SetNull)
 
+  @@index([defaultModelId])
   @@map("user_settings")
 }
 
@@ -1868,7 +1877,12 @@ model DataChat {
   id          String   @id @default(uuid()) @db.Uuid
   name        String   @db.VarChar(255)
   ontologyId  String   @map("ontology_id") @db.Uuid
+  /// Read only, for chats from before #1393: `ModelChoiceService` reads it as a model. Written for benchmark chats alone
   llmProvider      String?  @map("llm_provider") @db.VarChar(50)
+  /// The model of the last question (#1393); null when no registered model answered it, or it was deleted
+  llmModelId       String?  @map("llm_model_id") @db.Uuid
+  /// Its display name then; stays when the model is deleted
+  lastModelName    String?  @map("last_model_name") @db.VarChar(100)
   webSearchEnabled Boolean? @map("web_search_enabled")
   ownerId          String   @map("owner_id") @db.Uuid
   /// Set on chats the benchmark runner creates (BM.8); such chats never appear in chat lists.
@@ -1880,6 +1894,7 @@ model DataChat {
   ontology Ontology          @relation("OntologyDataChats", fields: [ontologyId], references: [id], onDelete: Cascade)
   owner    User              @relation("UserDataChats", fields: [ownerId], references: [id], onDelete: Cascade)
   benchmark Benchmark?       @relation("BenchmarkChats", fields: [benchmarkId], references: [id], onDelete: SetNull)
+  llmModel LlmModel?         @relation(fields: [llmModelId], references: [id], onDelete: SetNull)
   messages DataChatMessage[]
   shares   DataChatShare[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialChat")
@@ -1889,6 +1904,7 @@ model DataChat {
   @@index([ownerId])
   @@index([ontologyId])
   @@index([benchmarkId])
+  @@index([llmModelId])
   @@map("data_chats")
 }
 
@@ -1906,6 +1922,9 @@ model DataChatMessage {
   heartbeatFast Boolean? @map("heartbeat_fast")
   // The owner asked to stop the answer; the process that writes it reads this (#817)
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz
+  /// The model decided for this answer (#1393): `{ id, name, notice? }` (`StoredModelChoice`); null for a benchmark or an older one.
+  /// Beside `metadata`, not in it: claims, also those of the version before, match the exact metadata of a pending answer. Never returned
+  modelChoice Json? @map("model_choice")
 
   // Relations
   chat      DataChat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
@@ -2403,9 +2422,12 @@ model DataImportRun {
 // LLM Providers
 // =============================================================================
 
+// Several providers may share a type (#1387). A name is unique without case:
+// the migration adds, by hand (Prisma cannot declare an expression index), the
+// unique index llm_providers_name_lower_key on (lower(name)).
 model LlmProvider {
   id              String    @id @default(uuid()) @db.Uuid
-  type            String    @unique @db.VarChar(50)
+  type            String    @db.VarChar(50)
   name            String    @db.VarChar(100)
   enabled         Boolean   @default(true)
   isDefault       Boolean   @default(false) @map("is_default")
@@ -2415,17 +2437,65 @@ model LlmProvider {
   lastTestMessage String?   @map("last_test_message")
   /// The three checks of the last test (#849): `{ connection, structuredOutput, toolCalling }`, each `{ status, message? }`
   lastTestChecks  Json?     @map("last_test_checks")
+  /// Set by the migration on the providers that existed then; cleared by the start-up step that makes their model
+  modelsUpgradePending Boolean @default(false) @map("models_upgrade_pending")
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
+  models        LlmModel[]
   createdByUser User? @relation("UserLlmProvidersCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
   updatedByUser User? @relation("UserLlmProvidersUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 
   @@index([enabled])
+  @@index([type])
   @@map("llm_providers")
+}
+
+// #1387 (epic #1373): a model of a provider. Added by hand in the migration
+// (Prisma cannot declare them): the partial unique index llm_models_one_default
+// on (is_default) WHERE is_default, so at most one row is the default; CHECK
+// llm_models_default_enabled (the default is enabled); CHECKs that model and
+// name are not empty.
+model LlmModel {
+  id              String    @id @default(uuid()) @db.Uuid
+  providerId      String    @map("provider_id") @db.Uuid
+  /// The exact name at the provider: the deployment for Azure OpenAI, the endpoint for Databricks
+  model           String    @db.VarChar(200)
+  /// Shown to people
+  name            String    @db.VarChar(100)
+  description     String?   @db.VarChar(200)
+  enabled         Boolean   @default(false)
+  isDefault       Boolean   @default(false) @map("is_default")
+  /// `{ <phase>: { model?, reasoningLevel?, temperature? } }`, the phases of `agentPhasesSchema`
+  steps           Json?     @db.JsonB
+  /// Tokens, as an administrator set it; null: not stated
+  contextWindow   Int?      @map("context_window")
+  /// USD per million tokens `{ inputPerMTok, cachedInputPerMTok?, outputPerMTok }`; null: not stated
+  prices          Json?     @db.JsonB
+  lastTestedAt    DateTime? @map("last_tested_at") @db.Timestamptz
+  lastTestResult  Boolean?  @map("last_test_result")
+  lastTestMessage String?   @map("last_test_message")
+  lastTestChecks  Json?     @map("last_test_checks") @db.JsonB
+  /// Keyed hash of the provider's config, the model and the steps the last passed test ran on (`model-test-proof.ts`). Null: must be tested. Never returned
+  testedFor       String?   @map("tested_for") @db.VarChar(64)
+  position        Int       @default(0)
+  createdByUserId String?   @map("created_by_user_id") @db.Uuid
+  updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  provider      LlmProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  createdByUser User?       @relation("UserLlmModelsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUser User?       @relation("UserLlmModelsUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  grants        AccessGrant[]
+  chats         DataChat[]
+  defaultOf     UserSettings[]
+
+  @@unique([providerId, model])
+  @@map("llm_models")
 }
 
 // =============================================================================
@@ -2883,8 +2953,9 @@ model UserGroupMember {
 
 /// One level on one item for one subject. Exactly one of the item columns is
 /// set; userId only for `user`, groupId only for `group`; a connection only has
-/// `use`; one grant per item and subject. All of these are checks and partial
-/// unique indexes added by hand in the migration.
+/// `use`, and so has a model of an LLM provider (#1392); one grant per item and
+/// subject. All of these are checks and partial unique indexes added by hand in
+/// the migrations.
 model AccessGrant {
   id              String           @id @default(uuid()) @db.Uuid
   subject         AccessSubject
@@ -2893,6 +2964,7 @@ model AccessGrant {
   connectionId    String?          @map("connection_id") @db.Uuid
   semanticModelId String?          @map("semantic_model_id") @db.Uuid
   ontologyId      String?          @map("ontology_id") @db.Uuid
+  llmModelId      String?          @map("llm_model_id") @db.Uuid
   level           AccessGrantLevel
   createdByUserId String?          @map("created_by_user_id") @db.Uuid
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
@@ -2903,6 +2975,7 @@ model AccessGrant {
   connection    DataConnection? @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   semanticModel SemanticModel?  @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
   ontology      Ontology?       @relation(fields: [ontologyId], references: [id], onDelete: Cascade)
+  llmModel      LlmModel?       @relation(fields: [llmModelId], references: [id], onDelete: Cascade)
   createdByUser User?           @relation("UserAccessGrantsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([userId])
@@ -2910,6 +2983,7 @@ model AccessGrant {
   @@index([connectionId])
   @@index([semanticModelId])
   @@index([ontologyId])
+  @@index([llmModelId])
   @@map("access_grants")
 }
 

@@ -9,7 +9,9 @@ import { BENCHMARK_SYSTEM_USER_EMAIL } from '../benchmark-system-user';
 import type { BenchmarkArm } from '../../benchmarks.schemas';
 import type { BenchmarkQuestion } from '../../grading/types';
 import { DataAgentAgentService } from '../../../data-agent/agent/agent.service';
+import { ProviderNotAvailableException } from '../../../llm/provider-ref';
 import { recordedChatModel } from '../../../../test/helpers/ai-usage.helper';
+import { testAnswerModel } from '../../../../test/helpers/answer-model';
 
 const BENCHMARK_ID = '00000000-0000-0000-0000-0000000000b1';
 const USER_ID = '00000000-0000-0000-0000-0000000000a1';
@@ -124,6 +126,7 @@ function setup(opts: {
     createMessagePair: jest.fn().mockResolvedValue({ userMessage: { id: 'um-1' }, assistantMessage: { id: 'msg-1' } }),
   };
   const agentService = {
+    namedAnswerModel: jest.fn().mockImplementation(async (provider, config) => testAnswerModel(provider, config)),
     executeAgent: jest.fn().mockImplementation(async (_c, _m, _q, _u, onEvent: Emit) => opts.agent(onEvent)),
   };
   const controlArm = {
@@ -190,6 +193,7 @@ describe('the usage rows of a trial (#989)', () => {
     const { executor } = setup({ agent: () => undefined });
     // The real entry of an answer, which sets a context only when there is none
     const agent = new DataAgentAgentService(...(Array(9).fill({}) as ConstructorParameters<typeof DataAgentAgentService>));
+    jest.spyOn(agent, 'namedAnswerModel').mockResolvedValue(testAnswerModel());
     jest.spyOn(agent as any, 'runAgent').mockImplementation(async (_c, _m, _q, _u, answer: any) => {
       await usage.callTwice();
       answerEvents(answer.emit);
@@ -235,9 +239,9 @@ describe('TrialExecutor', () => {
     expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, STARTER, { allowDisabled: true, ownerId: USER_ID });
 
     // Arm configuration: the settings' per-phase entries plus the arm's model
-    const [, , , , , provider, providerConfig, webSearch] = agentService.executeAgent.mock.calls[0];
-    expect(provider).toBe('openai');
-    expect(providerConfig).toEqual({ model: 'gpt-5-mini', phases: { planner: { reasoningLevel: 'high' } } });
+    const [, , , , , model, webSearch] = agentService.executeAgent.mock.calls[0];
+    expect(model).toMatchObject({ id: null, ref: 'openai' });
+    expect(model.config).toEqual({ model: 'gpt-5-mini', phases: { planner: { reasoningLevel: 'high' } } });
     expect(webSearch).toBe(false);
 
     const data = savedData(prisma);
@@ -264,6 +268,96 @@ describe('TrialExecutor', () => {
     expect(data.resultSummary).toEqual({ expectedRowCount: 1, actualRowCount: 1, mismatchKind: null });
     expect(typeof data.durationMs).toBe('number');
     expect(typeof data.timeToFirstTextMs).toBe('number');
+  });
+
+  it('prices a trial with the stated prices of the snapshot, after benchmarks.prices, and takes no steps of the model (#1390)', async () => {
+    const own = { provider: 'openai', model: 'gpt-5-mini', inputPerMTok: 500, outputPerMTok: 0 };
+    const usd = async (benchmarks: object) => {
+      const { executor, prisma, agentService } = setup({ agent: (emit) => answerEvents(emit) });
+      const c = ctx();
+      await executor.run(trial(), { ...c, benchmark: { ...c.benchmark, settingsSnapshot: { agentConfigs: {}, benchmarks } } } as any);
+      expect(agentService.executeAgent.mock.calls[0][5]).toMatchObject({ id: null, config: { model: 'gpt-5-mini' } });
+      expect(agentService.executeAgent.mock.calls[0][5].config).not.toHaveProperty('phases');
+      return savedData(prisma).costUsd;
+    };
+    expect(await usd({ prices: [], modelPrices: [own] })).toBeCloseTo(0.5, 10);
+    expect(await usd({ prices: [{ ...own, inputPerMTok: 1 }], modelPrices: [own] })).toBeCloseTo(0.001, 10);
+    // No price: unknown, never 0 (#1395)
+    expect(await usd({ prices: [] })).toBeNull();
+  });
+
+  describe('an arm on a registered model (#1395)', () => {
+    const MODEL_ID = '7d3c4e8a-0b0e-4a43-9d3c-2f8a5a7c1e01';
+    const PROVIDER_ID = '1f0c2b1e-0d0f-4a55-9d43-0c8d8f3a1b2c';
+    const OWN_PRICES = { inputPerMTok: 500, outputPerMTok: 0 };
+    const pinned = {
+      addressHash: 'hash',
+      settings: { model: 'gpt-5-mini' },
+      provider: { id: PROVIDER_ID, type: 'openai', name: 'Main account' },
+      model: 'gpt-5-mini',
+      name: 'Fast model',
+      steps: { planner: { reasoningLevel: 'low' }, sql: { model: 'gpt-5', temperature: 0.2 } },
+      outputMode: null,
+      contextWindow: 9_000,
+      prices: OWN_PRICES,
+      facts: [{ provider: 'openai', model: 'gpt-5-mini', contextWindow: 9_000, prices: OWN_PRICES }],
+    };
+    const arm: BenchmarkArm = { ...ARM, modelId: MODEL_ID, modelName: 'Fast model' };
+    const run = async (snapshot: object, usable: () => Promise<void> = async () => undefined, over: Partial<BenchmarkArm> = {}) => {
+      const s = setup({ agent: (emit) => answerEvents(emit) });
+      const assertProviderUsable = jest.fn(usable);
+      Object.assign(s.agentService, { assertProviderUsable });
+      const c = ctx();
+      const settingsSnapshot = { agentConfigs: { dataAgent: { openai: { phases: { planner: { reasoningLevel: 'high' }, verifier: { temperature: 0.3 } } } } }, benchmarks: { prices: [] }, models: { [MODEL_ID]: pinned }, ...snapshot };
+      const result = await s.executor.run(trial(), { ...c, arm: { ...arm, ...over }, benchmark: { ...c.benchmark, settingsSnapshot } } as any);
+      return { ...s, result, saved: savedData(s.prisma), assertProviderUsable };
+    };
+
+    it('answers with the model, the steps and the prices of the snapshot, and never asks for the live model', async () => {
+      const { agentService, saved, assertProviderUsable } = await run({});
+      const model = agentService.executeAgent.mock.calls[0][5];
+      expect(model).toMatchObject({
+        id: MODEL_ID,
+        name: 'Fast model',
+        ref: PROVIDER_ID,
+        config: {
+          model: 'gpt-5-mini',
+          pinned: { addressHash: 'hash', settings: { model: 'gpt-5-mini' } },
+          phases: { planner: { reasoningLevel: 'low' }, sql: { model: 'gpt-5', temperature: 0.2 }, verifier: { temperature: 0.3 } },
+        },
+        priceOverrides: [{ provider: 'openai', model: 'gpt-5-mini', ...OWN_PRICES }],
+      });
+      expect(agentService.namedAnswerModel).not.toHaveBeenCalled();
+      expect(assertProviderUsable).toHaveBeenCalledWith(model);
+      expect(saved).toMatchObject({ verdict: 'pass', costKnown: true });
+      expect(saved.costUsd).toBeCloseTo(0.5, 10);
+    });
+
+    it('takes benchmarks.prices before the price of the model, and the settings per step of the arm before those of the model', async () => {
+      const { agentService, saved } = await run(
+        { benchmarks: { prices: [{ provider: 'openai', model: 'gpt-5-mini', inputPerMTok: 1, outputPerMTok: 0 }] } },
+        undefined,
+        { phases: { planner: { reasoningLevel: 'medium' } } },
+      );
+      expect(saved.costUsd).toBeCloseTo(0.001, 10);
+      expect(agentService.executeAgent.mock.calls[0][5].config.phases.planner).toEqual({ reasoningLevel: 'medium' });
+    });
+
+    it('ends in a provider error, with no chat and no model call, when the provider is off, gone or at another address', async () => {
+      const { result, saved, agentService, dataAgentService } = await run({}, async () => {
+        throw new ProviderNotAvailableException();
+      });
+      expect(result.grade).toMatchObject({ verdict: 'error', failureReason: 'provider_error' });
+      expect(saved).toMatchObject({ verdict: 'error', failureReason: 'provider_error', costUsd: 0, costKnown: true });
+      expect(dataAgentService.createChat).not.toHaveBeenCalled();
+      expect(agentService.executeAgent).not.toHaveBeenCalled();
+    });
+
+    it('does not run without its model in the snapshot', async () => {
+      const { result, agentService } = await run({ models: {} });
+      expect(result.grade.verdict).toBe('error');
+      expect(agentService.executeAgent).not.toHaveBeenCalled();
+    });
   });
 
   it('fails a wrong result without storing any row value', async () => {
@@ -513,8 +607,8 @@ describe('TrialExecutor, deep_research arm (DA4.15)', () => {
       mode: 'deep_research',
     });
     const call = agentService.executeAgent.mock.calls[0];
-    expect(call[7]).toBe(false);
-    expect(call[8]).toEqual({ mode: 'deep_research', todayZone: 'UTC' });
+    expect(call[6]).toBe(false);
+    expect(call[7]).toEqual({ mode: 'deep_research', todayZone: 'UTC' });
     expect(result.grade.verdict).toBe('pass');
     const data = savedData(prisma);
     expect(data.finalSql).toBe(sql);
@@ -525,7 +619,7 @@ describe('TrialExecutor, deep_research arm (DA4.15)', () => {
     const { executor, dataAgentService, agentService } = setup({ agent: (emit) => answerEvents(emit) });
     await executor.run(trial(), { ...ctx(), arm: { ...ARM, agentMode: 'standard' } });
     expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, STARTER, { allowDisabled: true, ownerId: USER_ID });
-    expect(agentService.executeAgent.mock.calls[0][8]).toEqual({ todayZone: 'UTC' });
+    expect(agentService.executeAgent.mock.calls[0][7]).toEqual({ todayZone: 'UTC' });
   });
 });
 
@@ -556,7 +650,7 @@ describe('TrialExecutor, schema-only control arm (BM.18)', () => {
         question: ANSWER_Q.question,
         connectionId: SUITE.connectionId,
         databaseName: SUITE.databaseName,
-        provider: 'openai',
+        model: expect.objectContaining({ id: null, ref: 'openai', config: expect.objectContaining({ model: 'gpt-5-mini' }) }),
       }),
     );
     expect(result.grade.verdict).toBe('pass');

@@ -20,15 +20,14 @@ import { openSseStream } from '../common/sse/sse-stream';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { countAnswerResponse } from './answer-responses';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
-import { NoUserMessageError } from './answer-end';
+import { NoUserMessageError, SETUP_FAILURE_MESSAGE } from './answer-end';
+import { ProviderNotAvailableException } from '../llm/provider-ref';
 import { DataAgentService } from './data-agent.service';
 import { withoutModelId } from './diagnostics/without-model-id';
 import { OntologyAccessRemovedException } from './ontology-availability';
 import { LiveAnswersService } from './live-answers.service';
 import { DataAgentAgentService } from './agent/agent.service';
-import { resolveDataAgentProviderConfig } from './agent/provider-config';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
-import { LlmModelConfig } from '../llm/llm.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
 import { AnswerNowResultSchema, StopAnswerResultSchema } from './data-agent.responses';
@@ -127,18 +126,11 @@ export class AgentStreamController {
       const userMessage = await this.dataAgentService.getLastUserMessage(chatId);
       if (!userMessage) throw new NoUserMessageError();
 
-      // Resolve the provider: chat-level > system default
-      const chatProvider = chat.llmProvider || null;
-
-      // Always fetch system settings — needed for provider config and web search flag
+      // Always fetch system settings — needed for the model's settings and the web search flag
       const systemSettings = await this.systemSettingsService.getSettings();
-      // The Agent configuration of the provider the run will use (#1093): the chat's own,
-      // else the default provider's. Which provider runs is not changed here.
-      const providerConfig: LlmModelConfig | undefined = await resolveDataAgentProviderConfig(
-        systemSettings.agentConfigs?.dataAgent,
-        chatProvider,
-        this.agentService,
-      );
+      // The model stored with the message, checked again now (#1393); nothing of this request names one
+      const choice = await this.dataAgentService.modelForAnswer(user, messageId);
+      const model = await this.agentService.resolveAnswerModel(choice, systemSettings.agentConfigs?.dataAgent);
 
       // Resolve web search enablement: global flag must be ON, then chat can opt out
       const globalWebSearch = systemSettings.features?.['webSearchEnabled'] ?? false;
@@ -156,8 +148,7 @@ export class AgentStreamController {
           userMessage.content,
           userId,
           emit,
-          chatProvider || undefined,
-          providerConfig,
+          model,
           webSearchEnabled,
           { mode },
         );
@@ -168,8 +159,7 @@ export class AgentStreamController {
           userMessage.content,
           userId,
           emit,
-          chatProvider || undefined,
-          providerConfig,
+          model,
           webSearchEnabled,
         );
       }
@@ -182,7 +172,16 @@ export class AgentStreamController {
         return;
       }
       // No exit leaves the message `generating` (#817); one that has ended already is left as it is
-      await this.dataAgentService.failAnswer(messageId, error instanceof NoUserMessageError ? 'no_user_message' : 'setup_failed');
+      const notAvailable = error instanceof ProviderNotAvailableException;
+      await this.dataAgentService.failAnswer(
+        messageId,
+        notAvailable ? 'provider_not_available' : error instanceof NoUserMessageError ? 'no_user_message' : 'setup_failed',
+      );
+      if (notAvailable) {
+        this.logger.warn(`Answer ${messageId} not started: PROVIDER_NOT_AVAILABLE`);
+        emit({ type: 'message_error', message: SETUP_FAILURE_MESSAGE.provider_not_available, code: 'provider_not_available' });
+        return;
+      }
       const errorMessage = error instanceof Error ? traceErrorText(error) : 'An error occurred';
       const errorStack = error instanceof Error && error.stack ? traceErrorText(error.stack) : undefined;
       this.logger.error(`Stream error: ${errorMessage}`, errorStack);

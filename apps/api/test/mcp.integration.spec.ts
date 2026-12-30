@@ -23,7 +23,8 @@ import { McpSessionsService } from '../src/mcp/mcp-sessions.service';
 import { McpToolsService } from '../src/mcp/mcp-tools.service';
 import { DataAgentService } from '../src/data-agent/data-agent.service';
 import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
-import { UserSettingsService } from '../src/settings/user-settings/user-settings.service';
+import { ENVIRONMENT_CHOICE } from './helpers/model-choice';
+import { testAnswerModel } from './helpers/answer-model';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 
 const ONTOLOGY_ID = '0b5a7a2e-6f43-4a4c-9a39-6f4c7d6e8a11';
@@ -379,9 +380,6 @@ describe('MCP Integration', () => {
         jest
           .spyOn(t.module.get(SystemSettingsService), 'getSettings')
           .mockResolvedValue({ agentConfigs: {}, mcp } as any);
-        jest
-          .spyOn(t.module.get(UserSettingsService), 'getSettings')
-          .mockResolvedValue({ defaultProvider: 'openai' } as any);
         const dataAgent = t.module.get(DataAgentService);
         const createChat = jest
           .spyOn(dataAgent, 'createChat')
@@ -390,6 +388,8 @@ describe('MCP Integration', () => {
           .spyOn(dataAgent, 'createMessagePair')
           .mockResolvedValue({ userMessage: { id: 'u1' }, assistantMessage: { id: 'a1' } } as any);
         jest.spyOn(dataAgent, 'claimMessage').mockResolvedValue(true);
+        jest.spyOn(dataAgent, 'modelForAnswer').mockResolvedValue(ENVIRONMENT_CHOICE);
+        jest.spyOn(t.module.get(DataAgentAgentService), 'resolveAnswerModel').mockResolvedValue(testAnswerModel());
         jest
           .spyOn(t.module.get(DataAgentAgentService), 'executeAgent')
           .mockImplementation(async (_c, _m, _q, _u, onEvent) => run(onEvent));
@@ -420,6 +420,7 @@ describe('MCP Integration', () => {
           chatId: 'chat-42',
           answer: 'Sales were 42.',
           status: 'complete',
+          model: 'test-model',
           lineage: { datasets: ['orders'] },
         });
         expect(progress.map((p) => p.message)).toEqual([

@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { startModelServer, structuredReply } from '../helpers/model-server.stub';
 import request from 'supertest';
 import { AccessService } from '../../src/access/access.service';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
@@ -10,6 +11,8 @@ import { SuiteInstallService } from '../../src/benchmarks/suites/suite-install.s
 import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
 import { JOB_COLUMNS } from '../../src/common/jobs/job-columns';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
+import { encrypt, getEncryptionKey } from '../../src/common/utils/encryption.util';
+import { LlmService } from '../../src/llm/llm.service';
 import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
@@ -1491,6 +1494,29 @@ describe('Real responses match the API reference', () => {
       expect(body.data.assistantMessage.status).toBe('generating');
     });
 
+    it('a chat and a question whose last model is gone (#1393): the model, the notice, and no column behind them', async () => {
+      const gone = { llmModelId: null, lastModelName: 'Deleted model' };
+      const notice = { code: 'model_unavailable', from: 'Deleted model', to: 'Standard' };
+      db.llmModel.findMany.mockResolvedValue([{ id: OTHER, name: 'Standard', description: null, isDefault: true, provider: { id: ID, name: 'Main' } }]);
+      db.dataChat.findFirst.mockResolvedValue({
+        ...chat(),
+        ...gone,
+        messages: [message({ id: '2', role: 'assistant', metadata: { answerModel: { id: ID, name: 'Deleted model', provider: 'Main' }, modelNotice: notice } })],
+      });
+      const opened = await matches('get', '/api/data-agent/chats/{id}', 200, { params: { id: ID } });
+      expect(opened.data).toMatchObject({ model: { id: OTHER, name: 'Standard' }, modelNotice: notice });
+
+      db.dataChat.findFirst.mockResolvedValue({ ...chat(), ...gone });
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.dataChatMessage.create.mockImplementation(({ data }: any) => message(data));
+      db.$transaction.mockImplementation((writes: any) => Promise.all(writes));
+      const sent = await matches('post', '/api/data-agent/chats/{id}/messages', 201, { params: { id: ID }, body: { content: 'How many orders?' } });
+      expect(sent.data.assistantMessage.metadata.modelNotice).toEqual(notice);
+      expect(JSON.stringify([opened, sent])).not.toMatch(/modelChoice|llmModelId|lastModelName/);
+      const refused = await matches('post', '/api/data-agent/chats/{id}/messages', 403, { params: { id: ID }, body: { content: 'Q', modelId: ID } });
+      expect(refused.code).toBe('MODEL_NOT_AVAILABLE');
+    });
+
     it('unknown chat', async () => {
       db.dataChat.findFirst.mockResolvedValue(null);
       await matches('get', '/api/data-agent/chats/{id}', 404, { params: { id: OTHER } });
@@ -1597,6 +1623,7 @@ describe('Real responses match the API reference', () => {
         evidenceDatasets: ['orders', 'dropped'],
         provider: 'openai',
         model: 'gpt-5.5',
+        modelName: 'Careful',
         durationMs: 1200,
         tokensTotal: 15,
         usedVerifiedQuery: false,
@@ -1610,7 +1637,7 @@ describe('Real responses match the API reference', () => {
       const path = '/api/ontologies/{id}/answers/insights';
       const { data } = await matches('get', path, 200, { params: { id: ID } });
       expect(data.datasets.map((d: any) => d.verifiedQueries)).toEqual([null, 1]);
-      expect(data.models.map((m: any) => m.model)).toEqual([null, 'gpt-5.5']);
+      expect(data.models.map((m: any) => [m.model, m.modelName])).toEqual([[null, null], ['gpt-5.5', 'Careful']]);
       expect(data.cannotAnswer.map((c: any) => c.kind).sort()).toEqual(['concept', 'reason']);
       expect(data.timeZone).toBe('UTC');
       const zoned = await matches('get', path, 200, { params: { id: ID }, query: '?timeZone=Asia%2FKolkata' });
@@ -1907,6 +1934,71 @@ describe('Real responses match the API reference', () => {
       expect(JSON.stringify([body, one])).not.toContain('SECRET');
     });
 
+    it('a test of LLM provider settings, with the proposal', async () => {
+      const server = await startModelServer((asked) => {
+        if (asked.body.response_format) return { status: 400 };
+        return asked.body.tool_choice ? structuredReply(asked, { ok: true }) : { text: 'hello' };
+      });
+      try {
+        const body = { type: 'openai_compatible', config: { baseUrl: server.baseUrl } };
+        expect((await matches('post', '/api/llm/providers/test', 201, { body })).data.checks.toolCalling.status).toBe('skipped');
+        const tested = await matches('post', '/api/llm/providers/test', 201, { body: { ...body, model: 'local-model' } });
+        expect(tested.data.structuredOutputProposal).toBe('tool');
+      } finally {
+        await server.close();
+      }
+    });
+
+    it('LLM models (#1390)', async () => {
+      const encryptedConfig = encrypt(JSON.stringify({ apiKey: 'sk-SECRET' }), getEncryptionKey());
+      const own = prismaRow('LlmProvider', { id: ID, type: 'openai', enabled: true, encryptedConfig });
+      const checks = { connection: { status: 'passed' }, structuredOutput: { status: 'failed', message: 'no' }, toolCalling: { status: 'skipped' } };
+      const steps = { router: { model: 'model-b', reasoningLevel: 'low', temperature: 0.1 }, sql: { lookupModel: 'model-c' } };
+      const row = prismaRow('LlmModel', {
+        id: OTHER, providerId: ID, model: 'model-a', isDefault: false, steps, contextWindow: 200_000, lastTestChecks: checks, testedFor: 'HASH',
+        prices: { inputPerMTok: 1, cachedInputPerMTok: 0.1, outputPerMTok: 2 }, provider: { id: ID, name: 'Main' },
+      });
+      const bare = { ...row, steps: null, contextWindow: null, prices: null, lastTestChecks: null, lastTestedAt: null, lastTestResult: null, lastTestMessage: null, description: null };
+      db.$transaction.mockImplementation((work: any) => work(db));
+      db.llmProvider.findMany.mockResolvedValue([own]);
+      db.llmProvider.findUnique.mockResolvedValue(own);
+      db.llmModel.findMany.mockResolvedValue([row, bare]);
+      // By name none, by id the row
+      db.llmModel.findFirst.mockImplementation(async ({ where }: any) => (where.id ? row : null));
+      db.llmModel.findUnique.mockResolvedValue({ ...row, isDefault: true });
+      db.llmModel.aggregate.mockResolvedValue({ _max: { position: null } });
+      db.llmModel.create.mockResolvedValue(bare);
+      db.llmModel.update.mockResolvedValue(row);
+      const params = { id: ID, modelId: OTHER };
+      const models = '/api/llm/providers/{id}/models';
+
+      const all = await matches('get', '/api/llm/providers', 200, { query: '?scope=all' });
+      expect(all.data.providers[0].models).toHaveLength(2);
+      const answers = [
+        all,
+        await matches('get', models, 200, { params }),
+        await matches('post', models, 201, { params, body: { model: 'model-d', name: 'D' } }),
+        await matches('patch', `${models}/{modelId}`, 200, { params, body: { name: 'New' } }),
+        await matches('put', '/api/llm/default-model', 200, { body: { modelId: OTHER } }),
+        await matches('get', '/api/llm/models', 200),
+      ];
+      expect(JSON.stringify(answers)).not.toMatch(/SECRET|HASH|testedFor/);
+      // Whom it is shared with (#1392): every answer for administrators, not the last one
+      const shown = answers.slice(0, -1).flatMap(({ data }) => data.models ?? data.providers?.flatMap((p: any) => p.models) ?? [data]);
+      expect(shown.map((m: any) => m.sharedWith)).toEqual(Array(7).fill('administrators'));
+      expect(answers.at(-1)!.data.models[0]).not.toHaveProperty('sharedWith');
+      await matches('delete', `${models}/{modelId}`, 204, { params });
+
+      const works = async (reply: object) => ({ invoke: async () => ({ content: 'hello' }), withStructuredOutput: () => ({ invoke: async () => ({ raw: {}, parsed: { ok: true } }) }), bindTools: () => ({ invoke: async () => reply }) });
+      const model = () => works({ tool_calls: [{ name: 'echo' }] }) as any;
+      const spy = jest.spyOn(context.module.get(LlmService), 'getProviderTestModels').mockReturnValue({
+        connection: model, structuredOutput: model, toolCalling: async () => ({ model: await model(), withoutReasoning: null }),
+      } as any);
+      expect((await matches('post', `${models}/test`, 201, { params, body: { model: 'model-d' } })).data.testToken).toEqual(expect.any(String));
+      expect((await matches('post', `${models}/{modelId}/test`, 201, { params })).data).not.toHaveProperty('testToken');
+      spy.mockRestore();
+    });
+
     it('data imports', async () => {
       db.dataImport.findMany.mockResolvedValue([dataImport()]);
       db.dataImport.count.mockResolvedValue(1);
@@ -2141,6 +2233,33 @@ describe('Real responses match the API reference', () => {
       const started = await matches('post', '/api/benchmarks/checks', 202, { body: { suite: KEY } });
       expect(started.data.progress).toMatchObject({ stepCount: 4, startedBy: by });
     });
+
+    it('a benchmark on a registered model without a price: list, one, trials and scorecard (#1395)', async () => {
+      const arm = { ref: 'arm-1', label: 'Large', provider: 'openai_compatible', model: 'model-a', modelId: OTHER, modelName: 'Large', mode: 'ontology', semantics: 'gold' };
+      const row = prismaRow('Benchmark', {
+        id: ID,
+        suiteKey: KEY,
+        status: 'completed',
+        config: { questionIds: ['st_customer_count'], orderSeed: 1, arms: [arm], trialsPerQuestion: 1, budgetUsd: 20, trialTimeoutSeconds: 60 },
+        settingsSnapshot: {},
+        spentUsd: 0,
+        totalTrials: 1,
+        scorecard: null,
+      });
+      const trial = prismaRow('BenchmarkTrial', { id: OTHER, benchmarkId: ID, questionId: 'st_customer_count', category: 'single_table', armRef: 'arm-1', armLabel: 'Large', status: 'completed', verdict: 'pass', costUsd: null, costKnown: false });
+      db.benchmark.findMany.mockResolvedValue([row]);
+      db.benchmark.count.mockResolvedValue(1);
+      db.benchmark.findUnique.mockResolvedValue(row);
+      db.benchmark.updateMany.mockResolvedValue({ count: 1 });
+      db.benchmarkTrial.findMany.mockResolvedValue([trial]);
+      db.benchmarkTrial.count.mockResolvedValue(1);
+      const params = { id: ID };
+      const named = { spentUsd: null, costKnown: false, arms: [{ modelId: OTHER, modelName: 'Large' }] };
+      expect((await matches('get', '/api/benchmarks', 200)).data.items).toMatchObject([named]);
+      expect((await matches('get', '/api/benchmarks/{id}', 200, { params })).data).toMatchObject(named);
+      expect((await matches('get', '/api/benchmarks/{id}/trials', 200, { params })).data.items).toMatchObject([{ costUsd: null, costKnown: false }]);
+      expect((await matches('get', '/api/benchmarks/{id}/scorecard', 200, { params })).data.arms).toMatchObject([{ cost: { totalUsd: null, perCorrectUsd: null } }]);
+    });
   });
 
   // Five fields everywhere, next to the older names that installed clients read
@@ -2295,6 +2414,13 @@ describe('Real responses match the API reference', () => {
       await matches('get', '/api/user-settings', 200);
     });
 
+    it('user settings with a default model (#1393)', async () => {
+      db.userSettings.findUnique.mockResolvedValue(
+        prismaRow('UserSettings', { value: DEFAULT_USER_SETTINGS, defaultModelId: ID, defaultModelName: 'Fast' }),
+      );
+      expect((await matches('get', '/api/user-settings', 200)).data.defaultModelId).toBe(ID);
+    });
+
     it('user settings with a time zone', async () => {
       db.userSettings.findUnique.mockResolvedValue(
         prismaRow('UserSettings', { value: { ...DEFAULT_USER_SETTINGS, timeZone: 'America/Mexico_City' } }),
@@ -2369,16 +2495,19 @@ describe('Real responses match the API reference', () => {
     it('the usage export as JSON, each detail', async () => {
       const tokens = { inputTokens: 5, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0, embeddingTokens: 0, totalTokens: 6 };
       const what = { feature: 'data_agent', provider: 'openai', model: 'gpt-5' };
-      const cursor = { cursorTime: '2026-12-25 10:00:00+00', cursorId: ID, user_id: ID };
+      const cursor = { kind: 'chat', cursorTime: '2026-12-25 10:00:00+00', cursorId: ID, user_id: ID };
       const rows = {
         daily: { date: '2026-12-25', userEmail: null, calls: 1, ...tokens },
         daily_feature_model: { date: '2026-12-25', userEmail: 'lucia@example.com', ...what, calls: 1, ...tokens },
         calls: { occurredAt: '2026-12-25T10:00:00.000Z', userEmail: null, ...what, kind: 'chat', ...tokens, countsTowardCap: true, estimated: false },
       };
+      db.llmProvider.findMany.mockResolvedValue([
+        { type: 'openai', name: 'Main account', encryptedConfig: '', models: [{ id: ID, model: 'gpt-5', name: 'Fast model', steps: null }] },
+      ]);
       for (const [detail, row] of Object.entries(rows)) {
         db.$queryRaw.mockImplementation(async (sql: any) => (sql.sql.includes('AS total') ? [{ total: 1 }] : [{ ...row, ...cursor }]));
         const body = await matches('get', '/api/ai-usage/export', 200, { query: `?format=json&detail=${detail}` });
-        expect(body.rows).toEqual([row]);
+        expect(body.rows).toEqual([detail === 'daily' ? row : { ...row, modelDisplayName: 'Fast model', providerName: 'Main account' }]);
       }
     });
   });
@@ -2479,6 +2608,24 @@ describe('Real responses match the API reference', () => {
       access.levelFor = () => 'use';
       expect((await matches('get', at, 200, { params })).data).toEqual({ owner: null, myLevel: 'use', canShare: false });
       expect((await matches('delete', `${at}/{grantId}`, 403, { params })).code).toBe('ACCESS_LEVEL_REQUIRED');
+      access.levelFor = () => null;
+      await matches('get', at, 404, { params });
+    });
+
+    it('llm/models: the Share routes, with no owner and no route for one (#1392)', async () => {
+      const at = '/api/llm/models/{id}/access';
+      const params = { id: ID, grantId: OTHER };
+      const everyone = { ...prismaRow('AccessGrant', { id: OTHER, subject: 'everyone', level: 'use' }), user: null, group: null, createdByUser: null };
+      db.accessGrant.findMany.mockResolvedValue([everyone]);
+      db.accessGrant.findFirst.mockResolvedValue(everyone);
+      db.llmModel.findUnique.mockResolvedValue({ isDefault: true });
+      db.$transaction.mockImplementation((write: any) => write(db));
+      db.$queryRaw.mockResolvedValue([{ ownerId: null }]);
+
+      expect((await matches('get', at, 200, { params })).data).toEqual({ owner: null, myLevel: 'owner', canShare: true, isDefault: true, everyone: 'use', everyoneGrantId: OTHER, grants: [] });
+      await matches('put', at, 200, { params, body: { subject: { kind: 'everyone' }, level: 'use' } });
+      expect((await matches('put', at, 422, { params, body: { subject: { kind: 'everyone' }, level: 'edit' } })).code).toBe('LEVEL_NOT_ALLOWED');
+      await matches('delete', `${at}/{grantId}`, 204, { params });
       access.levelFor = () => null;
       await matches('get', at, 404, { params });
     });

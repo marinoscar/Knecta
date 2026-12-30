@@ -17,6 +17,7 @@ import { DataAgentService } from '../data-agent.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { DoctorReadService, type BreakingSubject } from '../../ontologies/doctor/doctor-read.service';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
+import { testAnswerModel } from '../../../test/helpers/answer-model';
 
 const chat = {
   id: 'chat-1',
@@ -112,6 +113,7 @@ async function setup(guards: Record<string, unknown>, subjects: BreakingSubject[
   const llm = {
     getPhaseModels: jest.fn().mockResolvedValue({ models: { default: model }, info: { default: { model: 'm' } } }),
     getDefaultProvider: jest.fn().mockReturnValue('openai'),
+    modelFacts: jest.fn().mockResolvedValue([]),
     resolveModelName: jest.fn().mockResolvedValue('m'),
   };
   const doctor = {
@@ -152,7 +154,7 @@ async function setup(guards: Record<string, unknown>, subjects: BreakingSubject[
     ],
   }).compile();
   const events: any[] = [];
-  await module.get(DataAgentAgentService).executeAgent('chat-1', 'msg-1', 'Revenue by region?', 'user-1', (e) => events.push(e));
+  await module.get(DataAgentAgentService).executeAgent('chat-1', 'msg-1', 'Revenue by region?', 'user-1', (e) => events.push(e), testAnswerModel());
   const [, content, metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
   return { content, metadata, status, events, doctor, discovery, model };
 }

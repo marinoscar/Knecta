@@ -15,7 +15,7 @@ const initialsOf = (name: string): string =>
 
 const counted = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 export const peopleText = (n: number): string => counted(n, 'person', 'people');
-/** Connections, semantic models and ontologies together. */
+/** Items of any kind together. */
 export const itemsText = (n: number): string => counted(n, 'item', 'items');
 
 /** "Group · 2 people", or the email of a person (nothing when it is already the name). */

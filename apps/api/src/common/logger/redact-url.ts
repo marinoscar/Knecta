@@ -20,6 +20,8 @@ const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly str
   // ACC.2 (#1376): the text typed to find a group, or a person or group to share with.
   { path: /\/api\/groups\/?$/, params: ['q'] },
   { path: /\/access\/subjects\/?$/, params: ['q'] },
+  // #1393: the model filter of the answers and their export takes a display name, which can be any text.
+  { path: /\/answers(?:\/export)?\/?$/, params: ['model'] },
   // ACC.10 (#1384): the text typed to find an item in the access review.
   { path: /\/access\/review(?:\/export)?\/?$/, params: ['q'] },
   // #1342: the text typed to find a database or a schema.

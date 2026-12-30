@@ -6,6 +6,8 @@ import { ASK_AGAIN_TEXT } from '../ai-usage/budgetText';
 const ANSWER_ERROR_TEXT: Record<string, string> = {
   setup_failed: 'The answer could not be started. No data was queried. Please try again.',
   budget_exceeded: `You reached today's AI budget before this question was answered. ${ASK_AGAIN_TEXT}.`,
+  provider_not_available:
+    'The model of this question is switched off. No data was queried. Choose another model, or ask an administrator.',
   ontology_access_removed: 'You no longer have access to the ontology of this chat. No data was queried.',
   no_user_message: 'The question of this answer could not be found. Please ask it again.',
 };

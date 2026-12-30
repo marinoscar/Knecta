@@ -158,6 +158,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
         ['Tokens', `${o.tokens.total} (prompt ${o.tokens.prompt}, completion ${o.tokens.completion})`],
         ['Cost', costText(o.cost)],
         ['Commit', typeof context.commit === 'string' ? context.commit : 'not recorded'],
+        ['Model', h.answerModel?.name ?? null],
         ['Provider', typeof context.provider === 'string' ? context.provider : null],
         ['Level', h.level],
         ['Bundle schema', h.schemaVersion],

@@ -416,6 +416,8 @@ export function isRetryableLlmError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return true;
   const e = error as Record<string, any>;
   if (endsNodeRetries(error) || e.code === 'ECONNABORTED') return false;
+  // A model server of one's own says so itself (`ModelServerError`, #1389)
+  if (typeof e.retryable === 'boolean') return e.retryable;
   const status = typeof e.response?.status === 'number' ? e.response.status : typeof e.status === 'number' ? e.status : undefined;
   if (status !== undefined && STATUS_NO_RETRY.has(status)) return false;
   if (e.error?.code === 'insufficient_quota' || e.name === 'InsufficientQuotaError') return false;

@@ -89,6 +89,13 @@ describe('GeneratedSemanticsSection', () => {
     vi.useRealTimers();
   });
 
+  it('ready without a price: the cost is unknown, not "Not recorded" (#1395)', async () => {
+    vi.mocked(getGeneratedSemantics).mockResolvedValue({ ...ready, cost: null });
+    show();
+    expect(await screen.findByText('Unknown')).toBeInTheDocument();
+    expect(screen.queryByText('Not recorded')).not.toBeInTheDocument();
+  });
+
   it('none: says it is not generated and offers Generate only', async () => {
     show();
     const section = screen.getByRole('region', { name: 'Generated semantics' });
@@ -254,6 +261,12 @@ describe('GeneratedSemanticsSection', () => {
 });
 
 describe('generationEstimateText', () => {
+  it('a last generation without a price is unknown, not "none has run" (#1395)', () => {
+    const g = { needsGeneration: true, usd: null, known: false, lastCost: null, arms: [] };
+    expect(generationEstimateText({ ...g, cached: false, basis: 'last_generation' }, false)).toBe('Estimated cost unknown: no price is known for the model of the last generation.');
+    expect(generationEstimateText({ ...g, cached: true, basis: 'cached', lastCost: { usd: 0, known: false } }, true)).toMatch(/The cost of the last generation is unknown/);
+  });
+
   it('reads each basis', () => {
     expect(generationEstimateText(null, false)).toBe('The cost could not be estimated.');
     expect(generationEstimateText({ cached: true, needsGeneration: false, usd: 0, known: true, basis: 'cached', lastCost: null, arms: [] }, false)).toMatch(/reused and nothing is spent/);

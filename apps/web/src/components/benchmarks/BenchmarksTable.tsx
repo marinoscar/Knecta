@@ -8,7 +8,7 @@ import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
 import type { BenchmarkListItem } from '../../types/benchmarks';
 import { ResponsiveList, StatusChip, type Column, RelativeTime, toValidDate } from '../../ui';
-import { formatInterval, formatLift, formatShare, formatSpend, suiteName, type SuiteTitle } from './format';
+import { armText, armTextOf, formatInterval, formatLift, formatShare, formatSpend, suiteName, type SuiteTitle } from './format';
 import { benchmarkPath } from './paths';
 
 /** The status in words and colour: "Running · 212 of 498", "Headline withheld", "Completed". */
@@ -68,7 +68,7 @@ function AccuracyCell({ b }: { b: BenchmarkListItem }) {
         {live ? `${accuracy} so far` : interval ? `${accuracy} (${interval})` : accuracy}
       </Typography>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'normal', overflowWrap: 'break-word', maxWidth: 200 }}>
-        {top.label}
+        {armTextOf(b.arms, top.ref, top.label)}
         {top.provisional ? ' · provisional' : ''}
       </Typography>
     </Box>
@@ -87,7 +87,7 @@ function LiftCell({ b }: { b: BenchmarkListItem }) {
 }
 
 function ArmsCell({ b }: { b: BenchmarkListItem }) {
-  const labels = b.arms.map((a) => a.label).join(', ');
+  const labels = b.arms.map(armText).join(', ');
   return (
     <Tooltip title={labels || 'No arms'}>
       <Typography variant="body2" component="span" aria-label={`${b.arms.length} arms: ${labels}`}>
@@ -167,7 +167,7 @@ export function BenchmarksTable({ items, suites }: BenchmarksTableProps) {
             ['Top accuracy', <AccuracyCell key="a" b={b} />],
             ['Ontology lift', <LiftCell key="l" b={b} />],
             ['Suite', <SuiteText key="s" b={b} suites={suites} />],
-            ['Arms', <Typography key="r" variant="body2">{b.arms.map((a) => a.label).join(', ') || '0'}</Typography>],
+            ['Arms', <Typography key="r" variant="body2">{b.arms.map(armText).join(', ') || '0'}</Typography>],
             ['Spend', <Typography key="p" variant="body2">{formatSpend(b)}</Typography>],
             ['Started', <Typography key="t" variant="body2">{started(b)}</Typography>],
           ] as const

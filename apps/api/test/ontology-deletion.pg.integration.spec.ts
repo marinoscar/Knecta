@@ -38,6 +38,8 @@ import { ValueIndexService } from '../src/ontologies/value-index/value-index.ser
 import { VerifiedQueriesService } from '../src/ontologies/verified-queries/verified-queries.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { seedChangeHistory } from './helpers/change-history-rows';
+import { testAnswerModel } from './helpers/answer-model';
+import { fixedModelChoice } from './helpers/model-choice';
 
 jest.mock('../src/data-agent/agent/graph', () => ({ buildDataAgentGraph: jest.fn() }));
 
@@ -803,6 +805,7 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
         getPhaseModels: async () => ({ models: { default: {} }, info: { default: { model: 'm' } } }),
         resolveModelName: async () => 'm',
         getDefaultProvider: async () => 'openai',
+        modelFacts: async () => [],
       } as any,
       {
         buildContextPack: async () => ({
@@ -826,11 +829,11 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
       {} as any,
       {} as any,
       {} as any,
-      new DataAgentService(prisma, {} as any, new AccessService(prisma)),
+      new DataAgentService(prisma, {} as any, new AccessService(prisma), fixedModelChoice()),
     );
     const events: any[] = [];
 
-    const error = await agent.executeAgent(chatId, messageId, 'q', ana, (e) => events.push(e)).then(
+    const error = await agent.executeAgent(chatId, messageId, 'q', ana, (e) => events.push(e), testAnswerModel()).then(
       () => null,
       (e: unknown) => e,
     );

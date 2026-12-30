@@ -163,6 +163,15 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
   };
 
   describe('a draft', () => {
+    it('chooses its context for the stated window of the model (#1389)', async () => {
+      const facts = [{ provider: 'openai', model: 'gpt-test', contextWindow: 48_000, prices: null }];
+      agentService.resolveAgentConfig.mockResolvedValue({ provider: 'openai', agentConfig: undefined, facts });
+      const open = jest.fn(async () => ({ forTables: async () => null, forDatasets: async () => null }));
+      (service as any).modelContext = { open };
+      await draft();
+      expect(open).toHaveBeenCalledWith(expect.objectContaining({ semanticModelId: MODEL_ID, model: 'gpt-test', windowTokens: 48_000 }));
+    });
+
     it('returns a query that passes the dataset query rules, with the tables it reads and an explanation', async () => {
       const res = await draft();
 
@@ -249,7 +258,7 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
         open,
       } as any);
       await service.draft(MODEL_ID, { request: REQUEST }, asAdmin(USER_ID));
-      expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: null, model: 'gpt-test', person: asAdmin(USER_ID) });
+      expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', provider: 'openai', model: 'gpt-test', windowTokens: null, statedWindow: null, person: asAdmin(USER_ID) });
       expect(forTables).toHaveBeenCalledTimes(1);
       const asked = (forTables.mock.calls[0] as any[])[0];
       expect(asked.map((t: any) => `${t.sourceKey} ${t.schema}.${t.table}`).sort()).toEqual(tables.map((t) => `${SOURCE.key} public.${t}`).sort());

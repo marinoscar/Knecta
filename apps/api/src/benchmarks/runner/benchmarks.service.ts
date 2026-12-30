@@ -43,6 +43,8 @@ import { isAdministrator, type PersonActor } from '../../access/access-actor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { LlmService } from '../../llm/llm.service';
+import { readArmModels } from '../model-arms';
+import { statedPricesOf } from '../model-prices';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { SuiteInstallService } from '../suites/suite-install.service';
 import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
@@ -232,18 +234,26 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     const providers = await this.llm.getEnabledProviders();
     const configured = new Set(providers.flatMap((p) => [p.type, p.name]).filter((v): v is string => !!v));
     for (const arm of input.arms) {
-      if (!configured.has(arm.provider)) {
+      if (arm.provider && !configured.has(arm.provider)) {
         throw new BadRequestException({
           code: 'PROVIDER_NOT_CONFIGURED',
           message: `LLM provider "${arm.provider}" of arm "${arm.label}" is not configured or not enabled`,
         });
       }
     }
+    const models = await readArmModels(this.llm, input.arms);
     // DRD.2 (#448): a deep_research arm records its effective trial timeout, so a reader sees it
     const trialTimeoutSeconds = input.trialTimeoutSeconds ?? bs.trialTimeoutSeconds;
     const researchMaxDuration = resolveDataAgentSettings((settings as { dataAgent?: unknown }).dataAgent).research.maxDurationSeconds;
     const arms: BenchmarkArm[] = input.arms.map((a, i) => {
-      const arm: BenchmarkArm = { ...a, ref: a.ref ?? `arm-${i + 1}` };
+      const { modelId, ...given } = a;
+      const registered = modelId ? models[modelId] : null;
+      const arm: BenchmarkArm = {
+        ...given,
+        ref: a.ref ?? `arm-${i + 1}`,
+        provider: registered?.provider.type ?? a.provider!,
+        ...(registered ? { model: registered.model, modelId, modelName: registered.name } : {}),
+      };
       const effective = armTrialTimeoutSeconds(trialTimeoutSeconds, arm, researchMaxDuration);
       return a.agentMode === 'deep_research' && a.mode !== 'schema_only' ? { ...arm, trialTimeoutSeconds: effective } : arm;
     });
@@ -266,10 +276,14 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     const planned = planTrialOrder(questions, config.arms, config.trialsPerQuestion, config.orderSeed);
     const byId = new Map(questions.map((q) => [q.id, q]));
 
+    // Kept with the benchmark, so all its trials are priced alike
+    const modelPrices = await statedPricesOf(this.llm, config.arms.filter((arm) => !arm.modelId));
     const settingsSnapshot = {
       dataAgent: settings.dataAgent ?? null,
       agentConfigs: { dataAgent: (settings.agentConfigs as any)?.dataAgent ?? {} },
-      benchmarks: { prices: bs.prices ?? [], healthMaxErrorRate: bs.healthMaxErrorRate },
+      benchmarks: { prices: bs.prices ?? [], healthMaxErrorRate: bs.healthMaxErrorRate, ...(modelPrices.length > 0 ? { modelPrices } : {}) },
+      // #1395: the registered models of the arms as they are now; no credential and no address
+      ...(Object.keys(models).length > 0 ? { models } : {}),
     };
 
     const benchmark = await this.prisma.$transaction(async (tx) => {
@@ -478,9 +492,10 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
         .then((s) => s.benchmarks.healthMaxErrorRate)
         .catch(() => DEFAULT_HEALTH_MAX_ERROR_RATE);
     }
+    // Two registered models can have the same provider type and name there: the id tells which arms are the same model
     return computeScorecard({
       trials: rows.map((r) => toScorecardTrial(r, modeOf.get(r.armRef) ?? 'ontology')),
-      arms: arms.map((a) => ({ ref: a.ref, label: a.label, mode: a.mode, provider: a.provider, model: a.model ?? null })),
+      arms: arms.map((a) => ({ ref: a.ref, label: a.label, mode: a.mode, provider: a.provider, model: a.modelId ?? a.model ?? null })),
       healthMaxErrorRate: healthMaxErrorRate ?? DEFAULT_HEALTH_MAX_ERROR_RATE,
       trialsPerQuestion: config.success ? config.data.trialsPerQuestion : undefined,
       gradingRule: config.success ? config.data.gradingRule : undefined,
@@ -789,7 +804,8 @@ export function toScorecardTrial(r: BenchmarkTrial, armMode: 'ontology' | 'schem
     llmCalls: r.llmCalls,
     promptTokens: r.promptTokens,
     completionTokens: r.completionTokens,
-    costUsd: r.costUsd == null ? null : num(r.costUsd),
+    // Stored as 0 before #1395 when no call had a price
+    costUsd: r.costUsd == null || (r.costKnown === false && num(r.costUsd) === 0) ? null : num(r.costUsd),
     costKnown: r.costKnown,
     retrievalRecall: r.retrievalRecall,
     guards: isObject(r.guards) ? (r.guards as Record<string, ScorecardGuardOutcome>) : null,

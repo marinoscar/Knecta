@@ -31,6 +31,7 @@ describe('the error text of a traced call', () => {
       llm: llm as never,
       provider: 'openai',
       info: { model: 'gpt-5.2' } as never,
+      facts: [],
       phase: 'suggest',
       purpose: 'suggest_synonyms',
       schema: z.object({ a: z.string() }),

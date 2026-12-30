@@ -134,8 +134,8 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
 
   describe('the context of a call about a stored model', () => {
     const notes = { kind: 'text' as const, title: '', text: 'NOTES_MARK amounts in EUR' };
-    const open = (service: ModelContextService, semanticModelId: string, windowTokens: number | null, context = 'joined text '.repeat(10_000), contextUsed: 'model' | 'override' = 'model') =>
-      service.open({ semanticModelId, context, contextUsed, windowTokens, person: asAdmin() });
+    const open = (service: ModelContextService, semanticModelId: string, windowTokens: number | null, context = 'joined text '.repeat(10_000), contextUsed: 'model' | 'override' = 'model', statedWindow: number | null = null) =>
+      service.open({ semanticModelId, context, contextUsed, provider: 'openai_compatible', model: 'm', windowTokens, statedWindow, person: asAdmin() });
     const service = (schemaTables?: SchemaTablesService) =>
       new ModelContextService(db as any, { getSettings: async () => ({}) } as any, undefined, undefined, undefined, schemaTables);
 
@@ -204,6 +204,18 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
       ]) {
         expect(none).toEqual({ prefix: whole.prefix, targeted: '' });
       }
+    });
+
+    it('gives a model with a stated window of 16,384 the sections of a call: a quarter is kept for the answer (#1455)', async () => {
+      const id = await storedModel([notes, { kind: 'file', title: 'dict.md', text: HOW + Array.from({ length: 60 }, (_, i) => about('pedidos', i)).join('') }]);
+      const call = async (statedWindow: number | null) =>
+        (await (await open(service(), id, 16_384, undefined, 'model', statedWindow)).forDatasets([dataset('pedidos')], { promptCharacters: 16_000 })) as CallContext;
+      const { targeted } = await call(16_384);
+      expect(targeted).toContain('MARK_pedidos_0 ');
+      // 16,384 less 4,096 and the 4,000 of the prompt; at most 40 %
+      expect(Math.ceil(targeted.length / 4)).toBeLessThanOrEqual(6_554);
+      // A window nobody stated lowers no limit, so the 16,000 of the setting leave no room
+      expect((await call(null)).targeted).toBe('');
     });
 
     it('lists the schema only when the general sections do not fit: a dictionary of the whole schema is then read', async () => {

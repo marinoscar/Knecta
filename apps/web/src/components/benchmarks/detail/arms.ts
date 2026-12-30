@@ -8,10 +8,11 @@ import { useMemo } from 'react';
 import { BRAND_SERIES } from '../../../theme';
 import type { BenchmarkArmMode, BenchmarkScorecard } from '../../../types/benchmark-scorecard';
 import type { BenchmarkArmSummary } from '../../../types/benchmarks';
-import { armLetter } from '../format';
+import { armLetter, armText } from '../format';
 
 export interface ArmInfo {
   ref: string;
+  /** With the display name of its registered model (`armText`). */
   label: string;
   /** "A", "B", …: the configured order. */
   letter: string;
@@ -33,7 +34,7 @@ export function buildArms(
   const scored = new Map((scorecard?.arms ?? []).map((a) => [a.ref, a]));
   const order: Array<{ ref: string; label: string; mode: BenchmarkArmMode }> = configured.map((a) => ({
     ref: a.ref,
-    label: scored.get(a.ref)?.label ?? a.label,
+    label: armText({ label: scored.get(a.ref)?.label ?? a.label, modelName: a.modelName }),
     mode: a.mode,
   }));
   for (const a of scorecard?.arms ?? []) {

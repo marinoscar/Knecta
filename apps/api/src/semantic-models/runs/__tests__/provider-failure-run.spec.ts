@@ -63,6 +63,7 @@ function setup(opts: Options = {}) {
     {
       getDecryptedConfig: async (type: string) => (state.configured && type === 'openai' ? { apiKey: KEY, model: 'gpt-5.2' } : null),
       getDefaultProviderType: async () => (state.configured ? 'openai' : null),
+      getModelFacts: async () => [],
       getEnabledProviders: async () => [],
     } as unknown as LlmProviderService,
     { record: jest.fn(async (row: unknown) => void usage.push(row)) } as never,

@@ -25,6 +25,14 @@ const totals = {
 };
 const UsageTotalsSchema = component('AiUsageTotals', z.object(totals));
 
+const modelNames = {
+  displayName: z
+    .string()
+    .nullable()
+    .describe('The name of the registered model. Null when none fits the recorded provider type and name, or several do, and for embeddings.'),
+  providerName: z.string().nullable().describe('The name of its provider. Null with `displayName`.'),
+};
+
 const figures = {
   from: z.string().describe('First UTC day, YYYY-MM-DD.'),
   to: z.string().describe('Last UTC day, included.'),
@@ -36,7 +44,16 @@ const figures = {
     .array(z.object({ feature: z.string(), calls: z.number(), totalTokens: z.number(), countsTowardCap: z.boolean() }))
     .describe('Most tokens first.'),
   byModel: z
-    .array(z.object({ provider: z.string(), model: z.string(), kind: z.enum(['chat', 'embedding']), calls: z.number(), totalTokens: z.number() }))
+    .array(
+      z.object({
+        provider: z.string().describe('The provider type, as recorded.'),
+        model: z.string().describe('The name at the provider, as recorded.'),
+        kind: z.enum(['chat', 'embedding']),
+        calls: z.number(),
+        totalTokens: z.number(),
+        ...modelNames,
+      }),
+    )
     .describe('Most tokens first.'),
 };
 
@@ -81,6 +98,7 @@ export const UsageUsersPageSchema = component(
 
 const { totalTokens, calls, ...types } = totals;
 const exportTokens = { ...types, totalTokens };
+const exportNames = { modelDisplayName: modelNames.displayName, providerName: modelNames.providerName.describe('The name of its provider. Null with `modelDisplayName`.') };
 const exportEmail = z.string().nullable().describe('Null for the calls without a person.');
 
 export const AiUsageExportSchema = component(
@@ -96,7 +114,7 @@ export const AiUsageExportSchema = component(
       .array(
         z.union([
           z.object({ date: z.string(), userEmail: exportEmail, calls, ...exportTokens }),
-          z.object({ date: z.string(), userEmail: exportEmail, feature: z.string(), provider: z.string(), model: z.string(), calls, ...exportTokens }),
+          z.object({ date: z.string(), userEmail: exportEmail, feature: z.string(), provider: z.string(), model: z.string(), calls, ...exportTokens, ...exportNames }),
           z.object({
             occurredAt: dateTime(),
             userEmail: exportEmail,
@@ -107,6 +125,7 @@ export const AiUsageExportSchema = component(
             ...exportTokens,
             countsTowardCap: z.boolean(),
             estimated: z.boolean(),
+            ...exportNames,
           }),
         ]),
       )

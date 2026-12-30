@@ -292,16 +292,26 @@ function ByDataset({ datasets }: { datasets: readonly InsightsDataset[] }) {
 }
 
 function ByModel({ models }: { models: readonly InsightsModel[] }) {
-  // The provider tells two rows of the same model apart
-  const twice = (m: InsightsModel) => m.model !== null && models.filter((other) => other.model === m.model).length > 1;
-  const name = (m: InsightsModel) => (m.model === null ? NOT_RECORDED : twice(m) ? `${m.model} (${m.provider ?? 'provider not recorded'})` : m.model);
-  const rated = models.filter((m) => m.rated > 0).map((m) => `${number(m.rated)} for ${m.model === null ? 'answers without a model' : name(m)}`);
+  // What tells two rows of the same name apart: the name at the provider when it differs, and the provider
+  const shown = (m: InsightsModel) => m.modelName ?? m.model;
+  const name = (m: InsightsModel) => {
+    const label = shown(m);
+    if (label === null) return NOT_RECORDED;
+    const twins = models.filter((other) => other !== m && shown(other)?.toLowerCase() === label.toLowerCase());
+    if (twins.length === 0) return label;
+    const more = [
+      ...(m.modelName && m.model && m.model !== label ? [m.model] : []),
+      ...(twins.some((t) => t.provider !== m.provider) || !m.modelName ? [m.provider ?? 'provider not recorded'] : []),
+    ];
+    return more.length > 0 ? `${label} (${more.join(', ')})` : label;
+  };
+  const rated = models.filter((m) => m.rated > 0).map((m) => `${number(m.rated)} for ${shown(m) === null ? 'answers without a model' : name(m)}`);
   return (
     <Section title="By AI model" subtitle="Quality, speed and tokens of each model that wrote answers">
       <FiguresTable
         label="By AI model"
         items={models}
-        getKey={(m) => JSON.stringify([m.provider, m.model])}
+        getKey={(m) => JSON.stringify([m.provider, m.model, m.modelName ?? null])}
         nameHeader="Model"
         name={name}
         facts={[

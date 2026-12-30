@@ -37,7 +37,8 @@ export interface UserSettings {
   };
   /** IANA zone id or "UTC"; absent while not chosen. */
   timeZone?: string;
-  defaultProvider?: string;
+  /** The model new questions start with (#1394); absent or null while not chosen. */
+  defaultModelId?: string | null;
   notifications?: {
     browser?: boolean;
     email?: boolean;
@@ -543,8 +544,10 @@ export interface DeviceAuthorizationResponse {
 // =============================================================================
 
 /** The three things a person owns and shares (docs/specs/ACCESS-CONTROL.md). */
-export type SharedItemType = 'connection' | 'semantic_model' | 'ontology';
-/** What an owner gives; a connection takes `use` only. */
+export type OwnedItemType = 'connection' | 'semantic_model' | 'ontology';
+/** What can be shared: those, and an LLM model, which has no owner (administrators share it). */
+export type SharedItemType = OwnedItemType | 'ai_model';
+/** What an owner gives; a connection and an LLM model take `use` only. */
 export type GrantLevel = 'use' | 'edit';
 /** What the reader may do with an item, each level with the ones before it. */
 export type AccessLevel = GrantLevel | 'owner';
@@ -853,7 +856,30 @@ export interface ColumnInfo {
 // LLM Providers
 // ==========================================
 
-export type LLMProviderType = 'openai' | 'anthropic' | 'azure_openai' | 'snowflake_cortex' | 'databricks';
+/** A model the person may use (`GET /api/llm/models`, in the order to show). */
+export interface AvailableModel {
+  id: string;
+  name: string;
+  description: string | null;
+  provider: { id: string; name: string };
+  isDefault: boolean;
+}
+
+/** The model that was in use was taken away: `to` answers from now on (#1394). Both are display names. */
+export interface ModelNotice {
+  code: 'model_unavailable';
+  from: string;
+  to: string;
+}
+
+/** The model that wrote an answer, by its display name. */
+export interface AnswerModel {
+  id: string | null;
+  name: string;
+  provider?: string;
+}
+
+export type LLMProviderType = 'openai' | 'anthropic' | 'azure_openai' | 'snowflake_cortex' | 'databricks' | 'openai_compatible';
 
 export interface LLMProviderInfo {
   id: string;
@@ -862,9 +888,9 @@ export interface LLMProviderInfo {
   enabled: boolean;
   isDefault: boolean;
   model?: string;
-  lastTestedAt?: string;
-  lastTestResult?: boolean;
-  lastTestMessage?: string;
+  lastTestedAt?: string | null;
+  lastTestResult?: boolean | null;
+  lastTestMessage?: string | null;
   /** Null when never tested, or last tested before the checks existed (#849). */
   lastTestChecks?: LlmProviderTestChecks | null;
 }
@@ -888,7 +914,11 @@ export interface LlmProviderTestResult {
   success: boolean;
   message: string;
   checks: LlmProviderTestChecks;
+  /** `openai_compatible`: another way of structured output that works, when the configured one does not. */
+  structuredOutputProposal?: LlmStructuredOutputWay;
 }
+
+export type LlmStructuredOutputWay = 'json_schema' | 'tool' | 'json_object';
 
 export interface LLMProviderDetail extends LLMProviderInfo {
   config: Record<string, any>;
@@ -909,6 +939,95 @@ export interface UpdateLlmProviderRequest {
   enabled?: boolean;
   isDefault?: boolean;
   config?: Record<string, any>;
+}
+
+/** Model, effort and temperature of single steps of an answer; a step left out runs like the model itself. */
+export type LlmModelSteps = Partial<Record<DataAgentModelPhase, LlmModelStep>>;
+
+export interface LlmModelStep extends AgentPhaseConfig {
+  /** Azure OpenAI: the model behind the deployment of the step. No screen shows it; a change sends it back. */
+  lookupModel?: string;
+}
+
+/** US dollars for one million tokens. */
+export interface LlmModelPrices {
+  inputPerMTok: number;
+  outputPerMTok: number;
+  cachedInputPerMTok?: number;
+}
+
+/** Who a model is shared with, from its grants only. The default model can be used by everyone whatever this says (#1392). */
+export type LlmModelSharedWith = 'administrators' | 'some' | 'everyone';
+
+/** One registered model of a provider, as administrators see it (#1373). */
+export interface AdminLlmModel {
+  id: string;
+  providerId: string;
+  /** The exact name at the provider; for Azure OpenAI the deployment. */
+  model: string;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  isDefault: boolean;
+  sharedWith: LlmModelSharedWith;
+  steps: LlmModelSteps | null;
+  position: number;
+  contextWindow: number | null;
+  prices: LlmModelPrices | null;
+  lastTestedAt: string | null;
+  lastTestResult: boolean | null;
+  lastTestMessage: string | null;
+  lastTestChecks: LlmProviderTestChecks | null;
+  /** No passed test is newer than the last change of the model, its steps or its provider. */
+  needsTest: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A provider with its models: `GET /api/llm/providers?scope=all`. */
+export interface AdminLlmProvider extends LLMProviderDetail {
+  models: AdminLlmModel[];
+}
+
+export interface CreateLlmModelRequest {
+  model: string;
+  name: string;
+  description?: string;
+  steps?: LlmModelSteps;
+  contextWindow?: number | null;
+  prices?: LlmModelPrices | null;
+  /** From a passed test of the same model and steps. */
+  testToken?: string;
+  /** Tests the model once it is saved. */
+  test?: boolean;
+}
+
+export interface UpdateLlmModelRequest {
+  name?: string;
+  description?: string | null;
+  /** All steps: the stored ones are replaced. */
+  steps?: LlmModelSteps | null;
+  contextWindow?: number | null;
+  prices?: LlmModelPrices | null;
+  enabled?: boolean;
+  /** From a passed test of the model with these steps: the result is stored, without another test. */
+  testToken?: string;
+  test?: boolean;
+}
+
+/** `testToken` comes only with a passed test of a model that is not saved yet. */
+export interface LlmModelTestResult extends LlmProviderTestResult {
+  testToken?: string;
+}
+
+/** Tests an address and key that are not saved. */
+export interface TestLlmProviderConfigRequest {
+  type: LLMProviderType;
+  config: Record<string, unknown>;
+  /** A model to run all three checks with, when the config names none. */
+  model?: string;
+  /** On an edit: a masked value in `config` is the stored one of this provider. */
+  providerId?: string;
 }
 
 // ==========================================
@@ -1317,6 +1436,9 @@ export interface DataChat {
   name: string;
   ontologyId: string;
   llmProvider?: string | null;
+  /** On one chat only: the model of the next question. */
+  model?: { id: string; name: string } | null;
+  modelNotice?: ModelNotice | null;
   webSearchEnabled?: boolean | null;
   ontology?: {
     id: string;
@@ -1515,10 +1637,10 @@ export interface FollowUp {
 /** Data Agent mode of a message: absent on a message means `standard`. */
 export type AgentMode = 'standard' | 'deep_research';
 
-/** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
 /** Whether a person can ask in their chat: `none`, no access to its ontology; `off`, the ontology is switched off for the Data Agent. */
 export type OntologyAccess = 'ok' | 'none' | 'off';
 
+/** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
 export interface DataAgentFeatures {
   webSearch: { enabled: boolean };
   suggestions: { enabled: boolean };
@@ -1795,6 +1917,10 @@ export interface DataChatMessage {
   role: 'user' | 'assistant';
   content: string;
   metadata?: {
+    /** Absent on answers from before models could be chosen. */
+    answerModel?: AnswerModel | null;
+    /** The answer was written by another model than the one asked for. */
+    modelNotice?: ModelNotice | null;
     toolCalls?: Array<{ phase?: string; stepId?: number; name: string; args: Record<string, unknown>; result?: string }>;
     tokensUsed?: { prompt: number; completion: number; total: number };
     datasetsUsed?: string[];
@@ -2138,6 +2264,8 @@ export interface SharedChatMessage {
   status: string;
   createdAt: string;
   metadata?: {
+    /** The display name only. */
+    answerModel?: { name: string } | null;
     plan?: {
       complexity?: string;
       intent?: string;

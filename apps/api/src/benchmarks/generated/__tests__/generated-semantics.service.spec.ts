@@ -38,7 +38,7 @@ function make(row: any, opts: { model?: string; lastRun?: any } = {}) {
   const suites = { isBusy: jest.fn().mockReturnValue(false), assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn(), leftoverGeneration: jest.fn().mockResolvedValue(null) };
   const runner = new JobRunner();
   const semanticModels = { startRun: jest.fn() };
-  const agent = { describeLlm: jest.fn().mockResolvedValue({ provider: 'anthropic', model: opts.model ?? 'claude-sonnet-5-5' }) };
+  const agent = { modelFacts: jest.fn().mockResolvedValue([] as unknown[]), describeLlm: jest.fn().mockResolvedValue({ provider: 'anthropic', model: opts.model ?? 'claude-sonnet-5-5' }) };
   const systemSettings = { getSettings: jest.fn().mockResolvedValue({ agentConfigs: {}, benchmarks: { prices: [] } }) };
   const service = new GeneratedSemanticsService(
     prisma as any,
@@ -51,7 +51,7 @@ function make(row: any, opts: { model?: string; lastRun?: any } = {}) {
     systemSettings as any,
     runner,
   );
-  return { runner, service, prisma, suites, semanticModels };
+  return { runner, service, prisma, suites, semanticModels, agent };
 }
 
 const readyRow = (over: any = {}) => ({
@@ -207,6 +207,11 @@ describe('GeneratedSemanticsService', () => {
 
     const unpriced = await make(readyRow(), { model: 'x', lastRun: { ...lastRun, llmModel: 'no-such-model' } }).service.estimate(KEY);
     expect(unpriced).toMatchObject({ known: false, basis: 'last_generation' });
+
+    const own = make(readyRow(), { model: 'x', lastRun: { ...lastRun, llmModel: 'no-such-model' } });
+    own.agent.modelFacts.mockResolvedValue([{ provider: 'anthropic', model: 'no-such-model', contextWindow: null, prices: { inputPerMTok: 7, outputPerMTok: 0 } }]);
+    expect(await own.service.estimate(KEY)).toMatchObject({ known: true, usd: 7 });
+    expect(own.agent.modelFacts.mock.calls).toEqual([['anthropic']]);
 
     const none = await make(readyRow({ generatedStatus: 'none', generatedRunId: null, generatedSettings: null })).service.estimate(KEY);
     expect(none).toMatchObject({ cached: false, needsGeneration: true, usd: null, known: false, basis: 'none', lastCost: null });

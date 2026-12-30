@@ -176,7 +176,7 @@ describeSourcesPg('Relationships between two PostgreSQL databases (integration, 
       const agent = new AgentService(
         discovery,
         asPrisma(),
-        { getDefaultProvider: async () => 'openai', getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
+        { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
         settings,
         { getSpecText: async () => '' } as any,
       );

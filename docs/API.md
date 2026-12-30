@@ -1083,16 +1083,16 @@ Search the active people and the groups an item can be shared with. Needs **one 
 Who can see what, for administrators. Both routes need `rbac:manage`, so a Contributor or a Viewer gets 403. Design: [Access control](specs/ACCESS-CONTROL.md#13-access-review-api).
 
 #### GET /access/review
-One row per item: ontologies first, then semantic models, then connections, each by name without regard to letter case.
+One row per item: ontologies first, then semantic models, then connections, then LLM models, each by name without regard to letter case. LLM models that are off, or whose provider is off, are listed too: the review shows who was given access, not what is on.
 
 **Query Parameters:**
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `q` | string | - | Text in the name of the item, without regard to letter case (at most 200 characters; empty is the same as none; redacted in request logs) |
-| `type` | enum | - | `ontology`, `semantic_model` or `connection` |
-| `ownerId` | UUID or `none` | - | The items this person owns; `none`: the items without an owner |
+| `type` | enum | - | `ontology`, `semantic_model`, `connection` or `ai_model` |
+| `ownerId` | UUID or `none` | - | The items this person owns; `none`: the items without an owner. LLM models are in neither: nobody owns one |
 | `subjectKind`, `subjectId` | `user` or `group`, UUID | - | Always together. A person: the items they reach as owner, by name, through a group or through everyone, the same as their own lists. A disabled or unknown person reaches nothing, an administrator everything. A group: the items shared with it |
-| `shared` | enum | - | `private` (no grant), `some` (people or groups) or `everyone` |
+| `shared` | enum | - | `private` (no grant), `some` (people or groups) or `everyone`, which also finds the default LLM model |
 | `page` | number | 1 | Page number |
 | `pageSize` | number | 20 | Items per page (max 100) |
 
@@ -1124,7 +1124,9 @@ One row per item: ontologies first, then semantic models, then connections, each
 ```
 
 - `owner` is `null` for an item without an owner. A `displayName` or a subject `name` is the email for a person without a name; `detail` is as in [`GET /access/subjects`](#get-accesssubjects).
+- `owner` is always `null` for an LLM model: administrators manage it.
 - `everyone` is `use`, `edit` or `null`. It is not in `grants` or `grantCount`.
+- **The default LLM model is open to everyone**, also without a grant: `everyone` is `use` and `peopleCount` counts all active people. Its own grants are listed too.
 - `grants` holds the first 5 people and groups, oldest first; `grantCount` counts all. A disabled person with a grant is listed.
 - `peopleCount` counts the active people who reach the item, the owner included, each once. **Administrators are left out, also as owner: they reach everything.** An item of an administrator that is not shared has 0.
 
@@ -1140,7 +1142,7 @@ One row for **each way** each active person got to each item, administrators lef
 | `item_type`, `item_id`, `item` | The item |
 | `owner` | Its owner, empty without one |
 | `person`, `email` | Who reaches it |
-| `access_through` | `owner`, `person` (shared with them by name), `group`, `everyone`, or `administrator` (below) |
+| `access_through` | `owner`, `person` (shared with them by name), `group`, `everyone` (also for the default LLM model), or `administrator` (below) |
 | `group` | The name of the group, for `group` |
 | `level` | `use`, `edit` or `owner` |
 
@@ -1156,17 +1158,20 @@ One row for **each way** each active person got to each item, administrators lef
 
 ### Sharing
 
-Who owns a connection, a semantic model or an ontology, and whom it is shared with. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)), and so do the routes of connections, the catalog and semantic models, the [Data Agent](#data-agent), MCP, [home](#get-homesummary) and [work in progress](#get-jobsmine). A data import is visible to its creator and administrators only.
+Who owns a connection, a semantic model or an ontology, and whom it is shared with; and who can use an LLM model. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)), and so do the routes of connections, the catalog and semantic models, the [Data Agent](#data-agent), MCP, [home](#get-homesummary) and [work in progress](#get-jobsmine). A data import is visible to its creator and administrators only.
 
-The same four routes exist under three prefixes:
+The same four routes exist under the first three prefixes, and three of them, without the owner route, for an LLM model:
 
 | Prefix | Read permission | Write permission |
 |--------|-----------------|------------------|
 | `/connections/:id/access` | `connections:read` | `connections:write` |
 | `/semantic-models/:id/access` | `semantic_models:read` | `semantic_models:write` |
 | `/ontologies/:id/access` | `ontologies:read` | `ontologies:write` |
+| `/llm/models/:id/access` | `llm_providers:write` | `llm_providers:write` |
 
-Your level on an item is `use`, `edit` or `owner`, in that order. `owner` is for its owner and for every administrator; `use` and `edit` come from a grant to you, to a group of yours or to everyone, and the highest wins. A connection is shared with `use` only.
+Your level on an item is `use`, `edit` or `owner`, in that order. `owner` is for its owner and for every administrator; `use` and `edit` come from a grant to you, to a group of yours or to everyone, and the highest wins. A connection and an LLM model are shared with `use` only.
+
+**An LLM model** has no owner: administrators manage it. The default model can be used by everyone, so a grant on it is stored and has no effect while it is the default; choosing another default changes no grant. A model that is off, or whose provider is off, can be shared and is used by nobody.
 
 A route checks, in this order: sign-in (401); the web session, for writes (403 `WEB_SESSION_REQUIRED`); the permission (403); the id (400); your access to the item, where **no access answers 404 with the same body as an unknown id**; your level (403 `ACCESS_LEVEL_REQUIRED` with `details: { required, level }`).
 
@@ -1197,7 +1202,8 @@ Needs the read permission and level `use`. A personal access token is accepted.
 
 With level `use` or `edit` the answer holds `owner`, `myLevel` and `canShare: false` only.
 
-- `owner` is null when the owner was deleted: administrators manage the item.
+- `owner` is null when the owner was deleted, and always for an LLM model: administrators manage the item.
+- `isDefault` is there for an LLM model only: true while it is the default model, which everyone may use whatever the grants say. Read it, with `everyone` and `grants`, before choosing another default: the people who are not in them lose this model.
 - `canShare` is true for level `owner` with the write permission.
 - `everyone` is what everyone who can sign in may do, or null. `everyoneGrantId` is the id to `DELETE` to stop that, or null.
 - `grants` holds people and groups, oldest first. `detail` is the email of a person and the member count of a group; `name` is the email for a person without a name. `grantedBy` is who shared it first, or null.
@@ -1211,7 +1217,7 @@ Share with one subject, or change its level. Needs the write permission, level `
 
 `subject.kind` is `everyone` (no `id`), `user` or `group`; `level` is `use` or `edit`. Unknown keys answer 400. The same level again changes nothing.
 
-**Error Cases:** 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user, has the id); 409 while the semantic model or ontology is being deleted (`SEMANTIC_MODEL_DELETING`, `ONTOLOGY_DELETING`)
+**Error Cases:** 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection or an LLM model), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user, has the id); 409 while the semantic model or ontology is being deleted (`SEMANTIC_MODEL_DELETING`, `ONTOLOGY_DELETING`)
 
 #### DELETE .../access/:grantId
 Remove one grant, that to everyone included (204). Needs the write permission, level `owner` and a web session.
@@ -1219,11 +1225,11 @@ Remove one grant, that to everyone included (204). Needs the write permission, l
 **Error Cases:** 404 `GRANT_NOT_FOUND`; the same 409 while being deleted
 
 #### PUT .../access/owner
-Give the item to another person: `{ "userId": "uuid" }`. **Administrators only** (403 `FORBIDDEN` for anyone else, the owner included), web session only, with the write permission. The new owner must be an active user whose role has the write permission of the item (or is `admin`). A grant the new owner had is removed, the other grants stay, and the previous owner keeps no access of their own. Naming the current owner changes nothing. Answers 200 with the body of `GET`.
+Not for an LLM model. Give the item to another person: `{ "userId": "uuid" }`. **Administrators only** (403 `FORBIDDEN` for anyone else, the owner included), web session only, with the write permission. The new owner must be an active user whose role has the write permission of the item (or is `admin`). A grant the new owner had is removed, the other grants stay, and the previous owner keeps no access of their own. Naming the current owner changes nothing. Answers 200 with the body of `GET`.
 
 **Error Cases:** 422 `OWNER_NOT_ALLOWED`; the same 409 while being deleted
 
-**Audit** (`targetType` `data_connection`, `semantic_model` or `ontology`, `targetId` the item, ids and levels only, in the same transaction; a request that changes nothing records nothing): `access.granted`, `access.changed`, `access.revoked` (`subjectKind`, `subjectId`, `from`, `to`), `access.owner_changed` (`fromUserId`, `toUserId`, `removedLevel`).
+**Audit** (`targetType` `data_connection`, `semantic_model`, `ontology` or `llm_model`, `targetId` the item, ids and levels only, in the same transaction; a request that changes nothing records nothing): `access.granted`, `access.changed`, `access.revoked` (`subjectKind`, `subjectId`, `from`, `to`), `access.owner_changed` (`fromUserId`, `toUserId`, `removedLevel`).
 
 #### `access` in lists and details
 
@@ -1383,6 +1389,7 @@ Remove email from allowlist.
     "useProviderImage": true,
     "customImageUrl": null
   },
+  "defaultModelId": null,
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "version": 1
 }
@@ -1395,7 +1402,7 @@ Remove email from allowlist.
 | `profile.displayName` | string \| null | User's display name override |
 | `profile.useProviderImage` | boolean | Whether to use OAuth provider's profile image |
 | `profile.customImageUrl` | string \| null | Custom profile image URL |
-| `defaultProvider` | string | Optional. Preferred LLM provider |
+| `defaultModelId` | UUID \| null | The model your questions run on when the chat has none yet (#1393). It can be one you can no longer use: questions then run on the default model, the first of them with a notice, until the model is back |
 | `notifications.browser` / `.email` / `.sms` | boolean | Optional. Notification channels |
 | `dataAgent.activityLogOpen` | boolean | Optional. The activity log under the Data Agent's activity line is open (DA5.2, #472). Absent means closed; the web app also keeps a browser copy while settings load |
 | `timeZone` | string | Optional. The person's time zone: an IANA id such as `America/Mexico_City`, or `UTC`. Absent when not chosen. Accepted values: `docs/specs/TIME-ZONES.md`, "The profile time zone" |
@@ -1433,7 +1440,7 @@ Remove email from allowlist.
 }
 ```
 
-**Note:** This replaces the entire settings object: an optional key left out (`notifications`, `dataAgent`, `timeZone`) is removed. Use PATCH for partial updates. An unknown `timeZone` (an offset such as `+02:00`, an abbreviation such as `CST`) is **400**.
+**Note:** This replaces the entire settings object: an optional key left out (`notifications`, `dataAgent`, `timeZone`, `defaultModelId`) is removed. Use PATCH for partial updates. A `defaultModelId` you cannot use is **400** `MODEL_NOT_AVAILABLE`, unless it is the stored one sent back. `defaultProvider`, from before #1393, is accepted for one release and ignored. An unknown `timeZone` (an offset such as `+02:00`, an abbreviation such as `CST`) is **400**.
 
 ---
 
@@ -1444,6 +1451,13 @@ Remove email from allowlist.
 ```json
 {
   "theme": "dark"
+}
+```
+
+or, to choose the model your questions run on (one of [`GET /llm/models`](#llm-models), else **400** `MODEL_NOT_AVAILABLE`; `null` removes the choice, leaving it out keeps it; `defaultProvider` is accepted for one release and ignored):
+```json
+{
+  "defaultModelId": "2f6c0f7e-0c3b-4c55-9b0e-6f1d2a7c9e10"
 }
 ```
 
@@ -2699,10 +2713,13 @@ The LLM providers API allows administrators to configure and manage AI model pro
 - `azure_openai` - Azure OpenAI Service
 - `snowflake_cortex` - Snowflake Cortex (no env var fallback)
 - `databricks` - Databricks Model Serving (no env var fallback)
+- `openai_compatible` - Your own server in the OpenAI API format (no env var fallback; [guide](guides/PRIVATE-MODELS.md))
 
 #### GET /llm/providers
 
-**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider.
+**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `model` (the name at the provider), `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider; others do not. To choose a model, read [`GET /llm/models`](#llm-models).
+
+`?scope=all` (`llm_providers:write`) lists every provider, disabled ones too, as [`GET /llm/providers/:id`](#get-llmprovidersid) returns it, each with its `models` ([shape](#llm-models)). Another value of `scope` is 400.
 
 **Response:**
 ```json
@@ -2726,7 +2743,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### POST /llm/providers
 
-**Requires:** `llm_providers:write` permission (Admin) - Create a new LLM provider configuration. There is at most one provider of each `type`.
+**Requires:** `llm_providers:write` permission (Admin) - Create a new LLM provider configuration. Several providers may have the same `type`; their names are unique (upper and lower case are the same). The provider also gets one [model](#llm-models): the optional `firstModel` `{ model, name, description? }`, else the one its config names, else none. It is on, and the default, only when there was no default yet; otherwise test it and switch it on.
 
 **Request Body (OpenAI):**
 ```json
@@ -2803,6 +2820,22 @@ The LLM providers API allows administrators to configure and manage AI model pro
 }
 ```
 
+**Request Body (OpenAI-compatible server):**
+```json
+{
+  "name": "Own model server",
+  "type": "openai_compatible",
+  "enabled": true,
+  "isDefault": false,
+  "config": {
+    "baseUrl": "https://models.example.internal/v1",
+    "apiKey": "your-server-key",
+    "headers": { "X-Gateway-Key": "your-gateway-key" },
+    "structuredOutput": "json_schema"
+  }
+}
+```
+
 **Config Fields by Provider Type:**
 | Provider | Field | Required | Description |
 |----------|-------|----------|-------------|
@@ -2821,13 +2854,20 @@ The LLM providers API allows administrators to configure and manage AI model pro
 | `databricks` | `host` | Yes | Databricks workspace URL |
 | `databricks` | `token` | Yes | Databricks personal access token |
 | `databricks` | `endpoint` | Yes | Model serving endpoint name |
+| `openai_compatible` | `baseUrl` | Yes | `http` or `https` address without a user name, password, `?` or `#`; a slash at the end is removed; link-local addresses are refused |
+| `openai_compatible` | `apiKey` | No | Sent as `Authorization: Bearer` |
+| `openai_compatible` | `headers` | No | At most 10 names and values; the values are masked like a key |
+| `openai_compatible` | `structuredOutput` | No | `json_schema` (default), `tool` or `json_object` |
+| `openai_compatible` | `sendsReasoningEffort` | No | Whether `reasoning_effort` is sent (default `false`) |
+| `openai_compatible` | `maxTokensField` | No | `max_tokens` (default) or `max_completion_tokens` |
 
 **Response:** `201 Created` — Returns the created provider object (credentials masked).
 
 **Error Cases:**
 - 400 Bad Request - Invalid config for the selected provider type (`details.fields`, such as `config.apiKey`)
 - 403 Forbidden - Insufficient permissions
-- 409 Conflict - A provider of this `type` already exists
+- 409 Conflict `PROVIDER_NAME_TAKEN` - Another provider has this name
+- 409 Conflict `MODEL_NOT_TESTED` - `isDefault: true` while another model is the default: create it without, test a model, then use [`PUT /llm/default-model`](#llm-models)
 
 ---
 
@@ -2895,11 +2935,16 @@ The LLM providers API allows administrators to configure and manage AI model pro
 }
 ```
 
-**Response:** `200 OK` — Returns the updated provider object (credentials masked).
+**Secrets in `config`**, for every type: `config` replaces the stored one, but a secret sent as `********` or left out stays as it is. When the address (`baseUrl`, `endpoint`, `account`, `host`) changes, enter the secrets again, else the answer is 400. For `openai_compatible`, `apiKey: null` removes the key and `headers: {}` the headers.
+
+**Response:** `200 OK` — Returns the updated provider object (credentials masked). After a write the server settles the default, so `isDefault` can differ from what was sent (`docs/specs/LLM-PROVIDERS.md`, "Default provider and default model"). A new `config` makes the models of the provider `needsTest: true`; they go on working. `enabled` does not switch them.
 
 **Error Cases:**
-- 400 Bad Request - Invalid update payload
+- 400 Bad Request - Invalid update payload, a masked secret with no stored value, or another address without the secrets
 - 404 Not Found - Provider not found
+- 409 Conflict `PROVIDER_NAME_TAKEN` - Another provider has this name
+- 409 Conflict `MODEL_IS_DEFAULT` - `enabled: false` or `isDefault: false` on the provider of the default model
+- 409 Conflict `MODEL_NOT_TESTED` - `isDefault: true` without a model that is on and tested
 - 403 Forbidden - Insufficient permissions
 
 ---
@@ -2917,9 +2962,10 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 **Error Cases:**
 - 404 Not Found - Provider not found
+- 409 Conflict `MODEL_IS_DEFAULT` - The provider holds the default model: choose another default first
 - 403 Forbidden - Insufficient permissions
 
-**Note:** Deleting the default provider does not affect active chat sessions that already selected it; new sessions will fall back to the next available provider or environment variable defaults.
+**Note:** The provider's models are deleted with it. A request that names a provider by its type reaches the default provider of that type, else the oldest enabled one, else the environment; one that names a switched-off or deleted provider by its id fails with `PROVIDER_NOT_AVAILABLE` (409).
 
 ---
 
@@ -2952,6 +2998,8 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 `success` and `message` are the result of `connection` alone. Each check has a `status` (`passed`, `failed` or `skipped`) and, except for a plain pass, a `message` of at most 500 characters that never holds a credential. `toolCalling` also passes when the model takes tools only without reasoning; its `message` then says so.
 
+For `openai_compatible`, `structuredOutputProposal` (`json_schema`, `tool` or `json_object`) is there when the configured way to ask for a structured reply failed and another one works. A provider of this type without a model has only its list of models read; the other two checks are `skipped`.
+
 **Side Effects:**
 - Updates `lastTestedAt` timestamp
 - Updates `lastTestResult` (true/false) and `lastTestMessage`, the result of the connection
@@ -2962,6 +3010,119 @@ The LLM providers API allows administrators to configure and manage AI model pro
 - 403 Forbidden - Insufficient permissions
 
 **Use Case:** Verify that a stored provider configuration works after creation or after updating credentials, and that its model can do what the agents need. While `toolCalling` fails, Deep research cannot explore the business concepts with that model.
+
+---
+
+#### POST /llm/providers/test
+
+**Requires:** `llm_providers:write` permission (Admin) - Run the same three checks on settings that are not saved. Nothing is stored. Answers **201**, whether the test succeeds or fails.
+
+**Request Body:**
+```json
+{
+  "type": "openai_compatible",
+  "config": { "baseUrl": "https://models.example.internal/v1", "apiKey": "********" },
+  "model": "my-model",
+  "providerId": "uuid"
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `type` | Yes | Provider type |
+| `config` | Yes | As in a new provider |
+| `model` | No | Exact name of the model to test. Without it: the one of `config`, else the default of the type. For `openai_compatible` without it, only the server's list of models is read (no model is called) and the other two checks are `skipped` |
+| `providerId` | No | The stored provider that is being edited. A secret sent as `********` or left out is then the stored one, as long as the address is the stored one |
+
+**Response:** `201`, as `POST /llm/providers/:id/test`:
+```json
+{
+  "data": {
+    "success": true,
+    "message": "Connection successful",
+    "checks": {
+      "connection": { "status": "passed" },
+      "structuredOutput": {
+        "status": "failed",
+        "message": "HTTP 400. The server did not accept the request. It works with \"tool\": choose that for structured replies."
+      },
+      "toolCalling": { "status": "passed" }
+    },
+    "structuredOutputProposal": "tool"
+  }
+}
+```
+
+**Error Cases:**
+- 400 Bad Request - Invalid config, a masked secret with no stored value, another address without the secrets, or another type than the stored provider's
+- 403 Forbidden - Insufficient permissions
+- 404 Not Found - No provider with this `providerId`
+
+---
+
+#### LLM models
+
+The registered models of the providers and the one default (#1390). Rules: [`docs/specs/LLM-PROVIDERS.md`](specs/LLM-PROVIDERS.md), "Default provider and default model" and "Tested models". Data Agent answers run on them ([DATA_AGENT.md](specs/DATA_AGENT.md)).
+
+| Method | Path | Permission | Answer |
+|---|---|---|---|
+| GET | `/llm/providers/:id/models` | `llm_providers:write` | 200 `{ models: [model] }`, in order |
+| POST | `/llm/providers/:id/models` | `llm_providers:write` | 201, the model. Body `{ model, name, description?, steps?, contextWindow?, prices?, testToken?, test? }` |
+| PATCH | `/llm/providers/:id/models/:modelId` | `llm_providers:write` | 200, the model. Body: any of `name`, `description`, `steps`, `position`, `enabled`, `contextWindow`, `prices`, `testToken`, `test`; `null` clears `description`, `steps`, `contextWindow` and `prices` |
+| DELETE | `/llm/providers/:id/models/:modelId` | `llm_providers:delete` | 204 |
+| POST | `/llm/providers/:id/models/:modelId/test` | `llm_providers:write` | 201 as [the provider test](#post-llmprovidersidtest), whatever the outcome; stored on the model |
+| POST | `/llm/providers/:id/models/test` | `llm_providers:write` | The same for `{ model, steps? }` that is not saved; stores nothing; `testToken` when all three checks passed, else for `openai_compatible` possibly `structuredOutputProposal` |
+| PUT | `/llm/default-model` | `llm_providers:write` | 200, the model. Body `{ modelId }`. Its provider becomes the default provider. No grant changes: the old default stays with administrators and those it is [shared with](#sharing) |
+| GET | `/llm/models` | Any signed-in user | 200 `{ models: [{ id, name, description, provider: { id, name }, isDefault }], available }`: the models that are on, of providers that are on, that you may use: the default one and those [shared](#sharing) with you, a group of yours or everyone; every one for an administrator. Read at each call. `available` is `true` when a question of yours finds something to answer with: a model of the list or, when it is empty, the environment variables or a provider without a registered model. It says nothing of which |
+| GET, PUT, DELETE | `/llm/models/:id/access` | `llm_providers:write` | Who can use a model: [Sharing](#sharing) |
+
+**A model:**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "providerId": "uuid",
+    "model": "model-large",
+    "name": "Large",
+    "description": "For hard questions",
+    "enabled": false,
+    "isDefault": false,
+    "sharedWith": "administrators",
+    "steps": { "router": { "model": "model-small", "reasoningLevel": "low", "temperature": 0 } },
+    "position": 1,
+    "contextWindow": 200000,
+    "prices": { "inputPerMTok": 1.5, "cachedInputPerMTok": 0.15, "outputPerMTok": 6 },
+    "lastTestedAt": null,
+    "lastTestResult": null,
+    "lastTestMessage": null,
+    "lastTestChecks": null,
+    "needsTest": true,
+    "createdAt": "2026-12-29T10:00:00.000Z",
+    "updatedAt": "2026-12-29T10:00:00.000Z"
+  }
+}
+```
+
+- `model` (at most 200 characters) is the exact name at the provider: the deployment for Azure OpenAI, the endpoint for Databricks. It cannot be changed. `name` has at most 100 characters, `description` 200. An unknown field in a body is 400.
+- `sharedWith` is whom the [grants](#sharing) of the model reach: `administrators` (no grant), `some` (people or groups) or `everyone`. It says nothing of the default model, which everyone may use: read `isDefault` for that. `GET .../access` has the names.
+- `steps` has settings per step of the Data Agent (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`, `chart`, `research_scope`, `research_reflect`, `research_investigate`): `model`, `reasoningLevel`, `temperature`, and for Azure OpenAI `lookupModel`. Sent, they replace all stored ones.
+- `needsTest` is false only while the last test passed all three checks on the model, steps and provider configuration as they are now. `lastTestResult` is the connection alone.
+- **The test** runs with the given model and steps, not with the model of the provider: the structured reply with the `router` step, the tool call with `research_scope`.
+- **`testToken`** proves a passed test for 15 minutes when the same provider configuration, model and steps are saved. One that does not fit counts as no test. **`test: true`** runs the test in the request, unless a token fits.
+- **A new model is off**, unless it passed its test and no model is the default yet: then it is on and the default. With `test: true` a model that fails is stored too, off, with the result.
+
+**Error Cases:**
+- 400 Bad Request - Invalid body; `lookupModel` on another type than Azure OpenAI; a test while the configuration of the provider cannot be read
+- 404 Not Found - Unknown provider or model
+- 409 Conflict `MODEL_EXISTS` - The provider has a model with this name at the provider
+- 409 Conflict `MODEL_NOT_TESTED` - Switching on, or making the default, a model with `needsTest: true` (`details.checks` when the test ran in this request; nothing is changed). For the default also when the model or its provider is off
+- 409 Conflict `MODEL_IS_DEFAULT` - Switching off or deleting the default model
+- 409 Conflict `MODEL_USED_BY_STEPS` - Deleting a model that a step of another model uses (`details.models: [{ id, name }]`)
+- 422 Unprocessable Entity `STEP_MODEL_UNKNOWN` - A step names a model that is not registered on this provider (`details.steps: [{ step, model }]`), also in a test, which then calls nothing. A name the model has stored already may stay
+- 429 Too Many Requests `RATE_LIMITED` - Over 10 model tests per person per minute, all four routes that run one together (`details.retryAfterSeconds`); `TOKEN_BUDGET_EXCEEDED` at the daily cap
+- 504 Gateway Timeout `REQUEST_TIMED_OUT` - Longer than 50 seconds
+
+Audited `llm_model.created`, `updated`, `enabled`, `disabled`, `deleted`, `default_changed` and `tested`: ids, field names and outcomes only.
 
 ---
 
@@ -5526,10 +5687,10 @@ The owner of a chat still reads, exports, renames, rates and deletes it. `GET /c
 |---|---|---|---|
 | POST | `/chats` | `data_agent:write` | Create a chat for a ready ontology |
 | GET | `/chats` | `data_agent:read` | Own chats, paginated |
-| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`), `ontologyAccess` (`ok`, `none` or `off`) and `messages`; assistant messages carry `feedback` (not in benchmark chats) |
+| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`), `ontologyAccess` (`ok`, `none` or `off`) and `messages`; assistant messages carry `feedback` (not in benchmark chats). `model`, `modelNotice` and `metadata.answerModel`: [the model of a question](#the-model-of-a-question-1393) |
 | PATCH | `/chats/:id` | `data_agent:write` | Rename |
 | DELETE | `/chats/:id` | `data_agent:delete` | 204 |
-| POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode? }`: `mode` is `standard` (default) or `deep_research` (DA4.15) |
+| POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode?, modelId? }`: `mode` is `standard` (default) or `deep_research` (DA4.15); `modelId`: [the model of a question](#the-model-of-a-question-1393), 403 `MODEL_NOT_AVAILABLE` |
 | POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below); a `deep_research` message runs the research graph. 409 `ANSWER_IN_PROGRESS` when the message is claimed or has ended |
 | POST | `/chats/:chatId/messages/:messageId/stop` | `data_agent:write` | Chat owner: stop an answer that is being written; it ends `cancelled` (below) |
 | POST | `/chats/:chatId/messages/:messageId/answer-now` | `data_agent:write` | Chat owner: stop a running Deep research answer and write the report from what it found (below) |
@@ -5566,6 +5727,15 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 ```
 
 `lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`, `stopped`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
+
+#### The model of a question (#1393)
+
+Rules and order: [`docs/specs/LLM-PROVIDERS.md`](specs/LLM-PROVIDERS.md#which-model-a-question-runs-on-1393).
+
+- **`POST /data-agent/chats/:id/messages`** takes `modelId` (UUID), one of [`GET /llm/models`](#llm-models). Without it the question runs on the model of the chat's last question, else your `defaultModelId`, else the platform's default. **403** `MODEL_NOT_AVAILABLE` when you cannot use the model, or it does not exist (the answer is the same); nothing is stored. The checks run in this order: chat (404), ontology access (403 `ONTOLOGY_ACCESS_REMOVED`), ontology switched off (409), model (403).
+- **`GET /data-agent/chats/:id`** has `model` (`{ id, name }`, or `null` when no registered model would answer): what the next question runs on when it names none. With `modelNotice` (`{ "code": "model_unavailable", "from": "...", "to": "..." }`, display names) when the model it would have been is no longer there for you. Reading it changes nothing.
+- **Assistant messages** have `metadata.answerModel` (`{ id, name, provider }`, the display names of then; absent on older answers), and `metadata.modelNotice` when that answer ran on another model than the one lost, also one lost between the question and the start of its answer. A lost default of yours is reported by one question; later ones skip it without a notice, and it counts again when the model is back.
+- The stream route takes no model. `POST /data-agent/chats` and `PATCH /data-agent/chats/:id` accept `llmProvider` for one release and ignore it; chats from before still return it.
 
 #### Activity events and the model call time limit (DA5.1)
 
@@ -5757,7 +5927,7 @@ Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `r
 |---|---|
 | `verified` | `yes`: `verified` of the item is not null. `no`: the outcome is `answer` and `verified` is null. An item of another outcome (`clarification`, `cannot_answer`, `error`, `stopped`) with `verified` null matches neither |
 | `savable` | `yes`: the answer can be saved as a verified query: its status is `complete`, it is not a Deep research report, its verification did not fail, it read one connection and it ran a query. `no`: the outcome is `answer` and it cannot be saved. It is the rule of `canSaveVerified` of [one answer](#one-answer); an item of another outcome never matches `no` |
-| `model` | the `model` of the answer, matched exactly (the default model of the run, not the other models in `models`). Letters, digits and `. _ : / @ + -`, no spaces, at most 200 characters |
+| `model` | the `modelName` or the `model` of the answer, matched exactly (not the other models in `models`). At most 200 characters. Audited as `display_name` when it has a space or another character that names at a provider do not have |
 
 There is no free-text search.
 
@@ -5771,7 +5941,8 @@ There is no free-text search.
 | `mode`, `outcome`, `status`, `tier` | as in the diagnostics list |
 | `durationMs`, `llmCalls` | the stored duration and model call count; null when not recorded |
 | `tokens` | `{ prompt, completion, total }`; null when none was recorded (absent, or a total of 0) |
-| `provider`, `model` | from the run record of the answer; `model` is the default model of the run; null when not recorded |
+| `provider`, `model` | from the run record of the answer; `model` is the name at the provider of the run's default model; null when not recorded |
+| `modelName` | the display name, at that time, of the model that answered (#1393); null when not recorded |
 | `models` | every model of the run, sorted; `[]` when none was recorded |
 | `rating` | `down` when any feedback is down, else `up` when any is up, else null |
 | `reason` | the reason code of the newest `down` feedback, or null |
@@ -5857,7 +6028,7 @@ To get the rest of a truncated file, narrow `from` and `to`. The ids are selecte
 | `asked_by` | the display name of the chat's owner, else the user id; never an email |
 | `question`, `follow_up`, `mode`, `outcome` | as in the list; `follow_up` is true or false |
 | `rating`, `reason`, `review_requested`, `verified` | as in the list |
-| `provider`, `model` | as in the list |
+| `provider`, `modelName`, `model` | as in the list |
 | `tokens_prompt`, `tokens_completion`, `tokens_total` | `tokens` of the list |
 | `duration_seconds` | `durationMs` divided by 1000 |
 | `model_calls` | `llmCalls` of the list |
@@ -5900,7 +6071,7 @@ The file of every ontology adds `ontology_id` and `ontology` (its name) at the e
 | `weekly` | `{ weekStart, helpful, notRight }`: ISO weeks, starting on Monday in `timeZone`; `weekStart` is that Monday as a calendar day of the zone (`YYYY-MM-DD`). Oldest first, by the time of the answer, not of the rating. A week with no rating has zeros. With `truncated`, the weeks start at the oldest answer read; before the start of the history only the weeks with kept rated answers are listed; for a period over 1,040 weeks, only the weeks from the first to the last rated answer are listed |
 | `reasons` | `{ reason, count }`: all five reason codes, most first. An answer has the reason of its most recently changed `down` |
 | `datasets` | `{ dataset, answers, rated, helpful, verifiedQueries }`: an answer counts under **each** dataset in its evidence, so the rows can add up to more than `totals.answers`. `verifiedQueries` is worked out on the server by tokenising the stored SQL of the active verified queries, which is sent nowhere; null when the semantic model lacks the dataset or cannot be read |
-| `models` | `{ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer }`, by provider and default model. Answers with no recorded model form one row with `provider` and `model` null |
+| `models` | `{ provider, model, modelName, answers, rated, helpful, medianDurationMs, tokensPerAnswer }`, by provider and default model. `modelName` is the display name of the [registered model](specs/LLM-PROVIDERS.md); null when these answers recorded none, or more than one (the model was renamed, or two registered models have the same name at the provider). Answers with no recorded model form one row with `provider` and `model` null |
 | `cannotAnswer` | `{ topic, kind, questions, people }` for answers with outcome `cannot_answer`. `kind: concept`: a missing concept name (matched without case; names over 80 characters are dropped), one row per name. Else `kind: reason`: `no_join_path`, `no_datasets`, `join_check_failed`, another known code, or `other`, never the stored sentence. `people` is the number of distinct chat owners |
 
 #### Question usage (QU.5)
@@ -6203,7 +6374,7 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
 | 429 `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Checked once: an answer that started always finishes | ends `failed` with `metadata.error` `budget_exceeded` |
 
-**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), or `budget_exceeded` (the daily token cap), or `ontology_access_removed` (no access to the ontology any more). The open stream sends `message_error`.
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), `budget_exceeded` (the daily token cap), `ontology_access_removed` (no access to the ontology any more), or `provider_not_available` (the chat names a provider that is off or has no model that is on). The open stream sends `message_error`.
 
 **Answer events (DA2.10):**
 
@@ -6370,9 +6541,9 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 **Traces:** each entry of a message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`, built from an explicit allowlist. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned. The shared page lists the steps without a detail view.
 
-**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `businessOnly`, `partialGaps`, `dataGaps` (only of a refusal: an ordinary answer is shared as before), `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
+**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `businessOnly`, `partialGaps`, `dataGaps` (only of a refusal: an ordinary answer is shared as before), `answerModel` (`{ name }` only: the display name of the model that answered), `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
 
-**Stripped metadata fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`. For an answer across connections (#649), the `stepResults` of part steps are removed: only the joined result is shared (the SQL of the part queries stays in `executedQueries`).
+**Stripped metadata fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`, `modelNotice`. For an answer across connections (#649), the `stepResults` of part steps are removed: only the joined result is shared (the SQL of the part queries stays in `executedQueries`).
 
 **Error Cases:**
 - 404 Not Found - Share token does not exist
@@ -6707,16 +6878,16 @@ One run, same shape (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404 no
 
 #### Answer benchmarks
 
-A benchmark runs every selected question through the product Data Agent once per arm and trial (spec §8), one trial at a time in the background, and grades each trial (`pass`, `fail`, `error`, `skipped`). Shares are fractions between 0 and 1; a Wilson 95% interval is `[low, high]` in the list and `{ low, high }` in the scorecard; money is USD; times are ISO 8601. `costKnown: false` (or `cost.atLeast: true`) means a model had no price, so the figure is a lower bound. No MCP tool reaches any of these routes (`apps/api/test/architecture/mcp-no-benchmarks.spec.ts`).
+A benchmark runs every selected question through the product Data Agent once per arm and trial (spec §8), one trial at a time in the background, and grades each trial (`pass`, `fail`, `error`, `skipped`). Shares are fractions between 0 and 1; a Wilson 95% interval is `[low, high]` in the list and `{ low, high }` in the scorecard; money is USD; times are ISO 8601. `costKnown: false` (or `cost.atLeast: true`) means a model had no price: the figure is a lower bound, or `null` when no price at all was known, never 0. No MCP tool reaches any of these routes (`apps/api/test/architecture/mcp-no-benchmarks.spec.ts`).
 
 ##### POST /benchmarks/estimate
 Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; **200**; no model is called). Body: the start body below; `name` is optional.
 
 - `trials` = questions (follow-up parents included) × arms × `trialsPerQuestion` (default `benchmarks.defaultTrials`).
 - **Basis**: the median (low end) and 90th percentile (high end) per trial of prompt tokens, completion tokens, model calls and duration of the last `completed` benchmark on the suite (a schema-only arm uses that benchmark's schema-only trials when it had some). With none, the pack defaults (the fixture's reference run). `basis.source` is `last_benchmark` or `pack_defaults`, with `description` in words.
-- **Spend**: per arm, the tokens priced with the price table and `benchmarks.prices` for the arm's provider and model (the arm's model, else `agentConfigs.dataAgent.<provider>.model`, else the provider's model), split evenly over the model calls.
+- **Spend**: per arm, the tokens priced with `benchmarks.prices`, else the prices stated on the provider's registered model of that name, else the price table, for the arm's provider and model (the registered model of `modelId`; else the arm's model, else `agentConfigs.dataAgent.<provider>.model`, else the provider's model), split evenly over the model calls. The whole `spendUsd` object is `null` for an arm without a price (`priced: false`), and for the total when no arm has one; with a price for a part of the arms the total is a lower bound (`costKnown: false`). `mayExceedBudget` is `null` when the known part stays within the budget and another part is unknown.
 - **Time**: trials × median (low) and × p90 (high) duration.
-- **Generation** (BM.19): `null` unless an arm has `semantics: "generated"`. Then the generated-semantics estimate of the suite (`GET /benchmarks/suites/:key/generated`): `cached: true` and `usd: 0` when a current variant exists; else the cost of the last generation priced with `benchmarks.prices` (`basis: "last_generation"`), or `usd: null`, `known: false` when the suite was never generated (`basis: "none"`), which is also the case after the variant was removed, since its run is deleted with it, unless another run on the suite's connection recorded its tokens. `arms` lists the refs that use it. It is **not** part of `spendUsd` nor of `mayExceedBudget`: the variant is generated before the start with `POST /benchmarks/suites/:key/generated`.
+- **Generation** (BM.19): `null` unless an arm has `semantics: "generated"`. Then the generated-semantics estimate of the suite (`GET /benchmarks/suites/:key/generated`): `cached: true` and `usd: 0` when a current variant exists; else the cost of the last generation priced the same way (`basis: "last_generation"`), or `usd: null`, `known: false` when the suite was never generated (`basis: "none"`), which is also the case after the variant was removed, since its run is deleted with it, unless another run on the suite's connection recorded its tokens. `arms` lists the refs that use it. It is **not** part of `spendUsd` nor of `mayExceedBudget`: the variant is generated before the start with `POST /benchmarks/suites/:key/generated`.
 
 **Response (200):**
 ```json
@@ -6730,7 +6901,7 @@ Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; 
     "durationSeconds": { "low": 26139, "high": 38112 },
     "budgetUsd": 50,
     "mayExceedBudget": true,
-    "perArm": [{ "ref": "arm-1", "label": "openai · gpt-5.5", "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "semantics": "gold", "trials": 249, "spendUsd": { "low": 20.6, "high": 31.9 }, "priced": true }],
+    "perArm": [{ "ref": "arm-1", "label": "openai · gpt-5.5", "provider": "openai", "model": "gpt-5.5", "modelId": null, "modelName": null, "mode": "ontology", "semantics": "gold", "trials": 249, "spendUsd": { "low": 20.6, "high": 31.9 }, "priced": true }],
     "basis": { "source": "pack_defaults", "benchmarkId": null, "benchmarkName": null, "completedAt": null, "description": "...", "profile": { "median": { "promptTokens": 13610, "completionTokens": 4835, "llmCalls": 7, "durationMs": 52488 }, "p90": { "...": 0 }, "sampleTrials": 0 }, "schemaOnlyProfile": null },
     "generation": null
   }
@@ -6742,7 +6913,7 @@ With a generated arm, `generation` is for example:
 { "cached": false, "needsGeneration": true, "usd": 0.84, "known": true, "basis": "last_generation", "lastCost": { "usd": 0.84, "known": true }, "arms": ["arm-2"] }
 ```
 
-**Error Cases:** 400 invalid body (including a `schema_only` arm with `semantics: "generated"`), unknown question id or category (`INVALID_BENCHMARK`); 403 (an ontology suite also needs `ontologies:read`); 404 unknown suite or ontology.
+**Error Cases:** 400 invalid body (including a `schema_only` arm with `semantics: "generated"`), unknown question id or category (`INVALID_BENCHMARK`), `MODEL_NOT_FOUND` or `PROVIDER_NOT_CONFIGURED` for the `modelId` of an arm; 403 (an ontology suite also needs `ontologies:read`); 404 unknown suite or ontology.
 
 ##### GET /benchmarks?page=&pageSize=
 Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ items, total, page, pageSize, totalPages }`. Each item:
@@ -6751,7 +6922,7 @@ Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ i
 {
   "id": "…", "name": "Nightly", "status": "completed",
   "suiteKey": "knecta-fixture", "suiteVersion": "2", "semanticsState": "factory",
-  "arms": [{ "ref": "arm-1", "label": "GPT", "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "semantics": "gold" }],
+  "arms": [{ "ref": "arm-1", "label": "GPT", "provider": "openai", "model": "gpt-5.5", "modelId": null, "modelName": null, "mode": "ontology", "semantics": "gold" }],
   "progress": { "total": 166, "done": 166, "byVerdict": { "pass": 140, "fail": 20, "error": 2, "skipped": 4 } },
   "budgetUsd": 20, "spentUsd": 12.4, "costKnown": true,
   "topArm": { "ref": "arm-1", "label": "GPT", "accuracy": 0.875, "interval": [0.81, 0.92], "provisional": false },
@@ -6760,7 +6931,7 @@ Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ i
   "startedAt": "…", "completedAt": "…", "createdAt": "…"
 }
 ```
-`semanticsState` is `factory`, `modified` or `generated` (every ontology arm used the generated variant). `arms[].semantics` is `gold` or `generated` for an ontology arm and `null` for `schema_only`. `arms[].agentMode` is present (`deep_research`) only for a Deep research arm. `arms[].model` is the arm's model, else the provider model of the settings snapshot, else `null`. `topArm` is the first arm in ranking order once a trial is judged (live while running); `ontologyLift` is `null` until a schema-only arm and its ontology twin are measured.
+`semanticsState` is `factory`, `modified` or `generated` (every ontology arm used the generated variant). `arms[].semantics` is `gold` or `generated` for an ontology arm and `null` for `schema_only`. `arms[].agentMode` is present (`deep_research`) only for a Deep research arm. `arms[].model` is the arm's model, else the provider model of the settings snapshot, else `null`. `arms[].modelId` and `arms[].modelName` are the registered model of the arm and its display name when the benchmark started, `null` for an arm that names a provider; `provider` and `model` are then its provider's type and its name there. `spentUsd` is `null` when nothing of the spend is known. `topArm` is the first arm in ranking order once a trial is judged (live while running); `ontologyLift` is `null` until a schema-only arm and its ontology twin are measured.
 
 ##### POST /benchmarks
 Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
@@ -6772,22 +6943,23 @@ Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
   "categories": ["join_2"],
   "arms": [
     { "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "label": "GPT" },
-    { "providerId": "<llm_providers id>", "model": "claude-sonnet-4-5", "mode": "schema_only" }
+    { "providerId": "<llm_providers id>", "model": "claude-sonnet-4-5", "mode": "schema_only" },
+    { "modelId": "<registered model id>", "mode": "ontology" }
   ],
   "trialsPerQuestion": 3,
   "budgetUsd": 20,
   "trialTimeoutSeconds": 180
 }
 ```
-A suite with several connections (`knecta-two-sources`) takes only `mode: "ontology"` arms with gold semantics; a `schema_only` or `generated` arm is 400 `INVALID_BENCHMARK`. `suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `agentMode` (DA4.15, ontology arms only): `standard` (default) or `deep_research`, which answers each trial in Deep research mode and is graded on the report's primary finding (spec §8.2); a `schema_only` arm with `deep_research` is 400. A research trial takes minutes: raise `trialTimeoutSeconds` for it. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
+A suite with several connections (`knecta-two-sources`) takes only `mode: "ontology"` arms with gold semantics; a `schema_only` or `generated` arm is 400 `INVALID_BENCHMARK`. `suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names either `modelId`, a [registered model](specs/LLM-PROVIDERS.md), or `provider` (type or name) or `providerId`, with an optional `model`; both forms in one arm are 400. The registered model may be off, its provider may not. The benchmark runs on it as it was at the start: settings per step, structured output, prices ([spec §8.1](specs/BENCHMARKS.md#arms-on-a-registered-model-1395)). `label` defaults to the model's display name, or `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `agentMode` (DA4.15, ontology arms only): `standard` (default) or `deep_research`, which answers each trial in Deep research mode and is graded on the report's primary finding (spec §8.2); a `schema_only` arm with `deep_research` is 400. A research trial takes minutes: raise `trialTimeoutSeconds` for it. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
 
-**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
+**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite), `MODEL_NOT_FOUND` (no registered model has the `modelId`) or `PROVIDER_NOT_CONFIGURED` (the provider of an arm is off or not configured); 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
 
 ##### GET /benchmarks/:id
 The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{ questionIds }`; `null` for the whole suite), `errorMessage`, `cancelledAt`, `trialTimeoutSeconds`, `orderSeed`, `hints` (a public pack's hints setting as the config records it, else `null`), `commit`, `semanticsFingerprint`, `baselineId`, `userId`, `settingsSnapshot` and `updatedAt` (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404.
 
 ##### GET /benchmarks/:id/trials
-Trials in run order (`benchmarks:read`; `pageSize` 1-200, default 50): `{ items, total, page, pageSize, totalPages }`. Filters: `status` (`pending`, `running`, `completed`, `skipped`), `verdict` (`pass`, `fail`, `error`, `skipped`), `arm` (arm ref), `category`, `question` (question id). An item holds ids, arm, trial index, slot, status, verdict, `failureReason`, expected and actual outcome, `durationMs`, `llmCalls`, `costUsd`, `costKnown` and times; no SQL and no result. **Error Cases:** 400 invalid filter; 404.
+Trials in run order (`benchmarks:read`; `pageSize` 1-200, default 50): `{ items, total, page, pageSize, totalPages }`. Filters: `status` (`pending`, `running`, `completed`, `skipped`), `verdict` (`pass`, `fail`, `error`, `skipped`), `arm` (arm ref), `category`, `question` (question id). An item holds ids, arm, trial index, slot, status, verdict, `failureReason`, expected and actual outcome, `durationMs`, `llmCalls`, `costUsd` (`null` when no price was known), `costKnown` and times; no SQL and no result. **Error Cases:** 400 invalid filter; 404.
 
 ##### GET /benchmarks/:id/trials/:trialId
 One trial (`benchmarks:read`): the list fields plus `checks` (`[{ name, pass, detail }]`), `finalSql` (it can hold warehouse literals), `resultSummary` (`expectedRowCount`, `actualRowCount`, `mismatchKind`: never a result row), `metrics` (spec §8.3), `question` (`text`, `referenceSql`, `expect`, `followUpOf`, `orderMatters`), `siblings` (the same question across arms and attempts: ids and verdicts), `grounding` and `traceAvailable`. `grounding` (BM.27) is `{ datasets: [{ name, needed }], neededKnown, joinPath: [{ from, to, relationship }] | null } | null`: the context pack's datasets with the ones the reference SQL reads marked `needed` (`neededKnown` is `false` when there is no reference SQL, as on an ontology suite), and the join path the resolver returned (`from` the many side; `[]` when every step reads one dataset, `null` when no join plan was recorded). It is read from the trial's stored message metadata only (no LLM call, no warehouse query), holds names only (never a value), and is `null` when nothing was recorded, the trial has no message, or the arm is schema-only (spec §11.5). On an ontology suite `question` is `null` (the text and SQL stay on the ontology's Verified queries tab); a reference SQL that failed is verdict `error`, `failureReason` `reference_error`, with the dry-run or (redacted) execution error in the `reference` check. `trace` (`{ chatId, messageId }`, the full LLM trace) is returned only when the caller also has `data_agent:read`, because prompts can hold value-index values; otherwise it is `null`. **Error Cases:** 404 unknown benchmark, or a trial of another benchmark.
@@ -7010,7 +7182,7 @@ Each kind is returned only to a caller holding its permission. That is the permi
 
 | kind | severity | When | Permission |
 |------|----------|------|------------|
-| `no_llm_provider` | `error` | No enabled LLM provider | `llm_providers:write` |
+| `no_llm_provider` | `error` | Nothing would answer a question: `available` of [`GET /llm/models`](#llm-models) is false | `llm_providers:write` |
 | `semantic_model_run_failed` | `error` | The latest run of a semantic model is `failed`, and it started within the last 7 days | `semantic_models:generate` |
 | `ontology_failed` | `error` | An ontology has status `failed` | `ontologies:write` |
 | `ontology_needs_treatment` | `error` | The latest completed [check-up](#ontology-doctor) of a ready ontology has the verdict `needs_treatment`, acknowledged findings left out. Not while `ontologyDoctor.enabled` is off | `ontologies:read` |
@@ -7135,7 +7307,7 @@ Tokens people used and their daily caps. Tokens only, never an amount of money. 
 - `POST /semantic-models/:id/elements/:elementId/suggestions`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/dataset-queries/draft`, `POST /semantic-models/:id/domains/suggest`
 - `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `PUT /ontologies/:id/semantic-model`, `POST /ontologies/:id/business/domains/suggest`
 - `POST /sample-data/install`, when it has something to embed
-- `POST /llm/providers/:id/test`
+- `POST /llm/providers/:id/test`, `POST /llm/providers/test` when it calls a model, `POST /llm/providers/:id/models/:modelId/test`, `POST /llm/providers/:id/models/test`, and `POST` or `PATCH` of a model with `test: true`
 - `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
 
 The MCP tool `ask_question` fails with `budget_exceeded` ([MCP.md](specs/MCP.md)).
@@ -7208,9 +7380,9 @@ The usage of everyone, or of one person with `userId`. **Permission:** `ai_usage
       { "feature": "data_agent", "calls": 2, "totalTokens": 42740, "countsTowardCap": true }
     ],
     "byModel": [
-      { "provider": "anthropic", "model": "claude-sonnet-4-5", "kind": "chat", "calls": 1, "totalTokens": 52500 },
-      { "provider": "openai", "model": "gpt-5-mini", "kind": "chat", "calls": 1, "totalTokens": 42700 },
-      { "provider": "openai", "model": "text-embedding-3-small", "kind": "embedding", "calls": 1, "totalTokens": 40 }
+      { "provider": "anthropic", "model": "claude-sonnet-4-5", "displayName": "Careful", "providerName": "Anthropic", "kind": "chat", "calls": 1, "totalTokens": 52500 },
+      { "provider": "openai", "model": "gpt-5-mini", "displayName": null, "providerName": null, "kind": "chat", "calls": 1, "totalTokens": 42700 },
+      { "provider": "openai", "model": "text-embedding-3-small", "displayName": null, "providerName": null, "kind": "embedding", "calls": 1, "totalTokens": 40 }
     ],
     "activeUsers": 1,
     "totalUsers": 2,
@@ -7234,6 +7406,7 @@ The usage of everyone, or of one person with `userId`. **Permission:** `ai_usage
 | `previousTotalTokens` | The period of the same length right before `from`, with the same filters |
 | `byDay` | Every day of the period, days without usage included |
 | `byFeature`, `byModel` | Most tokens first. `countsTowardCap` is false for benchmarks and for calls of no known feature |
+| `byModel[].displayName`, `providerName` | The registered model of today with this provider type and name, and its provider's name. `null` when none, or more than one, matches, and for embeddings |
 | `activeUsers` | People with at least one call that matches the filters |
 | `totalUsers` | Active accounts |
 | `capsToday` | People at their cap, and past the warning level, today. No filter narrows it |
@@ -7622,6 +7795,9 @@ The common codes; routes with their own codes list them in their sections.
 | `DOMAIN_EXISTS` | 409 | `POST domains` with the name of a domain; `details.domain` |
 | `DOMAIN_DESCRIPTION_TOO_LONG` | 422 | A domain description is over 1,000 characters |
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
+| `PROVIDER_NAME_TAKEN` | 409 | Another LLM provider has this name (create, update) |
+| `PROVIDER_NOT_AVAILABLE` | 409 | The LLM provider named by its id is switched off or was deleted |
+| `MODEL_NOT_AVAILABLE` | 403, 400 | A question names a model you cannot use, or that does not exist (403); the same for `defaultModelId` of your settings (400) |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user, or more than 60 searches of `GET /access/subjects`; `details.retryAfterSeconds` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |

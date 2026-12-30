@@ -2,7 +2,7 @@ import { createReadContextNode } from '../nodes/read-context';
 import { NO_PROGRESS } from '../run-progress';
 import { ConfigService } from '@nestjs/config';
 import { LlmService } from '../../../llm/llm.service';
-import { LlmProviderService } from '../../../llm/llm-provider.service';
+import type { RegisteredModelFacts } from '../../../llm/registered-model-facts';
 import { AgentService } from '../agent.service';
 import { buildAgentGraph } from '../graph';
 import { SemanticModelTracer } from '../utils/semantic-model-tracer';
@@ -19,6 +19,8 @@ jest.mock('../graph', () => ({
  */
 describe('AgentService LLM settings (SMQ.3)', () => {
   let settings: any;
+  let facts: RegisteredModelFacts[];
+  let providerService: any;
   let llmService: LlmService;
   let service: AgentService;
   const prisma = {
@@ -29,15 +31,17 @@ describe('AgentService LLM settings (SMQ.3)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     settings = { agentConfigs: {} };
+    facts = [];
     const configService = { get: jest.fn().mockReturnValue(undefined) } as unknown as ConfigService;
-    const providerService = {
+    providerService = {
       getDecryptedConfig: jest.fn(async (type: string) =>
         type === 'openai' ? { apiKey: 'sk-test', model: 'gpt-5.2' } : null,
       ),
       // The default provider: no provider is passed by either caller
       getDefaultProviderType: jest.fn().mockResolvedValue('openai'),
       getEnabledProviders: jest.fn().mockResolvedValue([]),
-    } as unknown as LlmProviderService;
+      getModelFacts: jest.fn(async () => facts),
+    };
     llmService = new LlmService(configService, providerService);
     service = new AgentService(
       {} as any,
@@ -117,6 +121,40 @@ describe('AgentService LLM settings (SMQ.3)', () => {
       code: 'CONTEXT_EXCEEDS_MODEL_WINDOW',
       details: { generalTokens: 150_000, budgetTokens: 64_000, window: 128_000 },
     });
+  });
+
+  it('a stated context window wins over the built-in one, for its model only (#1390)', async () => {
+    const context = 'x'.repeat(600_000);
+    /** What the run knows of its windows, and why `read_context` refuses the context. */
+    const run = async () => {
+      (buildAgentGraph as jest.Mock).mockClear();
+      const { initialState } = await service.createAgentGraph(SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context);
+      const generation = (buildAgentGraph as jest.Mock).mock.calls[0][6];
+      const refusal = await createReadContextNode(NO_PROGRESS, 'run-1', generation)(initialState as any).then(() => null, (error) => error.details);
+      return { windows: generation.windows, refusal };
+    };
+    facts = [{ provider: 'openai', model: 'another', contextWindow: 1000, prices: null }];
+    expect(await run()).toMatchObject({ windows: { describe: { windowTokens: 400_000 } }, refusal: null });
+    facts = [{ provider: 'openai', model: 'gpt-5.2', contextWindow: 100_000, prices: null }];
+    const { windows, refusal } = await run();
+    for (const phase of ['describe', 'relationships', 'verifier', 'metrics', 'repair', 'domains']) {
+      expect(windows[phase]).toMatchObject({ model: 'gpt-5.2', windowTokens: 100_000, outputTokens: 16_000 });
+    }
+    expect(refusal).toEqual({ generalTokens: 150_000, budgetTokens: 40_000, window: 100_000 });
+  });
+
+  it('asks each model for a quarter of its stated window at most, and keeps that much for the answer (#1455)', async () => {
+    settings.agentConfigs = { semanticModel: { openai: { phases: { verifier: { model: 'gpt-5.5' } } } } };
+    facts = [
+      { provider: 'openai', model: 'gpt-5.2', contextWindow: 16_384, prices: null },
+      { provider: 'openai', model: 'gpt-5.5', contextWindow: 200_000, prices: null },
+    ];
+    await create();
+    const { windows } = (buildAgentGraph as jest.Mock).mock.calls[0][6];
+    for (const [phase, limit] of [['describe', 4_096], ['metrics', 4_096], ['verifier', 16_000]] as const) {
+      expect(modelsPassed()[phase].invocationParams({}).max_completion_tokens).toBe(limit);
+      expect(windows[phase].outputTokens).toBe(limit);
+    }
   });
 
   it('ignores the Data Agent settings', async () => {

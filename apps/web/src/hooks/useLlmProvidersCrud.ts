@@ -1,14 +1,23 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  getLlmProviders,
-  getLlmProviderById,
+  getAdminLlmProviders,
+  createLlmModel,
+  updateLlmModel,
+  deleteLlmModel,
+  testLlmModel,
+  setDefaultLlmModel,
   createLlmProvider,
   updateLlmProvider,
   deleteLlmProvider,
   testLlmProvider,
 } from '../services/api';
 import type {
-  LLMProviderInfo,
+  AdminLlmProvider,
+  AdminLlmModel,
+  CreateLlmModelRequest,
+  UpdateLlmModelRequest,
+  LlmModelSharedWith,
+  LlmModelTestResult,
   LLMProviderDetail,
   CreateLlmProviderRequest,
   UpdateLlmProviderRequest,
@@ -16,19 +25,27 @@ import type {
 } from '../types';
 
 interface UseLlmProvidersCrudReturn {
-  providers: LLMProviderInfo[];
+  providers: AdminLlmProvider[];
   isLoading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  getProvider: (id: string) => Promise<LLMProviderDetail>;
   addProvider: (data: CreateLlmProviderRequest) => Promise<LLMProviderDetail>;
   editProvider: (id: string, data: UpdateLlmProviderRequest) => Promise<LLMProviderDetail>;
   removeProvider: (id: string) => Promise<void>;
   testProviderConnection: (id: string) => Promise<LlmProviderTestResult>;
+  addModel: (providerId: string, data: CreateLlmModelRequest) => Promise<AdminLlmModel>;
+  editModel: (providerId: string, modelId: string, data: UpdateLlmModelRequest) => Promise<AdminLlmModel>;
+  removeModel: (providerId: string, modelId: string) => Promise<void>;
+  /** Tests a saved model; the result is stored. */
+  testModel: (providerId: string, modelId: string) => Promise<LlmModelTestResult>;
+  makeDefault: (modelId: string) => Promise<AdminLlmModel>;
+  /** Shows whom a model is shared with after the Share dialog saved it; asks the server nothing. */
+  showSharedWith: (modelId: string, sharedWith: LlmModelSharedWith) => void;
 }
 
+/** Every provider with its models, and the changes an administrator makes to them. */
 export function useLlmProvidersCrud(): UseLlmProvidersCrudReturn {
-  const [providers, setProviders] = useState<LLMProviderInfo[]>([]);
+  const [providers, setProviders] = useState<AdminLlmProvider[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,7 +53,7 @@ export function useLlmProvidersCrud(): UseLlmProvidersCrudReturn {
     try {
       setIsLoading(true);
       setError(null);
-      const { providers: data } = await getLlmProviders();
+      const { providers: data } = await getAdminLlmProviders();
       setProviders(data);
     } catch (err: any) {
       setError(err.message || 'Failed to load providers');
@@ -84,15 +101,31 @@ export function useLlmProvidersCrud(): UseLlmProvidersCrudReturn {
     [refresh],
   );
 
+  /** Runs a change of a model, then reads the list again: a change can move the default or a test result of another row. */
+  const thenRefresh = useCallback(
+    async <T,>(change: Promise<T>): Promise<T> => {
+      const result = await change;
+      await refresh();
+      return result;
+    },
+    [refresh],
+  );
+
   return {
     providers,
     isLoading,
     error,
     refresh,
-    getProvider: getLlmProviderById,
     addProvider,
     editProvider,
     removeProvider,
     testProviderConnection,
+    addModel: (providerId, data) => thenRefresh(createLlmModel(providerId, data)),
+    editModel: (providerId, modelId, data) => thenRefresh(updateLlmModel(providerId, modelId, data)),
+    removeModel: (providerId, modelId) => thenRefresh(deleteLlmModel(providerId, modelId)),
+    testModel: (providerId, modelId) => thenRefresh(testLlmModel(providerId, modelId)),
+    makeDefault: (modelId) => thenRefresh(setDefaultLlmModel(modelId)),
+    showSharedWith: (modelId, sharedWith) =>
+      setProviders((all) => all.map((p) => ({ ...p, models: p.models.map((m) => (m.id === modelId ? { ...m, sharedWith } : m)) }))),
   };
 }

@@ -632,6 +632,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Ontology Start in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | New ontologies from a file and domains, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: ontology start and domains") |
 | Excel Workbooks in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The Excel workbook journey through nginx, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: Excel workbooks") |
 | Query Connection in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dataset from a query on a connection the model does not read, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: a dataset from a query on another connection") |
+| Model Selection in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A server of one's own added with two models, one shared with a group, chosen, asked and taken away, with two stand-in model servers, headful under a virtual display, on PostgreSQL (see "In the browser: model selection") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -639,7 +640,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 
 - A change to `.github/workflows/ci.yml` or `.github/actions/**` runs every job. A docs-only change runs only "Detect Changes" and "CI Result".
 - The `*` jobs need `full`. It is true on a push to `main`, on a pull request that targets `main`, on a pull request that changes the CI files, and on a pull request with the label `full-ci`. The path filters still apply: `full` alone does not start a job whose paths did not change.
-- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the twelve `*` jobs. The epic's pull request to `main` runs them.
+- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the thirteen `*` jobs. The epic's pull request to `main` runs them.
 - Labels are read when a run starts, so adding `full-ci` takes effect at the next push.
 - Why: 64 of the last 99 merged pull requests targeted an epic branch, and the `*` jobs are about half the runner time of a run. The accepted cost: a break only they catch is found at the epic's pull request to `main`.
 - There is no separate lint or build job. The Docker image builds are the build check.
@@ -1423,6 +1424,25 @@ AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'ai-usage-retention\.pg' -
 SEMANTIC_AUTHORING_IT=1 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=<password> npx jest --config ./test/jest.config.js 'ai-usage\.pg' -w 1
 ```
 
+## Registered Models: Upgrade and Benchmarks (#1395)
+
+Three specs on real PostgreSQL. The model providers are stubs in the test process, so no request leaves the machine and no key is needed:
+
+| Spec in `apps/api/test/` | Proves |
+|---|---|
+| `llm-models-upgrade-requests.pg.integration.spec.ts` | A database of the version before registered models, with every provider type, Agent configuration for each step, chats and personal defaults, sends the same requests after the upgrade. What the old version sent is a table in the file, written from its code |
+| `benchmark-registered-models.pg.integration.spec.ts` | An arm on a registered model sends the same requests after the model is changed, switched off or deleted, on another API process too; a provider that is off, deleted or moved is refused |
+| `benchmark-registered-models-run.pg.integration.spec.ts` | A whole benchmark through the HTTP API, with schema-only arms: estimate, trials, budget, unknown cost, scorecard and the names in AI usage |
+
+```bash
+cd apps/api
+MIGRATION_IT=1 npx jest --config ./test/jest.config.js llm-models-upgrade-requests benchmark-registered-models -w 1
+```
+
+They create and drop their own databases (`knecta_1395_*`) on the server of the `AUTH_E2E_PG_*` variables (default `127.0.0.1:5432`, `postgres`/`postgres`). CI runs them in part 1 of the job **Semantic Model and Ontology Integration**.
+
+A trial through the ontology with a registered model needs Neo4j and is not among them; the unit tests of the trial executor cover how such a trial gets its model.
+
 ## Datasets From a Query, End to End (#677)
 
 `apps/api/test/dataset-query-e2e.pg.integration.spec.ts` follows a dataset from a query through the HTTP API: test, create and check, a relationship and a metric, the ontology build, a Data Agent answer, both Ontology Doctor check-ups, a dropped column and the source changes guard. It does this over one connection and over two. The warehouses, logins, checks, Neo4j graph and DuckDB are real. The Data Agent's chat model and the embeddings are stand-ins, so no key is used and no model's accuracy is measured. The semantic model starts as one table dataset that the spec writes.
@@ -1646,6 +1666,29 @@ xvfb-run -a node scripts/e2e/long-running.mjs --suite query-connection
 
 **CI:** the `query-connection-e2e` job, under the same condition as `excel-workbooks-e2e`.
 
+### In the browser: model selection (#1395)
+
+`tests/e2e/specs/model-selection.spec.ts` is one headful journey through model selection ([LLM-PROVIDERS.md](specs/LLM-PROVIDERS.md)), on the same kind of throwaway stack, ports and `E2E_*` variables as "Long-running Work":
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite model-selection
+```
+
+`scripts/e2e/model-selection-setup.mjs` starts two OpenAI-compatible stand-in servers (`model-selection-stubs.mjs`, ports `E2E_PRIMARY_MODEL_PORT` 4388 and `E2E_PRIVATE_MODEL_PORT` 4389). Each keeps the method, path and model name of every request, never a header or a body. The first is registered with the platform's default model; the setup also makes two people, a group and an ontology of business terms shared with everyone.
+
+| Step | Asserted |
+|---|---|
+| An administrator adds the second server in the interface | The test of the provider only reads the list of models |
+| Adds two models, tests them, switches them on | Three checks each, at the second server with the name at the provider; a model is added switched off |
+| Shares one with a group in the Share dialog | The card says "Some people" for it and "Admins only" for the other, without a reload |
+| A person of the group chooses it in the plus menu and asks, also on a phone (bottom sheet) | Only the second server is asked, with that model's name; the answer names the model; the other model is not offered |
+| The administrator removes the group in the dialog while the chat is open, and they ask again | Only the first server is asked, with the default model's name; the screen says the model is no longer available; the model choice is gone |
+| A person with one model | No "Model" row in the plus menu and no model name in the box |
+
+At the end the runner prints every address the API connected to and fails on any other than PostgreSQL, the S3 stand-in and the two servers, or if one of the two was never used (`E2E_CONTACTED_FILE` of `api-outbound-guard.cjs`; Prisma's own engine connects outside Node.js and is not in the list). The API gets no provider from its environment, so nothing goes to a public address. Neo4j is stood in (`stub-neo4j.cjs`), also in CI: the journey looks at no graph. A person's choice of a model is not a measure of an answer: no real model answers.
+
+**CI:** the `model-selection-e2e` job, under the same condition as `excel-workbooks-e2e`.
+
 ### In the browser: business-first journey (#1237)
 
 `tests/e2e/specs/business-first.spec.ts` is the journey of [BUSINESS-FIRST-ONTOLOGY.md](specs/BUSINESS-FIRST-ONTOLOGY.md) as one headful test, on the same kind of throwaway stack, with the same needs, ports and `E2E_*` variables as "Long-running Work":
@@ -1792,6 +1835,7 @@ The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
 ## Access Control Tests (epic #1372)
 
 - `apps/api/test/architecture/access-control.spec.ts` - Every route of the protected areas declares `access`; only `access/` reads grants ([ACCESS-CONTROL](specs/ACCESS-CONTROL.md#5-route-declaration-and-architecture-test)). No database.
+- `apps/api/test/access-question-model.pg.integration.spec.ts` - Which model a question runs on (#1393): the order, every loss, the refusal by web session, personal access token and MCP, older chats and settings, with two servers on one database and two stub model servers that count their requests. Runs with the ones below.
 - `apps/api/test/access-*.pg.integration.spec.ts` - The decision, the groups, the upgrade and what the database refuses, on a real PostgreSQL. Skipped unless `ACCESS_CONTROL_IT=1`; each creates and drops a database of its own. CI runs them.
 - `apps/api/test/access-matrix.pg.integration.spec.ts` - The leak test: every route of the protected areas, by every kind of person, with a session, a personal access token and MCP. A new route without an expected answer fails it ([what it checks](specs/ACCESS-CONTROL.md#proof)).
 - `apps/api/test/access-upgrade.pg.integration.spec.ts` - A database of the release before access control, migrated: each person reaches what the spec says.

@@ -41,8 +41,12 @@ import { DataAgentAgentService } from '../../data-agent/agent/agent.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { ExecutedQuery } from '../../data-agent/agent/executed-queries/types';
-import type { LlmModelConfig } from '../../llm/llm.service';
-import { costOfAnswer, priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
+import type { AnswerModel } from '../../llm/llm.service';
+import { costOfAnswer, priceOverridesSchema, usdOrUnknown, type AnswerCost, type PriceOverride } from '../../llm/pricing';
+import { ProviderNotAvailableException } from '../../llm/provider-ref';
+import { pinnedAnswerModel } from '../../data-agent/agent/answer-model';
+import { pricesOfModel, snapshotModel } from '../model-arms';
+import { withBenchmarkPrices } from '../../llm/registered-model-facts';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import type { BenchmarkArm } from '../benchmarks.schemas';
 import { finalStatement, rerunCombined, runReferenceAcrossSources, type GradedResult, type ReadSource } from '../grading/across-sources';
@@ -129,7 +133,8 @@ export interface TrialExecutionResult {
   outcome: string | null;
   finalSql: string | null;
   metrics: RunMetrics | null;
-  costUsd: number;
+  /** Null: unknown, since no call of the trial had a price. */
+  costUsd: number | null;
   costKnown: boolean;
 }
 
@@ -151,7 +156,7 @@ interface TraceRead {
 
 /** An LLM provider failure: HTTP 429/5xx, overload, quota, credentials, network. */
 const PROVIDER_ERROR =
-  /\b(?:401|403|408|429|500|502|503|504|529)\b|rate.?limit|overloaded|quota|api.?key|unauthori[sz]ed|authentication|permission denied|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|service unavailable|internal server error|bad gateway|timed? ?out/i;
+  /\b(?:401|403|408|429|500|502|503|504|529)\b|rate.?limit|overloaded|quota|api.?key|unauthori[sz]ed|authentication|permission denied|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|service unavailable|internal server error|bad gateway|timed? ?out|LLM provider (?:is switched off|changed)/i;
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -228,12 +233,12 @@ export class TrialExecutor {
     // ── Setup: suite, system user, chat, message pair ──
     let suite: TrialSuiteTarget;
     let userId: string;
-    let providerConfig: LlmModelConfig;
+    let model: AnswerModel;
     let prices: PriceOverride[];
     try {
       suite = ctx.suite ?? (await this.loadSuite(benchmark.suiteKey));
       userId = await ensureBenchmarkSystemUser(this.prisma);
-      ({ providerConfig, prices } = await this.armConfig(benchmark.settingsSnapshot, arm));
+      ({ model, prices } = await this.armConfig(benchmark.settingsSnapshot, arm));
       chatId = await this.chatFor(trial, ctx, suite, userId);
       const { assistantMessage } = await this.dataAgentService.createMessagePair(chatId, asked, ctx.startedBy, {
         allowDisabled: true,
@@ -258,7 +263,10 @@ export class TrialExecutor {
         finalSql: null,
         queryCalls: 0,
         joinViolations: [],
-        infraError: { reason: 'grader_error', message: `the trial could not start: ${messageOf(err)}` },
+        infraError: {
+          reason: err instanceof ProviderNotAvailableException ? 'provider_error' : 'grader_error',
+          message: `the trial could not start: ${messageOf(err)}`,
+        },
       });
       return this.save(trial.id, { chatId, messageId, grade, startedAt: startedAtDate });
     }
@@ -279,20 +287,19 @@ export class TrialExecutor {
           question: asked,
           connectionId: suite.connectionId,
           databaseName: suite.databaseName,
-          provider: arm.provider,
-          providerConfig,
+          model,
           maxOutputTokens: await this.controlMaxOutputTokens(),
           onEvent,
         })
       : ctx.ownOntology || deepResearch
-        ? this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false, {
+        ? this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, model, false, {
             ...(ctx.ownOntology ? { excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds } : {}),
             // DA4.15: the arm's Data Agent mode
             ...(deepResearch ? { mode: 'deep_research' as const } : {}),
             // #1160: a benchmark counts today in UTC, so results compare
             todayZone: 'UTC',
           })
-        : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false, { todayZone: 'UTC' });
+        : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, model, false, { todayZone: 'UTC' });
     const agentRun = run
       .catch((err) => {
         if (collecting) events.push({ at: Date.now(), event: { type: 'message_error', message: traceErrorText(err) } });
@@ -494,16 +501,34 @@ export class TrialExecutor {
     };
   }
 
-  /** The arm's provider configuration and the price overrides. */
+  /**
+   * What the arm answers with, and the price overrides. An arm on a registered
+   * model runs on the copy of the snapshot (#1395). Any other arm names provider
+   * and model itself: a registered model and its settings per step take no part,
+   * only the price stated for one of the same provider and name (in the snapshot).
+   */
   private async armConfig(
     snapshot: unknown,
     arm: BenchmarkArm,
-  ): Promise<{ providerConfig: LlmModelConfig; prices: PriceOverride[] }> {
+  ): Promise<{ model: AnswerModel; prices: PriceOverride[] }> {
     const fromSnapshot = snapshotHasAgentConfigs(snapshot);
     const live = fromSnapshot && snapshotPrices(snapshot) ? null : await this.systemSettingsService.getSettings();
+    const overrides = snapshotPrices(snapshot) ?? parsePrices(live?.benchmarks?.prices);
+    if (arm.modelId) {
+      const pinned = snapshotModel(snapshot, arm.modelId);
+      if (!pinned) throw new Error('the settings snapshot does not hold the model of the arm');
+      const prices = pricesOfModel(overrides, pinned);
+      const configs = (snapshot as { agentConfigs?: { dataAgent?: unknown } }).agentConfigs?.dataAgent;
+      const model = pinnedAnswerModel(arm.modelId, pinned, configs, arm.phases, prices);
+      await this.agentService.assertProviderUsable(model);
+      return { model, prices };
+    }
     const base = providerConfigFromSettings(fromSnapshot ? snapshot : live, arm.provider);
-    const prices = snapshotPrices(snapshot) ?? parsePrices(live?.benchmarks?.prices);
-    return { providerConfig: buildArmProviderConfig(base, arm), prices };
+    const prices = withBenchmarkPrices(
+      overrides,
+      parsePrices((snapshot as { benchmarks?: { modelPrices?: unknown } } | null)?.benchmarks?.modelPrices),
+    );
+    return { model: await this.agentService.namedAnswerModel(arm.provider, buildArmProviderConfig(base, arm)), prices };
   }
 
   /** The live output-token limit (DA6.1), as an agent run reads it. */
@@ -674,7 +699,7 @@ export class TrialExecutor {
       outcome?: string | null;
       finalSql?: string | null;
       metrics?: RunMetrics;
-      cost?: { usd: number; known: boolean };
+      cost?: AnswerCost;
       guards?: Record<string, unknown>;
       caveats?: number;
       models?: unknown[];
@@ -683,7 +708,7 @@ export class TrialExecutor {
     },
   ): Promise<TrialExecutionResult> {
     const m = r.metrics;
-    const costUsd = r.cost?.usd ?? 0;
+    const costUsd = r.cost ? usdOrUnknown(r.cost) : 0;
     const costKnown = r.cost?.known ?? true;
     // Conditional on `running`: the result of a trial the runner stopped
     // (cancelled, or recorded as a timeout) is discarded, never written over it.

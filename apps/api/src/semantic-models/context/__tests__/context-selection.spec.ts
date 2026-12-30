@@ -66,12 +66,19 @@ describe('SCE.20: the room the prompt and the answer leave in the window', () =>
   const plan = contextPlan(90_000, 100_000, SHARES, 16_000);
 
   it('keeps for the answer the limit sent to the model, and the default one when there is none', () => {
-    expect(outputAllowance('gpt-5.2', 32_000)).toBe(32_000);
-    expect(outputAllowance('gpt-5.2', 0)).toBe(16_000);
-    expect(outputAllowance(null, undefined)).toBe(16_000);
+    expect(outputAllowance({ model: 'gpt-5.2', statedWindow: null }, 32_000)).toBe(32_000);
+    expect(outputAllowance({ model: 'gpt-5.2', statedWindow: null }, 0)).toBe(16_000);
+    expect(outputAllowance({ model: null, statedWindow: null }, undefined)).toBe(16_000);
     // A model that writes less than the setting keeps less
-    expect(outputAllowance('gpt-4o', 32_000)).toBe(16_384);
-    expect(phaseWindow('verifier', 'openai', 'gpt-4o', 0)).toEqual({ phase: 'verifier', model: 'gpt-4o', windowTokens: 128_000, outputTokens: 16_000 });
+    expect(outputAllowance({ model: 'gpt-4o', statedWindow: null }, 32_000)).toBe(16_384);
+    const gpt4o = { provider: 'openai', info: { model: 'gpt-4o' }, facts: [] };
+    expect(phaseWindow('verifier', gpt4o, 0)).toEqual({ phase: 'verifier', model: 'gpt-4o', windowTokens: 128_000, outputTokens: 16_000 });
+    // What an administrator stated about the model wins over the list (#1389)
+    const stated = { ...gpt4o, facts: [{ provider: 'openai', model: 'gpt-4o', contextWindow: 64_000 }] };
+    expect(phaseWindow('verifier', stated, 0)).toMatchObject({ windowTokens: 64_000, outputTokens: 16_000 });
+    // A quarter of a stated window at most, as in the request (#1455); the listed one of 128,000 lowers nothing
+    const small = { ...gpt4o, facts: [{ provider: 'openai', model: 'gpt-4o', contextWindow: 16_384 }] };
+    for (const setting of [0, 16_000]) expect(phaseWindow('verifier', small, setting)).toMatchObject({ windowTokens: 16_384, outputTokens: 4_096 });
     expect(phasePlans(400_000, ['verifier'], { verifier: window }, SHARES).verifier!.outputTokens).toBe(16_000);
   });
 

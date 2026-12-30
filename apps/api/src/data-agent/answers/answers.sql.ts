@@ -131,7 +131,9 @@ export function answersScopeSql({
   }
   if (filters.savable) extra.push(filters.savable === 'yes' ? IS_SAVABLE_SQL : isNotSavableSql);
   if (filters.model) {
-    extra.push(Prisma.sql`m.metadata #>> '{diagnostics,context,modelsByPhase,default,model}' = ${filters.model}`);
+    // The name people see (#1393), or the one at the provider
+    extra.push(Prisma.sql`(m.metadata #>> '{answerModel,name}' = ${filters.model}
+      OR m.metadata #>> '{diagnostics,context,modelsByPhase,default,model}' = ${filters.model})`);
   }
   return diagnosticsScopeSql(ontologyId, filters, rating, extra);
 }
@@ -141,6 +143,7 @@ export interface AnswerRow extends Omit<DiagnosticsSummaryRow, 'traceCount' | 'b
   tokensUsed: unknown;
   provider: string | null;
   modelsByPhase: unknown;
+  modelName: string | null;
   usedVerifiedQuery: boolean;
   usedVerifiedQueryId: string | null;
   /** The user message before it replied to a clarification (#1040). */
@@ -154,6 +157,7 @@ export function answersListSql(scope: Prisma.Sql, page?: { take: number; skip: n
       m.metadata -> 'tokensUsed' AS "tokensUsed",
       m.metadata #>> '{diagnostics,context,provider}' AS "provider",
       m.metadata #> '{diagnostics,context,modelsByPhase}' AS "modelsByPhase",
+      m.metadata #>> '{answerModel,name}' AS "modelName",
       ${USED_VERIFIED_QUERY_SQL} AS "usedVerifiedQuery",
       m.metadata #>> '{verifiedQueryUsed,id}' AS "usedVerifiedQueryId",
       COALESCE(m.metadata #> '{resolvedQuestion,isReply}' = 'true'::jsonb, FALSE) AS "isReply"
@@ -205,6 +209,7 @@ export function answersInsightsSql(scope: Prisma.Sql, take: number): Prisma.Sql 
       m.metadata #> '{evidence,datasets}' AS "evidenceDatasets",
       m.metadata #> '{diagnostics,context,provider}' AS "provider",
       m.metadata #> '{diagnostics,context,modelsByPhase,default,model}' AS "model",
+      m.metadata #> '{answerModel,name}' AS "modelName",
       m.metadata -> 'durationMs' AS "durationMs",
       m.metadata #> '{tokensUsed,total}' AS "tokensTotal",
       ${USED_VERIFIED_QUERY_SQL} AS "usedVerifiedQuery",

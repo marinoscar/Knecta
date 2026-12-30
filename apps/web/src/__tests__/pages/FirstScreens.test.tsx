@@ -21,6 +21,7 @@ import DataImportDetailPage from '../../pages/DataImportDetailPage';
 import OntologyAnswerPage from '../../pages/OntologyAnswerPage';
 import OntologyDetailPage from '../../pages/OntologyDetailPage';
 import SemanticModelDetailPage from '../../pages/SemanticModelDetailPage';
+import { MODELS } from '../helpers/models';
 import { server } from '../mocks/server';
 import { mockUser, render } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
@@ -107,7 +108,7 @@ function chatApi(state: { access: 'ok' | 'none' }, publicLinks?: { enabled: bool
     http.get('*/api/data-agent/chats/ch-1', () => data(chat(state.access, messages))),
     http.get('*/api/data-agent/features', () => data({ webSearch: { enabled: false }, suggestions: { enabled: true }, ...(publicLinks && { publicLinks }) })),
     http.get('*/api/data-agent/preferences', () => data([])),
-    http.get('*/api/llm/providers', () => data({ providers: [{ id: 'p', type: 'openai', name: 'OpenAI', model: 'gpt', enabled: true, isDefault: true }] })),
+    http.get('*/api/llm/models', () => data({ models: MODELS, available: true })),
   );
 }
 
@@ -152,6 +153,48 @@ describe('a chat whose ontology is no longer shared', () => {
     expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Finance' })).not.toBeInTheDocument();
     expect(within(screen.getByRole('navigation', { name: 'Conversations' })).getByText('No access')).toBeInTheDocument();
+  });
+
+  describe('with a model that was taken away and others to choose from', () => {
+    const modelNotice = { code: 'model_unavailable', from: 'GPT', to: 'Claude Sonnet' };
+    const withModelNotice = (access: 'ok' | 'none') => {
+      chatApi({ access });
+      server.use(http.get('*/api/data-agent/chats/ch-1', () => data({ ...chat(access, ANSWER), model: { id: 'm-sonnet', name: 'Claude Sonnet' }, modelNotice })));
+    };
+    const expectOnlyTheAccessNotice = () => {
+      expect(screen.queryByTestId('model-notice')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Model:/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: /question|message/i })).not.toBeInTheDocument();
+    };
+
+    it('offers no model and says nothing about models', async () => {
+      withModelNotice('none');
+      let listed = 0;
+      server.use(
+        http.get('*/api/llm/models', () => {
+          listed += 1;
+          return data({ models: MODELS, available: true });
+        }),
+      );
+      open('/agent/ch-1');
+      expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+      // Read once for the page and once for the notice
+      await waitFor(() => expect(listed).toBe(2));
+      expectOnlyTheAccessNotice();
+    });
+
+    it('takes both away when a question is refused', async () => {
+      const user = userEvent.setup();
+      withModelNotice('ok');
+      server.use(http.post('*/api/data-agent/chats/ch-1/messages', () => refused(403, 'ONTOLOGY_ACCESS_REMOVED', 'You no longer have access')));
+      open('/agent/ch-1');
+      expect(await screen.findByTestId('model-notice')).toHaveTextContent('GPT is no longer available to you. New questions use Claude Sonnet.');
+      expect(await screen.findByRole('button', { name: 'Model: Claude Sonnet' })).toBeInTheDocument();
+
+      await user.type(screen.getByPlaceholderText(/ask/i), 'And by month?{Enter}');
+      expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+      expectOnlyTheAccessNotice();
+    });
   });
 
   it('has no Share while public links are off', async () => {

@@ -258,7 +258,7 @@ A section that names more than 40% of the tables is general. **A section that na
 
 ### 3.6 What a model call gets
 
-`W` is the model's window in tokens (`modelWindowTokens`, `A/llm/model-windows.ts`). Tokens are estimated as characters ÷ 4 (`estimateContextTokens`). An unknown window is treated as 120,000, to choose the mode and how much to send; nothing is refused then. As built in SCE.5 (`S/context/context-selection.ts`); the mode is chosen per phase, by the window of its model.
+`W` is the model's window in tokens: the one [stated on the registered model](LLM-PROVIDERS.md#stated-context-window-and-prices), else that of `A/llm/model-windows.ts`. Tokens are estimated as characters ÷ 4 (`estimateContextTokens`). An unknown window is treated as 120,000, to choose the mode and how much to send; nothing is refused then. As built in SCE.5 (`S/context/context-selection.ts`); the mode is chosen per phase, by the window of its model.
 
 ```mermaid
 flowchart TD
@@ -284,7 +284,7 @@ flowchart TD
 **The budget of a call** (`callBudgetTokens`) is the smaller of:
 
 - `semanticModel.context.callShare` × W (default 0.40);
-- W − the answer allowance − the prompt without its context (SCE.20). The allowance is `semanticModel.llm.maxOutputTokens`, capped by the model's own maximum; 16,000 is used when that setting is 0.
+- W − the answer allowance − the prompt without its context (SCE.20). The allowance is `semanticModel.llm.maxOutputTokens`, capped by the model's own maximum and by a quarter of a stated window, as in the request (#1455); 16,000 is used when that setting is 0.
 
 With an unknown window it is `callShare` × 120,000; the prompt is not subtracted.
 

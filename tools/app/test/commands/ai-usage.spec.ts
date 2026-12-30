@@ -234,6 +234,16 @@ describe('app ai-usage', () => {
       expect(stdout()).toMatch(/tokens in 1 model call\n/);
     });
 
+    it('names a registered model with its provider, and any other by its name at the provider', async () => {
+      const row = figures.byModel[0];
+      const byModel = [{ ...row, displayName: 'Careful', providerName: 'Own server' }, { ...row, model: 'model-b', displayName: null, providerName: null }];
+      routes['/ai-usage/summary'] = () => ({ body: { ...summary, byModel } });
+      await run('summary');
+      expect(stdout()).toMatch(/Careful\s+Own server\s+chat/);
+      expect(stdout()).toMatch(/model-b\s+anthropic\s+chat/);
+      expect(stdout()).not.toContain('model-a');
+    });
+
     it('prints an empty period', async () => {
       routes['/ai-usage/summary'] = () => ({ body: { ...summary, byFeature: [], byModel: [] } });
       routes['/ai-usage/users'] = () => ({ body: { ...people, items: [], total: 0, totalPages: 0 } });

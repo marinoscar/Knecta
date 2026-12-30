@@ -5,7 +5,7 @@ import type { AnswerSummary } from './answers.types';
 
 const COLUMNS = [
   'asked_at', 'asked_by', 'question', 'follow_up', 'mode', 'outcome', 'rating', 'reason', 'review_requested', 'verified',
-  'provider', 'model', 'tokens_prompt', 'tokens_completion', 'tokens_total', 'duration_seconds', 'model_calls', 'signals',
+  'provider', 'model_name', 'model', 'tokens_prompt', 'tokens_completion', 'tokens_total', 'duration_seconds', 'model_calls', 'signals',
   'chat_id', 'message_id',
 ];
 
@@ -25,6 +25,7 @@ const answer = (over: Partial<AnswerSummary> = {}): AnswerSummary => ({
   llmCalls: 5,
   tokens: { prompt: 100, completion: 20, total: 120 },
   provider: 'openai',
+  modelName: 'Fast model',
   model: 'gpt-5.5',
   models: ['gpt-5.5', 'gpt-5.5-mini'],
   rating: 'down',
@@ -39,7 +40,7 @@ const answer = (over: Partial<AnswerSummary> = {}): AnswerSummary => ({
 
 /** An old answer: nothing was recorded about its run and nobody rated it. */
 const bare = answer({
-  userName: null, question: null, followUp: false, tier: null, durationMs: null, llmCalls: null, tokens: null, provider: null, model: null,
+  userName: null, question: null, followUp: false, tier: null, durationMs: null, llmCalls: null, tokens: null, provider: null, modelName: null, model: null,
   models: [], rating: null, reason: null, reviewRequested: false, reviewOpen: false, verified: null, verifiedQueryId: null, signals: [],
 });
 
@@ -67,7 +68,7 @@ describe('answersTable', () => {
   it('fills one row', () => {
     expect(answersTable(rows(answer()), false)[1]).toEqual([
       '2026-12-01T10:00:00.000Z', 'Lucía Herrera', '¿Cuánto vendimos en marzo?', true, 'standard', 'answer', 'down', 'wrong_number', true, 'saved',
-      'openai', 'gpt-5.5', 100, 20, 120, 12.34, 5, 'slow_call; llm_retry', 'chat-1', 'message-1',
+      'openai', 'Fast model', 'gpt-5.5', 100, 20, 120, 12.34, 5, 'slow_call; llm_retry', 'chat-1', 'message-1',
     ]);
   });
 });
@@ -79,12 +80,12 @@ describe('CSV', () => {
     expect(file).toBe(
       `\uFEFF${COLUMNS.join(',')}\r\n` +
         '2026-12-01T10:00:00.000Z,Lucía Herrera,"two\nlines, ""quoted""",true,standard,answer,down,wrong_number,true,saved,' +
-        'openai,gpt-5.5,100,20,120,12.34,5,slow_call; llm_retry,chat-1,message-1\r\n',
+        'openai,Fast model,gpt-5.5,100,20,120,12.34,5,slow_call; llm_retry,chat-1,message-1\r\n',
     );
   });
 
   it('leaves a cell empty when the value was not recorded, and names the person by id', () => {
-    expect(csv(bare).split('\r\n')[1]).toBe('2026-12-01T10:00:00.000Z,user-1,,false,standard,answer,,,false,,,,,,,,,,chat-1,message-1');
+    expect(csv(bare).split('\r\n')[1]).toBe('2026-12-01T10:00:00.000Z,user-1,,false,standard,answer,,,false,,,,,,,,,,,chat-1,message-1');
   });
 
   it('keeps a spreadsheet from running a question or a name as a formula', () => {
@@ -104,14 +105,14 @@ describe('Excel', () => {
     expect(ws.A2).toMatchObject({ t: 's', v: '2026-12-01T10:00:00.000Z' });
     expect(ws.C2).toMatchObject({ t: 's', v: '¿Cuánto vendimos en marzo?' });
     expect(ws.D2).toMatchObject({ t: 'b', v: true });
-    expect(ws.M2).toMatchObject({ t: 'n', v: 100 });
-    expect(ws.P2).toMatchObject({ t: 'n', v: 12.34 });
+    expect(ws.N2).toMatchObject({ t: 'n', v: 100 });
+    expect(ws.Q2).toMatchObject({ t: 'n', v: 12.34 });
   });
 
   it('writes no cell for a value that was not recorded', () => {
     const ws = sheet(bare);
     const written = Object.keys(ws).filter((ref) => /^[A-Z]+2$/.test(ref)).sort();
-    expect(written).toEqual(['A2', 'B2', 'D2', 'E2', 'F2', 'I2', 'S2', 'T2']);
+    expect(written).toEqual(['A2', 'B2', 'D2', 'E2', 'F2', 'I2', 'T2', 'U2']);
     expect(ws.B2.v).toBe('user-1');
   });
 

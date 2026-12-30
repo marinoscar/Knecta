@@ -169,6 +169,25 @@ describe('BenchmarkComparePage', () => {
     });
   });
 
+  it('names the registered model of each side, and an unknown cost (#1395)', async () => {
+    const withModel = (modelName: string) => {
+      const b = benchmarkOf(THREE_ARMS, { baselineId: null });
+      return { ...b, arms: b.arms.map((x) => (x.ref === 'a1' ? { ...x, label: 'Night run', modelId: 'm1', modelName } : x)) };
+    };
+    vi.mocked(getBenchmark).mockImplementation(async (id) => withModel(id === 'b0' ? 'House small' : 'House large'));
+    const night = { ref: 'a1', label: 'Night run', mode: 'ontology' as const };
+    vi.mocked(getBenchmarkComparison).mockResolvedValue(
+      comparison({
+        arms: [armComparison({ current: night, baseline: night, deltas: deltas({ costPerCorrectUsd: delta({ higherIsBetter: false, baseline: 0.1, current: null, delta: null, direction: 'not_comparable', atLeast: { baseline: false, current: true } }) }) })],
+      }),
+    );
+    visit();
+    await screen.findByRole('heading', { name: 'Compare with baseline' }, WAIT);
+    expect((await screen.findAllByText(/Night run · House large/, undefined, WAIT)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Night run · House small/).length).toBeGreaterThan(0);
+    expect(within(row('Cost per correct answer')).getByText('Unknown')).toBeInTheDocument();
+  });
+
   it('shows both sides and a change chip per metric, with within-noise neutral', async () => {
     visit();
     await screen.findByRole('heading', { name: 'Compare with baseline' }, WAIT);

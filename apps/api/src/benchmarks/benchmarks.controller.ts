@@ -68,10 +68,10 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'Estimate the trials, spend and time of a benchmark',
     description:
-      'Body: the start body (name optional). trials = questions x arms x trialsPerQuestion. Spend: the median (low) and 90th percentile (high) tokens and model calls per trial of the last completed benchmark on the suite (or the pack defaults), priced per arm with the price table and benchmarks.prices; costKnown false when a model has no price (the range is a lower bound). durationSeconds: trials x median (low) and x p90 (high) duration; trials run one at a time. basis states where the figures came from. generation: null unless an arm has semantics generated; then the generated-semantics estimate (cached: 0; else the cost of the last generation, or usd null and known false), kept out of spendUsd and the budget because the variant is generated before the start (POST /api/benchmarks/suites/:key/generated). No model is called.',
+      'Body: the start body (name optional). trials = questions x arms x trialsPerQuestion. Spend: the median (low) and 90th percentile (high) tokens and model calls per trial of the last completed benchmark on the suite (or the pack defaults), priced per arm with the price table and benchmarks.prices; an arm whose model has no price has spendUsd null, never 0: the total is then a lower bound (costKnown false), and null when no arm has a price. An arm by modelId is priced with benchmarks.prices, else the price stated for the model. durationSeconds: trials x median (low) and x p90 (high) duration; trials run one at a time. basis states where the figures came from. generation: null unless an arm has semantics generated; then the generated-semantics estimate (cached: 0; else the cost of the last generation, or usd null and known false), kept out of spendUsd and the budget because the variant is generated before the start (POST /api/benchmarks/suites/:key/generated). No model is called.',
   })
-  @ApiData(BenchmarkEstimateSchema, { description: '{ trials, questions, trialsPerQuestion, spendUsd: { low, high }, costKnown, durationSeconds: { low, high }, budgetUsd, mayExceedBudget, perArm[] (with semantics), basis: { source: last_benchmark | pack_defaults, benchmarkId, description, profile }, generation: { cached, needsGeneration, usd, known, basis: cached | last_generation | none, lastCost, arms } | null }' })
-  @ApiResponse({ status: 400, description: 'Invalid body, unknown question id or category (INVALID_BENCHMARK)' })
+  @ApiData(BenchmarkEstimateSchema, { description: '{ trials, questions, trialsPerQuestion, spendUsd: { low, high } | null, costKnown, durationSeconds: { low, high }, budgetUsd, mayExceedBudget, perArm[] (with semantics), basis: { source: last_benchmark | pack_defaults, benchmarkId, description, profile }, generation: { cached, needsGeneration, usd, known, basis: cached | last_generation | none, lastCost, arms } | null }' })
+  @ApiResponse({ status: 400, description: 'Invalid body, unknown question id or category (INVALID_BENCHMARK), MODEL_NOT_FOUND (unknown modelId) or PROVIDER_NOT_CONFIGURED (the provider of a modelId is off)' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   async estimate(@Body() body: EstimateBenchmarkDto, @CurrentUser() user: RequestUser) {
     return this.service.estimate(body, user);
@@ -97,12 +97,12 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'Start a benchmark',
     description:
-      'suite is a built-in suite key or ontology:<ontologyId> (BM.20: the ontology\'s active verified queries are the questions, each held out of its own trial\'s verified examples; needs ontologies:read; schema_only and generated-semantics arms are refused). Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
+      'suite is a built-in suite key or ontology:<ontologyId> (BM.20: the ontology\'s active verified queries are the questions, each held out of its own trial\'s verified examples; needs ontologies:read; schema_only and generated-semantics arms are refused). Body: { name, suite (or suiteKey), arms: [{ modelId, or provider or providerId and model?; mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. modelId is a registered model, also one that is off; the benchmark keeps its steps, output mode, context window and prices and runs on that copy. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
   })
   @ApiData(BenchmarkDetailSchema, { status: 201, description: 'The benchmark (same shape as GET /api/benchmarks/:id), status queued' })
   @ApiResponse({
     status: 400,
-    description: 'INVALID_BENCHMARK (bad body, unknown question or category, duplicate arm label, too many arms) or PROVIDER_NOT_CONFIGURED',
+    description: 'INVALID_BENCHMARK (bad body, unknown question or category, duplicate arm label, too many arms), MODEL_NOT_FOUND (unknown modelId) or PROVIDER_NOT_CONFIGURED (also when the provider of a modelId is off)',
   })
   @ApiResponse({
     status: 403,

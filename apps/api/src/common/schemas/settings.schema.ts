@@ -20,6 +20,7 @@ export const userSettingsSchema = z.object({
     useProviderImage: z.boolean(),
     customImageUrl: z.string().url().nullable().optional(),
   }),
+  /** Read only: from before #1393, or written by a server of that version. `user_settings.default_model_id` replaces it. */
   defaultProvider: z.string().max(50).optional(),
   notifications: z
     .object({

@@ -70,7 +70,7 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
     expect(JSON.stringify(onSave.mock.calls[0])).toContain('"queryDraft":{"model":"gpt-5.2-mini"}');
   });
 
-  it('saves a phase model and effort under phases', async () => {
+  it('saves a phase effort under phases, and has no model field for the Data Agent (#1391)', async () => {
     const user = userEvent.setup();
     render(
       <AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={settingsWith({ temperature: 0 })} onSave={onSave} />,
@@ -78,7 +78,7 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
     );
 
     await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
-    await user.type(screen.getByLabelText('SQL and analysis code model'), 'gpt-5.5');
+    expect(screen.queryByLabelText('SQL and analysis code model')).not.toBeInTheDocument();
 
     await user.click(screen.getByLabelText('Explainer effort'));
     await user.click(within(screen.getByRole('listbox')).getByText('Low'));
@@ -90,7 +90,6 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
         openai: {
           temperature: 0,
           phases: {
-            sql: { model: 'gpt-5.5' },
             explainer: { reasoningLevel: 'low' },
           },
         },
@@ -119,7 +118,7 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       <AgentConfigSettings
         agentKey="dataAgent"
         agentDisplayName="Data Agent"
-        settings={settingsWith({ phases: { sql: { reasoningLevel: 'high' }, router: { model: 'gpt-5-mini' } } })}
+        settings={settingsWith({ phases: { sql: { reasoningLevel: 'high' }, router: { reasoningLevel: 'low' } } })}
         onSave={onSave}
       />,
       { wrapperOptions: { user: mockAdminUser } },
@@ -157,8 +156,6 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       { wrapperOptions: { user: mockAdminUser } },
     );
     await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
-    expect(screen.getByLabelText('Research scope model')).toBeInTheDocument();
-    expect(screen.getByLabelText('Research reflection model')).toBeInTheDocument();
     expect(screen.getAllByText('Deep research only')).toHaveLength(3);
 
     await user.click(screen.getByLabelText('Research scope effort'));
@@ -175,7 +172,8 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       { wrapperOptions: { user: mockAdminUser } },
     );
     await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
-    await user.type(screen.getByLabelText('Research scope model'), 'gpt-5.5');
+    await user.click(screen.getByLabelText('Research scope effort'));
+    await user.click(within(screen.getByRole('listbox')).getByText('High'));
     await user.click(screen.getByLabelText('Research reflection effort'));
     await user.click(within(screen.getByRole('listbox')).getByText('Minimal'));
     await user.click(screen.getByRole('button', { name: /Save Changes/i }));
@@ -183,7 +181,7 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       expect(onSave).toHaveBeenCalledWith({
         openai: {
           phases: {
-            research_scope: { model: 'gpt-5.5' },
+            research_scope: { reasoningLevel: 'high' },
             research_reflect: { reasoningLevel: 'minimal' },
           },
         },
@@ -198,10 +196,23 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       { wrapperOptions: { user: mockAdminUser } },
     );
     await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
-    expect(screen.getByRole('textbox', { name: 'Research investigation model' })).toBeInTheDocument();
     const effort = screen.getByRole('combobox', { name: 'Research investigation effort' });
     expect(screen.queryByText('Research investigation effort')).not.toBeInTheDocument();
     await user.click(effort);
     expect(within(screen.getByRole('listbox')).getByText('Default (provider setting)')).toBeInTheDocument();
+  });
+
+  it('keeps a model stored for a Data Agent phase before #1391, without counting it', async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={settingsWith({ phases: { sql: { model: 'gpt-old' } } })} onSave={onSave} />,
+      { wrapperOptions: { user: mockAdminUser } },
+    );
+    expect(await screen.findByText('Using defaults')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Advanced: per phase/i }));
+    await user.click(screen.getByLabelText('SQL and analysis code effort'));
+    await user.click(within(screen.getByRole('listbox')).getByText('Medium'));
+    await user.click(screen.getByRole('button', { name: /Save Changes/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ openai: { phases: { sql: { model: 'gpt-old', reasoningLevel: 'medium' } } } }));
   });
 });

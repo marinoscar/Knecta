@@ -22,7 +22,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { AgentService } from '../agent/agent.service';
-import { modelWindowTokens } from '../../llm/model-windows';
+import { windowOf, type RegisteredModelFacts } from '../../llm/registered-model-facts';
 import { assertContextFits } from '../context/context-window';
 import type { PromptContext } from '../context/context-block';
 import { ModelContextService, typedContext, type OpenedContext } from '../context/model-context.service';
@@ -132,7 +132,7 @@ type BatchRun =
   | { ok: true; call: CallResult; contextUsed: ContextUsed; fieldCount: number; result: BulkSynonymSuggestionsResult }
   | { ok: false; outcome: 'llm_error' | 'llm_timeout' | 'invalid_response'; call: CallResult; contextUsed: ContextUsed; fieldCount: number };
 
-type PhaseModel = { llm: BaseChatModel; provider: string; info: PhaseModelInfo };
+type PhaseModel = { llm: BaseChatModel; provider: string; info: PhaseModelInfo; facts: RegisteredModelFacts[] };
 
 /** What the calls of one bulk job share, and what ends one of them: `signal` holds `limit`, the time limit of the call. */
 interface BatchCall {
@@ -418,7 +418,7 @@ export class SuggestionsService {
     const model = await this.loadModel(modelId);
     const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
     const phase = await this.phaseModel(req.mode);
-    const window = { phase: 'suggest', model: phase.info?.model, windowTokens: modelWindowTokens(phase.provider, phase.info?.model) };
+    const window = { phase: 'suggest', ...windowOf(phase) };
     // What every batch sends besides its dataset and fields
     const frame = buildBulkSynonymPrompt({
       mode: req.mode,
@@ -738,17 +738,17 @@ export class SuggestionsService {
    * out for a model that accepts none).
    */
   private async phaseModel(mode: SuggestionMode): Promise<PhaseModel> {
-    const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
+    const { provider, agentConfig, client, facts } = await this.agentService.resolveAgentConfig();
     const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'suggest', {
       temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
     });
     const llm = await this.llmService.getChatModel(provider, config, client);
-    return { llm, provider, info };
+    return { llm, provider, info, facts };
   }
 
   /** The saved context, or the one given in its place, for the calls on this model. */
-  private async openContext(semanticModelId: string, context: string | null, contextUsed: ContextUsed, { provider, info }: PhaseModel, person: PersonActor): Promise<OpenedContext> {
-    const request = { semanticModelId, context, contextUsed, windowTokens: modelWindowTokens(provider, info?.model), model: info?.model, person };
+  private async openContext(semanticModelId: string, context: string | null, contextUsed: ContextUsed, phase: PhaseModel, person: PersonActor): Promise<OpenedContext> {
+    const request = { semanticModelId, context, contextUsed, ...windowOf(phase), person };
     return this.modelContext ? this.modelContext.open(request) : typedContext(request);
   }
 
@@ -759,10 +759,10 @@ export class SuggestionsService {
     purpose: string,
     prompt: string,
     context: PromptContext,
-    { llm, provider, info }: PhaseModel,
+    { llm, provider, info, facts }: PhaseModel,
     signal?: AbortSignal,
   ): Promise<CallResult> {
-    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, context, signal, what: 'suggestion' });
+    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, facts, phase: 'suggest', purpose, schema, prompt, context, signal, what: 'suggestion' });
   }
 
   private fail(call: CallResult, modelId: string, purpose: string, log = true): never {

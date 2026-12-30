@@ -238,7 +238,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
       const agent = new AgentService(
         discovery,
         prisma as unknown as PrismaService,
-        { getDefaultProvider: async () => 'openai', getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
+        { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
         settings,
         { getSpecText: async () => '' } as any,
       );

@@ -1,5 +1,6 @@
 import { openAccess } from '../../test/helpers/open-access';
 import { setAiBudgetGate } from '../ai-usage/ai-usage-context';
+import { ProviderNotAvailableException } from '../llm/provider-ref';
 import { capReached } from '../../test/helpers/budget-gate';
 import { mockDeep } from 'jest-mock-extended';
 import { PrismaClient } from '@prisma/client';
@@ -13,6 +14,9 @@ import {
 import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
 import { makeBusinessLayer } from '../../test/fixtures/business-layer.fixture';
 import { readerOverLayer } from '../../test/helpers/business-concept-reads.fake';
+import { testAnswerModel, testRegisteredModel } from '../../test/helpers/answer-model';
+import { ModelNotAvailableException } from '../llm/model-choice.service';
+import { ENVIRONMENT_CHOICE, fixedModelChoice } from '../../test/helpers/model-choice';
 
 type Handler = { config: any; cb: (args: any, extra?: any) => Promise<any> };
 
@@ -21,7 +25,7 @@ describe('McpToolsService', () => {
   let neo: any;
   let dataAgent: any;
   let agent: any;
-  let userSettings: any;
+  let models: ReturnType<typeof fixedModelChoice>;
   let systemSettings: any;
   let mcpSettings: { get: jest.Mock };
   let metrics: any;
@@ -84,9 +88,11 @@ describe('McpToolsService', () => {
       createChat: jest.fn().mockResolvedValue({ id: 'chat-1' }),
       createMessagePair: jest.fn().mockResolvedValue({ assistantMessage: { id: 'msg-1' } }),
       claimMessage: jest.fn().mockResolvedValue(true),
+      modelForAnswer: jest.fn().mockResolvedValue(ENVIRONMENT_CHOICE),
+      failAnswer: jest.fn().mockResolvedValue(undefined),
     };
-    agent = { executeAgent: jest.fn() };
-    userSettings = { getSettings: jest.fn().mockResolvedValue({ defaultProvider: 'openai' }) };
+    agent = { executeAgent: jest.fn(), resolveAnswerModel: jest.fn().mockResolvedValue(testAnswerModel()) };
+    models = fixedModelChoice();
     systemSettings = { getSettings: jest.fn().mockResolvedValue({ agentConfigs: {} }) };
     mcpSettings = {
       get: jest.fn().mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 }),
@@ -102,7 +108,7 @@ describe('McpToolsService', () => {
       neo,
       dataAgent,
       agent,
-      userSettings,
+      models,
       systemSettings,
       mcpSettings as any,
       metrics,
@@ -392,6 +398,15 @@ describe('McpToolsService', () => {
   });
 
   describe('ask_question', () => {
+    it.each([undefined, 'deep_research'])('mode %s: a model that goes off before the answer starts is provider_not_available, and ends the answer (#1393)', async (mode) => {
+      agent.resolveAnswerModel.mockRejectedValue(new ProviderNotAvailableException());
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', ...(mode ? { mode } : {}) }, {});
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain('provider_not_available');
+      expect(dataAgent.failAnswer.mock.calls).toEqual([['msg-1', 'provider_not_available']]);
+      expect(agent.executeAgent).not.toHaveBeenCalled();
+    });
+
     const progressExtra = () => {
       const notifications: any[] = [];
       return {
@@ -419,7 +434,7 @@ describe('McpToolsService', () => {
       );
       const { extra, notifications } = progressExtra();
       const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'How did revenue change?' }, extra);
-      expect(result.structuredContent).toEqual({ chatId: 'chat-1', answer: 'Revenue grew 10%.', status: 'complete' });
+      expect(result.structuredContent).toEqual({ chatId: 'chat-1', answer: 'Revenue grew 10%.', status: 'complete', model: 'test-model' });
       expect(JSON.stringify(result)).not.toMatch(/PRIVATE_THINKING|activity/);
       expect(JSON.stringify(notifications)).not.toContain('PRIVATE_THINKING');
     });
@@ -455,7 +470,7 @@ describe('McpToolsService', () => {
         await register(auth).ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Last month?', ...(mode ? { mode } : {}) }, {});
         const args = agent.executeAgent.mock.calls[0];
         expect(args[3]).toBe('user-of-the-token');
-        expect(args[8]?.todayZone).toBeUndefined();
+        expect(args[7]?.todayZone).toBeUndefined();
       },
     );
 
@@ -489,6 +504,7 @@ describe('McpToolsService', () => {
       expect(result.structuredContent).toEqual({
         chatId: 'chat-1',
         answer: 'Revenue grew 10%.',
+        model: 'test-model',
         status: 'complete',
         charts: [{ type: 'bar', title: 'Revenue' }],
         lineage: expect.objectContaining({ datasets: ['orders'] }),
@@ -660,43 +676,77 @@ describe('McpToolsService', () => {
       });
     });
 
-    describe('the Agent configuration of the run (#1093)', () => {
-      const openai = { model: 'gpt-configured', phases: { sql: { model: 'gpt-sql' } } };
-      const anthropic = { model: 'claude-configured' };
-
-      const ask = async (defaultProvider: string | undefined, dataAgentConfigs: unknown, mode?: 'deep_research') => {
-        userSettings.getSettings.mockResolvedValue({ defaultProvider });
-        systemSettings.getSettings.mockResolvedValue({ agentConfigs: { dataAgent: dataAgentConfigs } });
-        agent.getDefaultProviderType = jest.fn().mockResolvedValue('openai');
+    describe('the model of the run (#1393)', () => {
+      const MODEL_ID = '7d3c4e8a-0b0e-4a43-9d3c-2f8a5a7c1e01';
+      const choice = { model: { id: MODEL_ID, name: 'Fast model' }, ref: null };
+      const answers = (metadata = {}, status = 'complete') =>
         agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
-          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata: {} });
+          onEvent({ type: 'message_complete', status, content: 'Ten.', metadata });
         });
-        await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?', ...(mode ? { mode } : {}) }, {});
-        expect(agent.executeAgent).toHaveBeenCalledTimes(1);
-        const args = agent.executeAgent.mock.calls[0];
-        return { provider: args[5], providerConfig: args[6] };
-      };
+      const ask = (args = {}) => register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?', ...args }, {});
 
-      it.each([undefined, 'deep_research' as const])(
-        'a person with no default provider gets the entry of the system default (mode %p)',
-        async (mode) => {
-          const { provider, providerConfig } = await ask(undefined, { openai, anthropic }, mode);
-          expect(providerConfig).toEqual(openai);
-          expect(provider).toBeUndefined();
-        },
-      );
-
-      it('a person with a default provider gets its entry', async () => {
-        const { provider, providerConfig } = await ask('anthropic', { openai, anthropic });
-        expect(providerConfig).toEqual(anthropic);
-        expect(provider).toBe('anthropic');
-        expect(agent.getDefaultProviderType).not.toHaveBeenCalled();
+      it.each([undefined, 'deep_research' as const])('is the one stored with the message, checked again (mode %p); the result names it', async (mode) => {
+        const dataAgentConfigs = { openai: { reasoningLevel: 'high' } };
+        const model = testRegisteredModel();
+        systemSettings.getSettings.mockResolvedValue({ agentConfigs: { dataAgent: dataAgentConfigs } });
+        dataAgent.modelForAnswer.mockResolvedValue(choice);
+        agent.resolveAnswerModel.mockResolvedValue(model);
+        answers();
+        const result = await ask(mode ? { mode } : {});
+        expect(models.named).not.toHaveBeenCalled();
+        expect(dataAgent.createMessagePair.mock.calls[0][3]).toEqual({ mode });
+        expect(dataAgent.modelForAnswer.mock.calls).toEqual([[expect.objectContaining({ roles: expect.any(Array) }), 'msg-1']]);
+        expect(agent.resolveAnswerModel.mock.calls).toEqual([[choice, dataAgentConfigs]]);
+        expect(agent.executeAgent.mock.calls.map((args: unknown[]) => args[5])).toEqual([model]);
+        expect(result.structuredContent).toMatchObject({ model: 'Fast model' });
+        expect(result.structuredContent).not.toHaveProperty('modelNotice');
+        expect(JSON.stringify(result.content)).toContain('Model: Fast model');
       });
 
-      it('with no Agent configuration the run has none, as before', async () => {
-        const { providerConfig } = await ask(undefined, undefined);
-        expect(providerConfig).toBeUndefined();
-        expect(agent.getDefaultProviderType).not.toHaveBeenCalled();
+      it('named in the question: its id goes with the message', async () => {
+        models.named.mockResolvedValue({ id: MODEL_ID });
+        answers();
+        await ask({ model: 'fast MODEL' });
+        expect(models.named.mock.calls).toEqual([[expect.anything(), 'fast MODEL']]);
+        expect(dataAgent.createMessagePair.mock.calls[0][3]).toEqual({ mode: undefined, modelId: MODEL_ID });
+      });
+
+      it.each([
+        ['unknown', 'model_not_available', 'Available: Fast model; Careful model.'],
+        ['ambiguous', 'model_ambiguous', 'Several models have this name: Fast model; Careful model.'],
+      ])('%s: refused with the names the person may use, before the budget and with nothing stored', async (problem, code, text) => {
+        const gate = capReached();
+        try {
+          models.named.mockResolvedValue({ problem, names: ['Fast model', 'Careful model'] });
+          const result = await ask({ model: 'typed-by-the-client' });
+          expect(result.isError).toBe(true);
+          const said = JSON.stringify(result);
+          expect(said).toContain(code);
+          expect(said).toContain(text);
+          expect(said).not.toContain('typed-by-the-client');
+          expect(gate).not.toHaveBeenCalled();
+          expect(dataAgent.createChat).not.toHaveBeenCalled();
+          expect(agent.executeAgent).not.toHaveBeenCalled();
+          expect(JSON.stringify(prisma.auditEvent.create.mock.calls)).not.toMatch(/typed-by-the-client|Fast model/);
+        } finally {
+          setAiBudgetGate(null);
+        }
+      });
+
+      it('one lost between the check and the message is refused the same way', async () => {
+        dataAgent.createMessagePair.mockRejectedValue(new ModelNotAvailableException());
+        models.named.mockResolvedValue({ id: MODEL_ID });
+        const result = await ask({ model: MODEL_ID });
+        expect(JSON.stringify(result)).toContain('model_not_available');
+        expect(agent.executeAgent).not.toHaveBeenCalled();
+      });
+
+      it.each(['complete', 'clarification_needed'])('a %s answer says that another model answered', async (status) => {
+        agent.resolveAnswerModel.mockResolvedValue({ ...testRegisteredModel(), notice: { code: 'model_unavailable', from: 'Old model', to: 'Fast model' } });
+        answers({ clarificationQuestions: [] }, status);
+        const result = await ask();
+        expect(result.structuredContent).toMatchObject({ model: 'Fast model', modelNotice: { from: 'Old model', to: 'Fast model' } });
+        expect(JSON.stringify(result.content)).toContain('Old model is no longer available');
       });
     });
 
@@ -750,8 +800,8 @@ describe('McpToolsService', () => {
 
         expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why does EU lead?', expect.objectContaining({ id: 'user-1' }), { mode: 'deep_research' });
         const call = agent.executeAgent.mock.calls[0];
-        expect(call[7]).toBe(false);
-        expect(call[8]).toEqual({ mode: 'deep_research' });
+        expect(call[6]).toBe(false);
+        expect(call[7]).toEqual({ mode: 'deep_research' });
         expect(result.isError).toBeUndefined();
         expect(result.structuredContent).toEqual(
           expect.objectContaining({
@@ -786,8 +836,8 @@ describe('McpToolsService', () => {
           onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata: {} });
         });
         const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
-        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Ten?', expect.objectContaining({ id: 'user-1' }));
-        expect(agent.executeAgent.mock.calls[0]).toHaveLength(7);
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Ten?', expect.objectContaining({ id: 'user-1' }), { mode: undefined });
+        expect(agent.executeAgent.mock.calls[0]).toHaveLength(6);
         expect(result.structuredContent).not.toHaveProperty('report');
         expect(result.structuredContent).not.toHaveProperty('mode');
       });
@@ -804,7 +854,7 @@ describe('McpToolsService', () => {
         expect(result.isError).toBeUndefined();
         expect(result.structuredContent).toEqual(expect.objectContaining({ status: 'complete', mode: 'deep_research' }));
         expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why?', expect.objectContaining({ id: 'user-1' }), { mode: 'deep_research' });
-        expect(agent.executeAgent.mock.calls[0][8]).toEqual({ mode: 'deep_research' });
+        expect(agent.executeAgent.mock.calls[0][7]).toEqual({ mode: 'deep_research' });
       });
 
       it('describes deep_research as slower and more expensive, with no administrator switch (#540)', () => {

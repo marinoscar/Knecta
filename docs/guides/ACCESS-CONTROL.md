@@ -1,6 +1,6 @@
 # Access control: decide who can reach what
 
-Knecta checks access to each connection, semantic model and ontology. This guide is for administrators.
+Knecta checks access to each connection, semantic model, ontology and AI model. This guide is for administrators.
 
 For developers: [the specification](../specs/ACCESS-CONTROL.md) and [the API](../API.md#sharing).
 
@@ -24,6 +24,8 @@ A person needs both.
 | **Can use** | Read it and ask questions | Read it and build an ontology on it | Read its tables and build a semantic model on it |
 | **Can edit** | Also change it | Also change it | Not offered |
 | **Owner** | Also share and delete it | Also share and delete it | Also test, share and delete it |
+
+An AI model has only **Can use**, and no owner: administrators manage it. See [who can use a model](AI-MODELS.md#who-can-use-a-model).
 
 - "Can edit" does not make a Viewer an editor: the role still limits.
 - "Can edit" on a semantic model does not open its connection. Without "Can use" on the connection, a person changes texts and reviews only.
@@ -92,7 +94,7 @@ Open **Administration > Access review**. You need `rbac:manage`.
 
 *Access review (sample data).*
 
-Each row is one item, with its owner, who has access, and how many people reach it. Administrators reach everything, so they are not counted.
+Each row is one ontology, semantic model, connection or AI model, with its owner, who has access, and how many people reach it. Administrators reach everything, so they are not counted.
 
 | To find | Use |
 |---|---|
@@ -100,6 +102,9 @@ Each row is one item, with its owner, who has access, and how many people reach 
 | What a group can reach | **Who can reach it** |
 | Items without an owner | **Owner**, **No owner** |
 | Items open to everyone | **Shared**, **With everyone** |
+| Who can use each AI model | **Type**, **AI model** |
+
+**AI models** have no owner, so **Manage** offers only **Share**. The default model always shows **Everyone**, whatever it is shared with. Models that are off are listed too.
 
 The address of the page keeps the filters, so you can send it to another administrator.
 

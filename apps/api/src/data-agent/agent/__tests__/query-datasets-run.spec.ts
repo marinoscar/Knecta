@@ -21,6 +21,8 @@ import { modelParts, templateQuestions } from '../../../ontologies/suggestions/s
 import { makeMcpAuth } from '../../../../test/helpers/mcp-test-utils';
 import { makeBusinessLayer } from '../../../../test/fixtures/business-layer.fixture';
 import { readerOverLayer } from '../../../../test/helpers/business-concept-reads.fake';
+import { testAnswerModel } from '../../../../test/helpers/answer-model';
+import { ENVIRONMENT_CHOICE, fixedModelChoice } from '../../../../test/helpers/model-choice';
 
 const MARKER = 'QDS_MARKER_run';
 const QUERY = `SELECT c.customer_id, c.state FROM sales.customers_raw c WHERE c.segment <> '${MARKER}'`;
@@ -232,6 +234,7 @@ async function run(route: 'simple' | 'analytical', mode: Mode = 'standard') {
       getPhaseModels: async () => ({ models, info }),
       getToolCallingModel: async () => ({ model: models.research_scope ?? models.default, withoutReasoning: null }),
       getDefaultProvider: async () => 'openai',
+      modelFacts: async () => [],
       resolveModelName: async () => 'm',
     } as any,
     {
@@ -265,7 +268,7 @@ async function run(route: 'simple' | 'analytical', mode: Mode = 'standard') {
   );
 
   const events: any[] = [];
-  await service.executeAgent('chat-1', 'msg-1', 'Revenue by customer state', 'user-1', (e) => void events.push(e), undefined, undefined, false, mode === 'standard' ? {} : { mode: 'deep_research' });
+  await service.executeAgent('chat-1', 'msg-1', 'Revenue by customer state', 'user-1', (e) => void events.push(e), testAnswerModel(), false, mode === 'standard' ? {} : { mode: 'deep_research' });
   return { service, events, stored, traces, prompts, usage, statements };
 }
 
@@ -406,9 +409,10 @@ describe('the MCP tools over a query dataset', () => {
         createChat: async () => ({ id: 'chat-1' }),
         createMessagePair: async () => ({ assistantMessage: { id: 'msg-1' } }),
         claimMessage: async () => true,
+        modelForAnswer: async () => ENVIRONMENT_CHOICE,
       } as any,
       agent as any,
-      { getSettings: async () => ({ defaultProvider: undefined }) } as any,
+      fixedModelChoice(),
       { getSettings: async () => ({ agentConfigs: {} }) } as any,
       { get: async () => ({ askQuestionTimeoutSeconds: 30 }) } as any,
       { toolCalled: jest.fn() } as any,
@@ -440,6 +444,7 @@ describe('the MCP tools over a query dataset', () => {
   it.each(['standard', 'deep_research', 'deep_research_tools'] as const)('ask_question, %s: the result and the audit entry show no query', async (mode) => {
     const inner = await run('analytical', mode);
     const { handlers, prisma } = tools(neoOver(written), {
+      resolveAnswerModel: async () => testAnswerModel(),
       executeAgent: async (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => inner.events.forEach(onEvent),
     });
     const result = await handlers.ask_question({ ontologyId: ONTOLOGY_ID, question: 'Revenue by customer state', mode: mode === 'standard' ? mode : 'deep_research' }, {});

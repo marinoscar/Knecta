@@ -39,7 +39,7 @@ function build() {
     enabled: true,
     clock: NOW,
     failRead: false,
-    providers: [{ name: 'openai' }] as unknown[],
+    available: true,
     failedModelRuns: [] as Date[],
   };
   const queries: string[] = [];
@@ -125,7 +125,7 @@ function build() {
       ),
     },
   };
-  const llm: any = { getEnabledProviders: jest.fn(async () => world.providers) };
+  const llm: any = { of: jest.fn(async () => ({ models: [], available: world.available })) };
   const settings: any = {
     getSettings: jest.fn(async () => ({ ontologyDoctor: { enabled: world.enabled } })),
   };

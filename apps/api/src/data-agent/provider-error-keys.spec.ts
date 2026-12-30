@@ -14,6 +14,8 @@ import { traceErrorText } from '../llm/credential-redaction';
 import { AgentStreamController } from './agent-stream.controller';
 import { shop, silenceAndFix, wire, type Case } from './agent/__tests__/business-first-unchanged.fixture';
 import { ask } from './agent/business-only/__tests__/purchasing.fixture';
+import { testAnswerModel } from '../../test/helpers/answer-model';
+import { ENVIRONMENT_CHOICE } from '../../test/helpers/model-choice';
 import { asAdmin } from '../../test/helpers/people';
 
 const KEY = `sk-proj-${randomBytes(24).toString('hex')}`;
@@ -45,7 +47,7 @@ describe('an answer of the Data Agent with a refused key', () => {
 
   async function answer(spec: Partial<Case>) {
     const w = wire({ world: shop, question: 'Revenue of the clients by region', script: {}, ...spec } as Case, true);
-    await w.service.executeAgent('chat-1', 'msg-1', 'Revenue of the clients by region', 'user-1', (e) => void w.events.push(e), undefined, undefined, false, spec.mode ? { mode: spec.mode } : {});
+    await w.service.executeAgent('chat-1', 'msg-1', 'Revenue of the clients by region', 'user-1', (e) => void w.events.push(e), testAnswerModel(), false, spec.mode ? { mode: spec.mode } : {});
     await new Promise((resolve) => setImmediate(resolve));
     return { ...w, seen: w.captured() };
   }
@@ -85,7 +87,7 @@ describe('an answer of the Data Agent with a refused key', () => {
     const w = wire({ world: shop, question: 'q', script: { structured: {} }, models: failPhases() } as Case, true);
     w.dataAgentService.updateAssistantMessage = jest.fn(w.dataAgentService.updateAssistantMessage).mockRejectedValueOnce(refused() as never);
 
-    await w.service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void w.events.push(e));
+    await w.service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void w.events.push(e), testAnswerModel());
 
     expect(w.stored.at(-1)).toMatchObject({ status: 'failed', metadata: { error: HIDDEN } });
     expect(w.events.at(-1)).toEqual({ type: 'message_error', message: HIDDEN });
@@ -118,15 +120,16 @@ describe('the other places a provider error ends up', () => {
 
   it('the stream route: an agent that rejects', async () => {
     const dataAgentService = {
-      findChatById: jest.fn().mockResolvedValue({ id: 'chat-1', ontologyId: 'ont-1', llmProvider: null }),
+      findChatById: jest.fn().mockResolvedValue({ id: 'chat-1', ontologyId: 'ont-1' }),
       assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
       claimMessage: jest.fn().mockResolvedValue(true),
       getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
       getMessageMode: jest.fn().mockResolvedValue('standard'),
+      modelForAnswer: jest.fn().mockResolvedValue(ENVIRONMENT_CHOICE),
       failAnswer: jest.fn().mockResolvedValue(undefined),
     };
     const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: {} }) };
-    const controller = new AgentStreamController(dataAgentService as any, { executeAgent: jest.fn().mockRejectedValue(refused()) } as any, settings as any, {} as any);
+    const controller = new AgentStreamController(dataAgentService as any, { resolveAnswerModel: jest.fn().mockResolvedValue(testAnswerModel()), executeAgent: jest.fn().mockRejectedValue(refused()) } as any, settings as any, {} as any);
     const written: string[] = [];
     const raw = { writableEnded: false, writeHead: jest.fn(), write: (chunk: string) => written.push(chunk), end: jest.fn() };
 
@@ -153,7 +156,7 @@ describe('the other places a provider error ends up', () => {
     );
     const events: unknown[] = [];
 
-    await service.run({ suiteKey: 'knecta-fixture', messageId: 'msg-1', question: 'q', connectionId: 'c', provider: 'openai', onEvent: (e: unknown) => void events.push(e) } as any);
+    await service.run({ suiteKey: 'knecta-fixture', messageId: 'msg-1', question: 'q', connectionId: 'c', model: testAnswerModel(), onEvent: (e: unknown) => void events.push(e) } as any);
 
     expect(dataAgentService.updateAssistantMessage.mock.calls[0][1]).toBe(`LLM call failed: ${HIDDEN}`);
     expectHidden(events, dataAgentService.updateAssistantMessage.mock.calls, dataAgentService.persistTraces.mock.calls, logs());

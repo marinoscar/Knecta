@@ -12,8 +12,9 @@ import { ACCESS_EXPORT_CONTENT_TYPES, ACCESS_EXPORT_MAX, ACCESS_EXPORTS_PER_MINU
 import { AccessReviewService } from './access-review.service';
 
 const FILTERS =
-  '`q` is text in the name of an item and is never logged. `ownerId` is a user or `none` for the items without an owner. `subjectKind` and `subjectId` go together: ' +
-  'with a person, the items they reach, also through a group or everyone (nothing for a disabled person, everything for an administrator); with a group, the items shared with it.';
+  '`q` is text in the name of an item and is never logged. `ownerId` is a user or `none` for the items that miss an owner; an LLM model never has one and is in neither. `subjectKind` and `subjectId` go together: ' +
+  'with a person, the items they reach, also through a group or everyone (nothing for a disabled person, everything for an administrator); with a group, the items shared with it. ' +
+  '`shared=everyone` also finds the default LLM model, which everyone may use without a grant.';
 
 @ApiTag('ACCESS_REVIEW')
 @Controller('access/review')
@@ -27,7 +28,7 @@ export class AccessReviewController {
   @Auth({ permissions: [PERMISSIONS.RBAC_MANAGE] })
   @ApiOperation({
     summary: 'List who can reach which item',
-    description: `Ontologies, then semantic models, then connections, each by name. ${FILTERS}`,
+    description: `Ontologies, then semantic models, then connections, then LLM models, each by name. Models that are off are listed too. ${FILTERS}`,
   })
   @ApiQuery({ name: 'ownerId', required: false, type: String, description: 'A user id, or `none`' })
   @ApiData(AccessReviewPageSchema, { description: 'A page of items' })
@@ -40,7 +41,7 @@ export class AccessReviewController {
   @ApiOperation({
     summary: 'Download who can reach which item as CSV or Excel',
     description:
-      'One row for each way each active person got to each item: `owner`, `person`, `group` or `everyone`, with the level. Administrators are left out. ' +
+      'One row for each way each active person got to each item: `owner`, `person`, `group` or `everyone` (also for the default LLM model), with the level. Administrators are left out. ' +
       `${FILTERS} With one of them the file holds only the rows of that person or group; for an administrator, one row per item with \`administrator\`. ` +
       `At most ${ACCESS_EXPORT_MAX} rows, in the order of the list. Text is never a formula. Sent as an attachment, not in the { data } envelope. ` +
       `${ACCESS_EXPORTS_PER_MINUTE} exports per person per minute. Audited as access.review_exported.`,

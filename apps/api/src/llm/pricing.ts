@@ -67,7 +67,10 @@ export const priceOverrideSchema = z
 
 export const priceOverridesSchema = z.array(priceOverrideSchema).max(500);
 
-export type PriceOverride = z.infer<typeof priceOverrideSchema>;
+export type PriceOverride = z.infer<typeof priceOverrideSchema> & {
+  /** Set in code only (`withBenchmarkPrices`): counts when no other override matches. */
+  fallback?: true;
+};
 
 /** Prices for the tokens of a request whose prompt is over `overPromptTokens`. */
 export interface LongContextPrice {
@@ -298,7 +301,9 @@ export function priceOf(
   const m = normaliseModel(model);
   if (!p || !m) return null;
   const time = toTime(at);
-  const fromOverride = pick(overrides as readonly PriceEntry[], p, m, time);
+  const fromOverride =
+    pick(overrides.filter((entry) => !entry.fallback) as readonly PriceEntry[], p, m, time) ??
+    pick(overrides.filter((entry) => entry.fallback) as readonly PriceEntry[], p, m, time);
   if (fromOverride) return { ...fromOverride, origin: 'override' };
   const fromTable = pick(PRICE_TABLE, p, m, time);
   return fromTable ? { ...fromTable, origin: 'table' } : null;
@@ -362,6 +367,11 @@ export interface AnswerCost extends Cost {
   unpricedCalls: number;
   /** Distinct `provider/model` pairs that had no price. */
   unpricedModels: string[];
+}
+
+/** The figure to store or show: null when calls were made and none of them had a price. With a price for a part, a lower bound (`known: false`). */
+export function usdOrUnknown({ usd, calls, unpricedCalls }: Pick<AnswerCost, 'usd' | 'calls' | 'unpricedCalls'>): number | null {
+  return calls > 0 && unpricedCalls === calls ? null : usd;
 }
 
 /** Sums the cost of the LLM calls (trace rows) of one answer. */

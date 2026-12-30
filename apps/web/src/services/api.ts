@@ -154,9 +154,17 @@ import type {
   SemanticModelRun,
   CreateRunPayload,
   ColumnInfo,
+  AvailableModel,
   LLMProviderInfo,
   LLMProviderDetail,
   LlmProviderTestResult,
+  AdminLlmProvider,
+  AdminLlmModel,
+  CreateLlmModelRequest,
+  UpdateLlmModelRequest,
+  LlmModelTestResult,
+  LlmModelSteps,
+  TestLlmProviderConfigRequest,
   CreateLlmProviderRequest,
   UpdateLlmProviderRequest,
   OntologiesResponse,
@@ -457,6 +465,11 @@ export async function getLlmProviders(): Promise<{ providers: LLMProviderInfo[] 
   return api.get<{ providers: LLMProviderInfo[] }>('/llm/providers');
 }
 
+/** The models the caller may use, in the order to show, and whether a question of theirs would be answered at all. */
+export async function getLlmModels(): Promise<{ models: AvailableModel[]; available: boolean }> {
+  return api.get<{ models: AvailableModel[]; available: boolean }>('/llm/models');
+}
+
 export async function getLlmProviderById(id: string): Promise<LLMProviderDetail> {
   return api.get<LLMProviderDetail>(`/llm/providers/${id}`);
 }
@@ -475,6 +488,41 @@ export async function deleteLlmProvider(id: string): Promise<void> {
 
 export async function testLlmProvider(id: string): Promise<LlmProviderTestResult> {
   return api.post<LlmProviderTestResult>(`/llm/providers/${id}/test`);
+}
+
+/** Every provider, disabled ones too, with its models (administrators). */
+export async function getAdminLlmProviders(): Promise<{ providers: AdminLlmProvider[] }> {
+  return api.get<{ providers: AdminLlmProvider[] }>('/llm/providers?scope=all');
+}
+
+export async function testLlmProviderConfig(data: TestLlmProviderConfigRequest): Promise<LlmProviderTestResult> {
+  return api.post<LlmProviderTestResult>('/llm/providers/test', data);
+}
+
+export async function createLlmModel(providerId: string, data: CreateLlmModelRequest): Promise<AdminLlmModel> {
+  return api.post<AdminLlmModel>(`/llm/providers/${providerId}/models`, data);
+}
+
+export async function updateLlmModel(providerId: string, modelId: string, data: UpdateLlmModelRequest): Promise<AdminLlmModel> {
+  return api.patch<AdminLlmModel>(`/llm/providers/${providerId}/models/${modelId}`, data);
+}
+
+export async function deleteLlmModel(providerId: string, modelId: string): Promise<void> {
+  return api.delete<void>(`/llm/providers/${providerId}/models/${modelId}`);
+}
+
+/** Tests a saved model and stores the result. */
+export async function testLlmModel(providerId: string, modelId: string): Promise<LlmModelTestResult> {
+  return api.post<LlmModelTestResult>(`/llm/providers/${providerId}/models/${modelId}/test`);
+}
+
+/** Tests a model, or steps, that are not saved; stores nothing. */
+export async function testUnsavedLlmModel(providerId: string, data: { model: string; steps?: LlmModelSteps }): Promise<LlmModelTestResult> {
+  return api.post<LlmModelTestResult>(`/llm/providers/${providerId}/models/test`, data);
+}
+
+export async function setDefaultLlmModel(modelId: string): Promise<AdminLlmModel> {
+  return api.put<AdminLlmModel>('/llm/default-model', { modelId });
 }
 
 // ==========================================
@@ -692,7 +740,6 @@ export async function getDataChats(params?: {
 export async function createDataChat(data: {
   name: string;
   ontologyId: string;
-  llmProvider?: string | null;
 }): Promise<DataChat> {
   return api.post<DataChat>('/data-agent/chats', data);
 }
@@ -703,7 +750,7 @@ export async function getDataChat(id: string): Promise<DataChat> {
 
 export async function updateDataChat(
   id: string,
-  data: { name?: string; llmProvider?: string | null; webSearchEnabled?: boolean | null },
+  data: { name?: string; webSearchEnabled?: boolean | null },
 ): Promise<DataChat> {
   return api.patch<DataChat>(`/data-agent/chats/${id}`, data);
 }
@@ -716,9 +763,14 @@ export async function sendDataAgentMessage(
   chatId: string,
   content: string,
   mode?: AgentMode,
+  modelId?: string,
 ): Promise<{ userMessage: { id: string }; assistantMessage: { id: string } }> {
-  // DA4.15: `mode` is sent only for Deep research; a standard request body is unchanged
-  return api.post(`/data-agent/chats/${chatId}/messages`, mode === 'deep_research' ? { content, mode } : { content });
+  // `mode` is sent only for Deep research (DA4.15), `modelId` only for a choice of the person (#1394)
+  return api.post(`/data-agent/chats/${chatId}/messages`, {
+    content,
+    ...(mode === 'deep_research' ? { mode } : {}),
+    ...(modelId ? { modelId } : {}),
+  });
 }
 
 /**

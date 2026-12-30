@@ -15,7 +15,7 @@ import type { ZodTypeAny } from 'zod';
 import { itemNotFound } from '../../access/access-items';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
-import { modelWindowTokens } from '../../llm/model-windows';
+import { windowOf, type RegisteredModelFacts } from '../../llm/registered-model-facts';
 import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
@@ -93,6 +93,7 @@ interface ChatModel {
   llm: BaseChatModel;
   provider: string;
   info: PhaseModelInfo;
+  facts: RegisteredModelFacts[];
 }
 
 /** Everything the code of one kind needs. */
@@ -205,18 +206,18 @@ export class DraftsService {
       stored,
       form,
       contextFor: async (datasets, of) => {
-        const { provider, info } = await chat();
-        const request = { semanticModelId: modelId, context, contextUsed, windowTokens: modelWindowTokens(provider, info?.model), model: info?.model, person };
+        const request = { semanticModelId: modelId, context, contextUsed, ...windowOf(await chat()), person };
         return (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forDatasets(datasets, of);
       },
       call: async (schema, prompt, context, callIndex = 0) => {
-        const { llm, provider, info } = await chat();
+        const { llm, provider, info, facts } = await chat();
         calls += 1;
         return tracedStructuredCall(this.prisma, this.logger, {
           modelId,
           llm,
           provider,
           info,
+          facts,
           phase: PHASE_OF[req.kind],
           purpose: `draft_${req.kind}`,
           schema,
@@ -516,11 +517,11 @@ export class DraftsService {
   /** The chat model of the kind's phase; 409 `LLM_NOT_CONFIGURED` when none can be built. */
   private async phaseModel(kind: DraftKind, mode: DraftMode): Promise<ChatModel> {
     try {
-      const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
+      const { provider, agentConfig, client, facts } = await this.agentService.resolveAgentConfig();
       const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, PHASE_OF[kind], {
         temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
       });
-      return { llm: await this.llmService.getChatModel(provider, config, client), provider, info };
+      return { llm: await this.llmService.getChatModel(provider, config, client), provider, info, facts };
     } catch (error) {
       this.logger.warn(`No chat model for the ${PHASE_OF[kind]} phase (${(error as Error)?.name ?? 'Error'})`);
       throw new ConflictException({

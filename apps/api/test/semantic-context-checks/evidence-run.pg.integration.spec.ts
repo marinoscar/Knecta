@@ -133,7 +133,7 @@ describeIfDb('A generation run learns from views and SQL files (#1347)', () => {
     const agent = new AgentService(
       discovery,
       asPrisma(),
-      { getDefaultProvider: async () => 'openai', getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as never,
+      { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as never,
       { getSettings: async () => ({ semanticModel }) } as never,
       { getSpecText: async () => '' } as never,
       undefined,

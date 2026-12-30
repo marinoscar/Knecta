@@ -34,7 +34,7 @@ function makeService(prisma: FakePrisma, generated: any, outOfDate: string | nul
       ontology: { outOfDate },
     }),
   };
-  const llm = { getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }]) };
+  const llm = { modelFacts: jest.fn().mockResolvedValue([]), getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }]) };
   // An executor that never finishes: these tests look at the start only
   const executor = { run: () => new Promise(() => undefined) };
   return new BenchmarksService(prisma as any, registry as any, suites as any, executor as any, settings as any, llm as any, generated);

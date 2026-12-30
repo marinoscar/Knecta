@@ -42,7 +42,9 @@ export interface AnswerSummary {
   llmCalls: number | null;
   tokens: AnswerTokens | null;
   provider: string | null;
-  /** The default model of the run. */
+  /** The display name of the model the answer ran on, as it was then (#1388); null for an older answer. */
+  modelName: string | null;
+  /** The name at the provider of the run's default model. */
   model: string | null;
   /** Every model the run used, sorted. */
   models: string[];
@@ -212,6 +214,7 @@ export function toAnswerSummary(
     llmCalls: finite(row.llmCallCount),
     tokens: tokensOf(row.tokensUsed),
     provider: nonEmpty(row.provider),
+    modelName: nonEmpty(row.modelName),
     ...modelsOf(row.modelsByPhase),
     ...summariseFeedback(found.feedback),
     verified: saved ? 'saved' : row.usedVerifiedQuery === true ? 'matched' : null,

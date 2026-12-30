@@ -1,5 +1,25 @@
 // Wording and number formats of the Benchmarks pages (docs/specs/BENCHMARKS.md §9, §11).
-import type { BenchmarkListItem, BenchmarkSuiteState } from '../../types/benchmarks';
+import type { BenchmarkArmSummary, BenchmarkListItem, BenchmarkSuiteState, BenchmarkTrialSummary } from '../../types/benchmarks';
+
+/** A cost no price is known for: never "$0", never a blank. */
+export const UNKNOWN_COST = 'Unknown';
+/** Beside a budget, when a model has no price. */
+export const NO_PRICE_BUDGET_NOTE = 'The budget cannot stop a model without a price.';
+
+/**
+ * An arm as shown: its label, with the display name of its registered model
+ * when the label does not say it ("Night run · Claude Sonnet"). An arm by
+ * provider and model name shows its label.
+ */
+export function armText(arm: Pick<BenchmarkArmSummary, 'label' | 'modelName'>): string {
+  const { label, modelName } = arm;
+  return modelName && !label.toLowerCase().includes(modelName.toLowerCase()) ? `${label} · ${modelName}` : label;
+}
+
+/** The label of an arm a response names by `ref` only, through the benchmark's own arms. */
+export function armTextOf(arms: readonly BenchmarkArmSummary[] | undefined, ref: string | undefined, label: string): string {
+  return armText({ label, modelName: arms?.find((a) => a.ref === ref)?.modelName });
+}
 
 /** 0.8667 → "86.7%"; null → null. */
 export function formatShare(value: number | null | undefined, digits = 1): string | null {
@@ -27,8 +47,9 @@ export function formatUsd(value: number, wholeWithoutCents = false): string {
   return `$${value.toFixed(2)}`;
 }
 
-/** "$41.20 of $60", "at least $6.10 of $30", or "$19.40" without a budget. */
+/** "$41.20 of $60", "at least $6.10 of $30", "$19.40" without a budget, or "Unknown, budget $60" when no price is known. */
 export function formatSpend(b: Pick<BenchmarkListItem, 'spentUsd' | 'budgetUsd' | 'costKnown'>): string {
+  if (b.spentUsd === null) return b.budgetUsd === null || b.budgetUsd === undefined ? UNKNOWN_COST : `${UNKNOWN_COST}, budget ${formatUsd(b.budgetUsd, true)}`;
   const spent = `${b.costKnown ? '' : 'at least '}${formatUsd(b.spentUsd)}`;
   return b.budgetUsd !== null && b.budgetUsd !== undefined ? `${spent} of ${formatUsd(b.budgetUsd, true)}` : spent;
 }
@@ -142,6 +163,19 @@ export function formatUsdSmall(value: number | null | undefined, atLeast = false
   const text = value >= 1 ? `$${value.toFixed(2)}` : `$${value.toFixed(3)}`;
   return atLeast ? `at least ${text}` : text;
 }
+
+/** The cost of one correct answer; without one, whether that is a missing price or no correct answer. */
+export function costPerCorrectText(cost: { perCorrectUsd: number | null; atLeast: boolean }, passes: number): string {
+  return formatUsdSmall(cost.perCorrectUsd, cost.atLeast) ?? (passes > 0 ? UNKNOWN_COST : 'No correct answer');
+}
+
+/** What a trial or a generation cost; "Unknown" when no call had a price (rows from before #1395 say 0); null when nothing was recorded. */
+export function knownCostText(costUsd: number | null | undefined, known: boolean): string | null {
+  return !known && !costUsd ? UNKNOWN_COST : formatUsdSmall(costUsd, !known);
+}
+
+/** {@link knownCostText} of a trial. */
+export const trialCostText = (t: Pick<BenchmarkTrialSummary, 'costUsd' | 'costKnown'>): string | null => knownCostText(t.costUsd, t.costKnown);
 
 /** A reliability score (−1 to +1): 0.71 → "+0.71", −0.2 → "−0.20". */
 export function formatSigned(value: number | null | undefined): string | null {

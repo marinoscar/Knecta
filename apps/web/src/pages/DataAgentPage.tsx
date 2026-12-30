@@ -12,6 +12,8 @@ import { AgentInsightsPanel } from '../components/data-agent/AgentInsightsPanel'
 import { PreferencesDialog } from '../components/data-agent/PreferencesDialog';
 import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceSuggestionBanner';
 import { ShareDialog } from '../components/data-agent/ShareDialog';
+import { ModelNoticeBanner } from '../components/data-agent/ModelNoticeBanner';
+import { firstUsable, platformDefault, storeLastModelId } from '../components/ask';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyAccessRemovedNotice, OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
 import { AiBudgetNotice } from '../components/ai-usage/AiBudgetNotice';
@@ -27,12 +29,12 @@ import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../com
 import { focusInsightsFinding, focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useAiBudget } from '../hooks/useAiBudget';
 import { useDataAgent } from '../hooks/useDataAgent';
-import { useDataChat } from '../hooks/useDataChat';
+import { useDataChat, type ChosenModel } from '../hooks/useDataChat';
 import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
 import { useOwnChatLink } from '../hooks/useOwnChatLink';
 import type { AgentMode } from '../types';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
-import { useLlmProviders } from '../hooks/useLlmProviders';
+import { useLlmModels } from '../hooks/useLlmModels';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { useActivityLogPreference } from '../hooks/useActivityLogPreference';
 import { useSystemSettings } from '../hooks/useSystemSettings';
@@ -68,12 +70,7 @@ export default function DataAgentPage() {
   const { settings: userSettings, updateSettings: updateUserSettings } = useUserSettings();
   // The activity log under the line: open or closed is the user's choice (DA5.2)
   const [activityLogOpen, setActivityLogOpen] = useActivityLogPreference(userSettings, updateUserSettings);
-  const {
-    providers,
-    defaultProvider,
-    isLoading: providersLoading,
-    error: providersError,
-  } = useLlmProviders(userSettings?.defaultProvider);
+  const { models, isLoading: modelsLoading, error: modelsError, noProvider, refresh: refreshModels } = useLlmModels();
   const { settings: systemSettings } = useSystemSettings();
   const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
   const features = useDataAgentFeatures();
@@ -106,7 +103,9 @@ export default function DataAgentPage() {
     answersInProgress,
     loadChat,
     sendMessage,
-    changeProvider,
+    chosenModel,
+    chooseModel,
+    modelNotice,
     answerNow,
     answerNowState,
     toggleWebSearch,
@@ -146,21 +145,35 @@ export default function DataAgentPage() {
   }, [chatId, loadChat]);
 
   // Auto-send the question asked on home (every chat starts there, epic #397), in the
-  // mode chosen there (`initialMode`, Standard or Deep research; #348 accepts it).
+  // mode chosen there (`initialMode`, Standard or Deep research; #348 accepts it) and, when
+  // the server has to be told, with the model shown there (`initialModel`, #1394).
   useEffect(() => {
-    const state = location.state as { initialQuestion?: string; initialMode?: AgentMode } | null;
+    const state = location.state as { initialQuestion?: string; initialMode?: AgentMode; initialModel?: ChosenModel } | null;
     const initialQuestion = state?.initialQuestion;
     if (!initialQuestion || !chatId || chat?.id !== chatId || messages.length > 0) return;
     const initialMode: AgentMode | undefined = state?.initialMode === 'deep_research' ? 'deep_research' : undefined;
 
+    const initialModel = state?.initialModel;
+
     const timer = setTimeout(() => {
+      if (initialModel) chooseModel(initialModel);
       sendMessage(initialQuestion, initialMode);
       // Clear navigation state to prevent re-sending
       navigate(location.pathname, { replace: true });
     }, 100);
 
     return () => clearTimeout(timer);
-  }, [chat, chatId, messages.length, location.state, sendMessage, navigate, location.pathname]);
+  }, [chat, chatId, messages.length, location.state, sendMessage, chooseModel, navigate, location.pathname]);
+
+  // A model was taken away: the list on this page is older than that
+  useEffect(() => {
+    if (modelNotice) void refreshModels();
+  }, [modelNotice, refreshModels]);
+  // A choice that the list no longer has is no choice
+  useEffect(() => {
+    if (chosenModel && !modelsLoading && !modelsError && (models.length < 2 || !firstUsable(models, [chosenModel.id]))) chooseModel(null);
+  }, [chosenModel, models, modelsLoading, modelsError, chooseModel]);
+  const nextModel = firstUsable(models, [chosenModel?.id, chat?.model?.id, userSettings?.defaultModelId]) ?? platformDefault(models);
 
   // Load preferences when chat's ontology is available
   useEffect(() => {
@@ -404,7 +417,7 @@ export default function DataAgentPage() {
     seenRefusal.current = budgetRefusal;
     budgetRefused(budgetRefusal.details);
   }, [budgetRefusal, budgetRefused]);
-  const noQuestions = ontologyUnavailable || ontologyAccessRemoved || budgetReached;
+  const noQuestions = ontologyUnavailable || ontologyAccessRemoved || budgetReached || noProvider;
   // The open chat knows of a refusal before the list is read again
   const listedChats = ontologyAccessRemoved ? chats.map((c) => (c.id === chatId ? { ...c, ontologyAccess: 'none' as const } : c)) : chats;
   useShellMainVariant(showHistory ? 'padded' : 'full-bleed');
@@ -457,11 +470,7 @@ export default function DataAgentPage() {
         <Box sx={{ flex: 'none', px: 2, pt: 2, '&:empty': { display: 'none' } }}>
           <ErrorBanner error={chatsError} />
           <ErrorBanner error={chatError} onClose={clearError} />
-          <NoLlmProviderBanner
-            isLoading={providersLoading}
-            error={providersError}
-            providerCount={providers.length}
-          />
+          <NoLlmProviderBanner noProvider={noProvider} />
         </Box>
 
         {/* Content */}
@@ -525,6 +534,7 @@ export default function DataAgentPage() {
               )}
               {chat && ontologyUnavailable && !ontologyAccessRemoved && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} deleting={ontologyDeleting} />}
               {!ontologyAccessRemoved && <AiBudgetNotice budget={budget} sx={{ mx: 2, mb: 1 }} />}
+              {!ontologyAccessRemoved && <ModelNoticeBanner notice={modelNotice} />}
               {ontologyAccessRemoved && <OntologyAccessRemovedNotice />}
               {/* An answer that is still being written can be stopped */}
               {(!ontologyAccessRemoved || isStreaming) && <ChatInput
@@ -532,16 +542,21 @@ export default function DataAgentPage() {
                 returnedQuestion={budgetRefusal}
                 isStreaming={isStreaming}
                 disabled={chatLoading || !chat || noQuestions}
-                disabledReason={budgetReached && !ontologyUnavailable ? ASK_AGAIN_TEXT : undefined}
+                disabledReason={budgetReached && !ontologyUnavailable && !noProvider ? ASK_AGAIN_TEXT : undefined}
                 webSearchEnabled={chat?.webSearchEnabled === true}
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
                 onStop={cancelStream}
                 ontologyId={chat?.ontologyId}
                 ontologyName={chat?.ontology?.name}
-                providers={providers}
-                selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
-                onProviderChange={changeProvider}
+                models={{
+                  models,
+                  selectedId: nextModel?.id ?? null,
+                  onChange: ({ id, name }) => {
+                    chooseModel({ id, name });
+                    storeLastModelId(id);
+                  },
+                }}
               />}
             </Box>
           </ConnectionNames>

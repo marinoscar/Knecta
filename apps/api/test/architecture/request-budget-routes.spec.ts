@@ -24,6 +24,7 @@ const WAREHOUSE_OR_MODEL = new Set([
 
 const BACKGROUND = 'answers at once; the work goes on in the background';
 const STREAM = 'an event stream, with the 300 s limit of the stream locations and events that keep it open';
+const NO_REQUEST = 'asks `LlmService.canAnswer`, which makes the client of a model and sends no request';
 
 const NO_BUDGET: Record<string, string> = {
   'POST /benchmarks': BACKGROUND,
@@ -50,6 +51,8 @@ const NO_BUDGET: Record<string, string> = {
   'POST /semantic-models/excel/import': BACKGROUND,
   'POST /data-agent/mcp': 'has a time limit of its own (`mcp.askQuestionTimeoutSeconds`) and the 300 s limit of its location',
   'GET /catalog/connections': 'shows what is in memory; reads no data source',
+  'GET /llm/models': NO_REQUEST,
+  'GET /home/summary': NO_REQUEST,
 };
 
 describe('Request budget of the routes that reach a warehouse or a model', () => {

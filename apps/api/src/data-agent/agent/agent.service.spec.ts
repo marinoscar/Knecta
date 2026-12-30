@@ -33,6 +33,7 @@ import { buildDataAgentGraph } from './graph';
 import { buildRunContext } from '../diagnostics/build-run-context';
 import { SqlErrorLog } from '../diagnostics/sql-error-log';
 import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
+import { testAnswerModel, testRegisteredModel } from '../../../test/helpers/answer-model';
 
 describe('DataAgentAgentService', () => {
   let service: DataAgentAgentService;
@@ -170,6 +171,7 @@ describe('DataAgentAgentService', () => {
         return { models, info };
       }),
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
+      modelFacts: jest.fn().mockResolvedValue([]),
       resolveModelName: jest.fn().mockResolvedValue('mock-model'),
     } as any;
 
@@ -473,6 +475,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(onEvent).toHaveBeenCalledWith(
@@ -502,6 +505,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
@@ -523,7 +527,7 @@ describe('DataAgentAgentService', () => {
       const prefs = [{ key: 'currency', value: 'USD', source: 'manual' }];
       mockDataAgentService.getEffectivePreferences.mockResolvedValue(prefs as any);
 
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
 
       expect(mockGroundingService.buildContextPack).toHaveBeenCalledWith(
         mockOntologyId,
@@ -539,7 +543,7 @@ describe('DataAgentAgentService', () => {
     });
 
     it('passes a benchmark hold-out to the context pack only when one is given (BM.20)', async () => {
-      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), undefined, undefined, false, {
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel(), false, {
         excludeVerifiedQueryIds: ['vq-under-test'],
       });
       expect(mockGroundingService.buildContextPack.mock.calls[0][4]).toEqual({
@@ -548,7 +552,7 @@ describe('DataAgentAgentService', () => {
       });
 
       mockGroundingService.buildContextPack.mockClear();
-      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), undefined, undefined, false, {
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel(), false, {
         excludeVerifiedQueryIds: [],
       });
       // An empty list is the same call as a normal chat's
@@ -558,7 +562,7 @@ describe('DataAgentAgentService', () => {
     it('should emit discovery_complete with the existing fields plus the pack timings and retrieval', async () => {
       const onEvent = jest.fn();
 
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent, testAnswerModel());
 
       expect(onEvent).toHaveBeenCalledWith({
         type: 'discovery_complete',
@@ -590,6 +594,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       // First call: load conversation history (complete + clarification_needed)
@@ -621,7 +626,7 @@ describe('DataAgentAgentService', () => {
         stepResults: [{ stepId: 1, description: 'Count', strategy: 'sql', sqlResult: { rowCount: 1, columns: ['count'], data: 'count\n42' } }],
       });
 
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
 
       const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata.turnSummary).toEqual(
@@ -657,7 +662,7 @@ describe('DataAgentAgentService', () => {
         { id: 'u1', chatId: mockChatId, role: 'user', content: 'Orders by status, without cancelled', status: 'complete', metadata: {}, createdAt: new Date('2024-01-01') },
       ] as any);
 
-      await service.executeAgent(mockChatId, mockMessageId, 'Now only for 2024', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'Now only for 2024', mockUserId, jest.fn(), testAnswerModel());
 
       const input = mockGraph.invoke.mock.calls[0][0];
       expect(input.previousTurn).toEqual(expect.objectContaining({ datasets: ['orders'], sql: [previousSql] }));
@@ -679,7 +684,7 @@ describe('DataAgentAgentService', () => {
         })) as any,
       );
 
-      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel());
 
       expect(settings.getSettings).toHaveBeenCalled();
       const ctx: string = mockGraph.invoke.mock.calls[0][0].conversationContext;
@@ -699,7 +704,7 @@ describe('DataAgentAgentService', () => {
         mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
       );
 
-      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel());
 
       expect(buildDataAgentGraph).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -713,7 +718,7 @@ describe('DataAgentAgentService', () => {
     });
 
     it('the second look for a missing concept grounds on the phrases alone, with the options of the answer (#852)', async () => {
-      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), undefined, undefined, false, {
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel(), false, {
         excludeVerifiedQueryIds: ['vq-under-test'],
       });
       const { coverageRetry } = (buildDataAgentGraph as jest.Mock).mock.calls.at(-1)[0];
@@ -733,7 +738,7 @@ describe('DataAgentAgentService', () => {
         mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
         mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
       );
-      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel());
       expect((buildDataAgentGraph as jest.Mock).mock.calls.at(-1)[0].coverageRetry).toBeNull();
     });
 
@@ -742,7 +747,7 @@ describe('DataAgentAgentService', () => {
       larger.datasets = [...larger.datasets, { ...larger.datasets[0], name: 'Found', reasons: ['coverage_retry'] }] as any;
       const state = await mockGraph.invoke({});
       mockGraph.invoke.mockResolvedValueOnce({ ...state, contextPack: larger });
-      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel());
 
       const stored = JSON.stringify(mockDataAgentService.updateAssistantMessage.mock.calls.at(-1));
       expect(stored).toContain('"Found"');
@@ -756,7 +761,7 @@ describe('DataAgentAgentService', () => {
         mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
       );
 
-      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel());
 
       expect(buildDataAgentGraph).toHaveBeenCalledWith(expect.objectContaining({ guards: DEFAULT_GUARD_SETTINGS }));
     });
@@ -770,6 +775,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(buildDataAgentGraph).toHaveBeenCalledWith({
@@ -850,7 +856,7 @@ describe('DataAgentAgentService', () => {
         makePack({ model: modelContext, modelContext: 'Fiscal year starts in April.', graphVersion: 2, metrics }),
       );
 
-      await service.executeAgent(mockChatId, mockMessageId, 'What is total revenue?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'What is total revenue?', mockUserId, jest.fn(), testAnswerModel());
 
       expect(mockGraph.invoke).toHaveBeenCalledWith(
         expect.objectContaining({ semanticContext: { metrics, modelContext } }),
@@ -862,7 +868,7 @@ describe('DataAgentAgentService', () => {
       const fieldValues = [{ dataset: 'Dataset1', field: 'status', values: ['open'], distinctCount: 1 }];
       mockGroundingService.buildContextPack.mockResolvedValue(makePack({ valueMatches, fieldValues }));
 
-      await service.executeAgent(mockChatId, mockMessageId, 'Orders in California', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in California', mockUserId, jest.fn(), testAnswerModel());
 
       expect(mockGraph.invoke).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -872,7 +878,7 @@ describe('DataAgentAgentService', () => {
     });
 
     it('should treat metrics as absent for a version 1 ontology (no OntologyMeta)', async () => {
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
 
       expect(mockGraph.invoke).toHaveBeenCalledWith(expect.objectContaining({ semanticContext: null }));
     });
@@ -889,6 +895,7 @@ describe('DataAgentAgentService', () => {
           'What is the count?',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         ),
       ).rejects.toThrow(NotFoundException);
       await expect(
@@ -898,6 +905,7 @@ describe('DataAgentAgentService', () => {
           'What is the count?',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         ),
       ).rejects.toThrow('Chat not found');
 
@@ -921,6 +929,7 @@ describe('DataAgentAgentService', () => {
           'What is the count?',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         ),
       ).rejects.toThrow(NotFoundException);
       await expect(
@@ -930,6 +939,7 @@ describe('DataAgentAgentService', () => {
           'What is the count?',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         ),
       ).rejects.toThrow('Ontology not found');
 
@@ -957,6 +967,7 @@ describe('DataAgentAgentService', () => {
           'What is the count?',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         ),
       ).rejects.toThrow('Ontology is not ready');
 
@@ -984,6 +995,7 @@ describe('DataAgentAgentService', () => {
           'What is the count?',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         ),
       ).rejects.toThrow(NotFoundException);
       await expect(
@@ -993,6 +1005,7 @@ describe('DataAgentAgentService', () => {
           'What is the count?',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         ),
       ).rejects.toThrow('Semantic model not found');
 
@@ -1010,6 +1023,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
@@ -1039,7 +1053,7 @@ describe('DataAgentAgentService', () => {
 
       async function ask(options?: { todayZone: 'UTC' }) {
         const events: any[] = [];
-        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, (e) => events.push(e), undefined, undefined, false, options);
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, (e) => events.push(e), testAnswerModel(), false, options);
         const [, , metadata] = mockDataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
         return { events, metadata: metadata as any, state: mockGraph.invoke.mock.calls.at(-1)![0] };
       }
@@ -1106,7 +1120,7 @@ describe('DataAgentAgentService', () => {
 
       it('stores the run context and the derived signals on a finished Standard answer', async () => {
         finished();
-        await service.executeAgent(mockChatId, mockMessageId, 'PRIVATE_QUESTION', mockUserId, jest.fn());
+        await service.executeAgent(mockChatId, mockMessageId, 'PRIVATE_QUESTION', mockUserId, jest.fn(), testAnswerModel());
         const [, , metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0];
         const { diagnostics } = metadata as any;
         expect(status).toBe('complete');
@@ -1147,7 +1161,7 @@ describe('DataAgentAgentService', () => {
         } as any);
         mockPrisma.semanticModel.findUnique.mockResolvedValue({ model, modelVersion: 3 } as any);
         const onEvent = jest.fn();
-        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent, testAnswerModel());
 
         const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
         expect(metadata.discovery.decisions).toEqual(decisions);
@@ -1168,7 +1182,7 @@ describe('DataAgentAgentService', () => {
         finished();
         mockPrisma.dataChat.findFirst.mockResolvedValue({ ...mockChat, ontology: { ...mockChat.ontology, sourceModelHash: 'sha256:x' } } as any);
         mockPrisma.semanticModel.findUnique.mockRejectedValue(new Error('db down'));
-        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
         const [, content, metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0] as any;
         expect([content, status]).toEqual(['PRIVATE_ANSWER', 'complete']);
         expect(metadata.diagnostics.context.versions).toMatchObject({ semanticModelVersion: null, ontologyOutOfDate: null, businessLayerVersion: null });
@@ -1178,7 +1192,7 @@ describe('DataAgentAgentService', () => {
         finished();
         mockPrisma.dataChat.findFirst.mockResolvedValue({ ...mockChat, ontology: { ...mockChat.ontology, sourceModelHash: 'sha256:x' } } as any);
         mockPrisma.semanticModel.findUnique.mockReturnValue(new Promise(() => undefined) as any);
-        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
         const [, , metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0] as any;
         expect(status).toBe('complete');
         expect(metadata.diagnostics.context.versions.ontologyOutOfDate).toBeNull();
@@ -1186,7 +1200,7 @@ describe('DataAgentAgentService', () => {
 
       it('stores the SQL errors the run recorded without their text, and no field when there was none (DIAG2.2, #544)', async () => {
         finished();
-        await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+        await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel());
         const clean = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
         expect(clean.diagnostics).not.toHaveProperty('sqlErrors');
 
@@ -1199,7 +1213,7 @@ describe('DataAgentAgentService', () => {
           ]);
           return result;
         });
-        await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+        await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), testAnswerModel());
         const stored = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
         expect(stored.diagnostics.sqlErrors).toEqual([
           {
@@ -1224,7 +1238,7 @@ describe('DataAgentAgentService', () => {
           throw new Error('boom');
         });
         const onEvent = jest.fn();
-        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent, testAnswerModel());
         expect(spy).toHaveBeenCalled();
         const [, content, metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0];
         expect(content).toBe('PRIVATE_ANSWER');
@@ -1233,6 +1247,31 @@ describe('DataAgentAgentService', () => {
         expect(metadata).not.toHaveProperty('diagnostics');
         expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'message_complete' }));
         expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message_error' }));
+      });
+    });
+
+    describe('the model of the answer (#1388)', () => {
+      const RECORD = { id: testRegisteredModel().id, name: 'Fast model', provider: 'Main account' };
+      const none = { toolCalls: [], tokensUsed: { prompt: 0, completion: 0, total: 0 } };
+      const clarify = { shouldClarify: true, clarificationQuestions: [{ question: 'Which year?', assumption: '2024' }] };
+
+      it.each([
+        ['complete', () => undefined],
+        ['clarification_needed', () => mockGraph.invoke.mockResolvedValue({ ...none, plan: { complexity: 'simple', steps: [], ...clarify } })],
+        ['failed', () => mockGraph.invoke.mockRejectedValue(new Error('Graph execution failed'))],
+      ])('is stored by the names people see on an answer that ends %s', async (status, arrange) => {
+        arrange();
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testRegisteredModel());
+        const [, , metadata, ended] = mockDataAgentService.updateAssistantMessage.mock.calls.at(-1) as any[];
+        expect([ended, metadata.answerModel]).toEqual([status, RECORD]);
+        // Diagnostics go on holding the type of the provider
+        expect(metadata.diagnostics.context.provider).toBe('openai');
+      });
+
+      it('its provider and settings reach the clients', async () => {
+        const { ref, config } = testRegisteredModel();
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testRegisteredModel());
+        expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith(ref, config, expect.anything());
       });
     });
 
@@ -1246,7 +1285,7 @@ describe('DataAgentAgentService', () => {
       });
 
       const onEvent = jest.fn();
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent, testAnswerModel());
 
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
         mockMessageId,
@@ -1275,7 +1314,7 @@ describe('DataAgentAgentService', () => {
       });
 
       const onEvent = jest.fn();
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent, testAnswerModel());
 
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
         mockMessageId,
@@ -1304,7 +1343,7 @@ describe('DataAgentAgentService', () => {
         tokensUsed: { prompt: 0, completion: 0, total: 0 },
       });
 
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
       let metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata.answerCheck).toEqual({ outcome: 'fallback', cited: 2, supported: 0 });
       expect(metadata.caveats).toEqual(explainerOutput.caveats);
@@ -1317,7 +1356,7 @@ describe('DataAgentAgentService', () => {
         toolCalls: [],
         tokensUsed: { prompt: 0, completion: 0, total: 0 },
       });
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
       metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata).not.toHaveProperty('answerCheck');
     });
@@ -1335,13 +1374,13 @@ describe('DataAgentAgentService', () => {
       const coverage = { overlap: 'none', filters: [filter] };
 
       mockGraph.invoke.mockResolvedValue(state(coverage));
-      await service.executeAgent(mockChatId, mockMessageId, 'Orders last quarter?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders last quarter?', mockUserId, jest.fn(), testAnswerModel());
       let metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata.periodCoverage).toEqual(coverage);
 
       mockDataAgentService.updateAssistantMessage.mockClear();
       mockGraph.invoke.mockResolvedValue(state());
-      await service.executeAgent(mockChatId, mockMessageId, 'Orders last quarter?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders last quarter?', mockUserId, jest.fn(), testAnswerModel());
       metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata).not.toHaveProperty('periodCoverage');
     });
@@ -1367,7 +1406,7 @@ describe('DataAgentAgentService', () => {
         tokensUsed: { prompt: 0, completion: 0, total: 0 },
       });
       const onEvent = jest.fn();
-      await service.executeAgent(mockChatId, mockMessageId, 'How many?', mockUserId, onEvent);
+      await service.executeAgent(mockChatId, mockMessageId, 'How many?', mockUserId, onEvent, testAnswerModel());
       const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata.evidence).toEqual(evidence);
       expect(metadata.guards).toEqual({ metricConformance });
@@ -1406,7 +1445,7 @@ describe('DataAgentAgentService', () => {
 
       it('stores metadata.followUps built from the evidence and the pack, and sends them in message_complete', async () => {
         const onEvent = jest.fn();
-        await service.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, onEvent);
+        await service.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, onEvent, testAnswerModel());
         const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
         expect(metadata.followUps).toEqual([
           { text: 'Net revenue by segment for 2024', kind: 'drill' },
@@ -1425,7 +1464,7 @@ describe('DataAgentAgentService', () => {
         );
         const compare = async () => {
           mockDataAgentService.updateAssistantMessage.mockClear();
-          await withBusiness.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn());
+          await withBusiness.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn(), testAnswerModel());
           return (mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any).followUps.find((f: any) => f.kind === 'compare').text;
         };
         expect(await compare()).toBe('Net revenue by sales area for 2023');
@@ -1439,7 +1478,7 @@ describe('DataAgentAgentService', () => {
           mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
           mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
         );
-        await withSettings.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn());
+        await withSettings.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn(), testAnswerModel());
         const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
         expect(metadata.evidence).toBeDefined();
         expect(metadata).not.toHaveProperty('followUps');
@@ -1447,7 +1486,7 @@ describe('DataAgentAgentService', () => {
 
       it('never logs the text of a follow-up', async () => {
         const log = jest.spyOn((service as any).logger, 'log');
-        await service.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn());
+        await service.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn(), testAnswerModel());
         const lines = log.mock.calls.map((c) => String(c[0]));
         expect(lines.some((l) => l.startsWith('follow_ups count=3 kinds=drill,compare,detail'))).toBe(true);
         expect(lines.some((l) => /West|segment for 2024/.test(l))).toBe(false);
@@ -1463,7 +1502,7 @@ describe('DataAgentAgentService', () => {
           toolCalls: [],
           tokensUsed: { prompt: 0, completion: 0, total: 0 },
         });
-        await service.executeAgent(mockChatId, mockMessageId, 'Hello', mockUserId, jest.fn());
+        await service.executeAgent(mockChatId, mockMessageId, 'Hello', mockUserId, jest.fn(), testAnswerModel());
         const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
         expect(metadata).not.toHaveProperty('evidence');
         expect(metadata).not.toHaveProperty('guards');
@@ -1476,7 +1515,7 @@ describe('DataAgentAgentService', () => {
         toolCalls: [],
         tokensUsed: { prompt: 0, completion: 0, total: 0 },
       });
-      await service.executeAgent(mockChatId, mockMessageId, 'Revenue?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'Revenue?', mockUserId, jest.fn(), testAnswerModel());
       const [, , metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0] as any[];
       expect(status).toBe('clarification_needed');
       expect(metadata).not.toHaveProperty('evidence');
@@ -1501,7 +1540,7 @@ describe('DataAgentAgentService', () => {
       };
       mockGraph.invoke.mockResolvedValue(finalState);
 
-      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn(), testAnswerModel());
       const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata.verifiedQueryUsed).toEqual({ id: 'vq-1', question: 'Orders in 2023' });
       expect(metadata.verifiedExamples).toEqual([{ id: 'vq-1', score: 0.9 }]);
@@ -1512,14 +1551,14 @@ describe('DataAgentAgentService', () => {
         ...finalState,
         querySpecs: [{ stepId: 1, fullSql: 'SELECT COUNT(DISTINCT id) FROM public.dataset1 WHERE year = 2024' }],
       });
-      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn(), testAnswerModel());
       expect((mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any).verifiedQueryUsed).toBeUndefined();
     });
 
     it('should proceed with the graph when the pack is empty but the ontology has datasets', async () => {
       mockGroundingService.buildContextPack.mockResolvedValue(makePack({ datasets: [], ontologyDatasetCount: 3 }));
 
-      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
 
       expect(mockGraph.invoke).toHaveBeenCalledWith(
         expect.objectContaining({ relevantDatasets: [], relevantDatasetDetails: [] }),
@@ -1537,6 +1576,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
@@ -1574,6 +1614,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
@@ -1593,6 +1634,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
@@ -1629,8 +1671,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
-        'openai',
-        providerConfig,
+        testAnswerModel('openai', providerConfig),
       );
 
       expect(mockLlmService.getPhaseModels).toHaveBeenCalledTimes(1);
@@ -1649,8 +1690,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
-        'anthropic',
-        { reasoningLevel: 'adaptive', model: 'claude-sonnet-4-5-20250929' },
+        testAnswerModel('anthropic', { reasoningLevel: 'adaptive', model: 'claude-sonnet-4-5-20250929' }),
       );
 
       expect(buildDataAgentGraph).toHaveBeenCalledWith(
@@ -1717,6 +1757,7 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
@@ -1783,6 +1824,7 @@ describe('DataAgentAgentService', () => {
         'Final question',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       // Should count 2 clarification_needed messages
@@ -1825,6 +1867,7 @@ describe('DataAgentAgentService', () => {
         'New question',
         mockUserId,
         onEvent,
+        testAnswerModel(),
       );
 
       expect(mockGraph.invoke).toHaveBeenCalledWith(
@@ -1851,7 +1894,7 @@ describe('DataAgentAgentService', () => {
         plan: { complexity: 'simple', intent: 'x', metrics: [], dimensions: [], filters: [], grain: '', ambiguities: [], steps: [{ id: 1, description: 's', strategy: 'sql', datasets: ['orders'] }] },
       });
 
-      await service.executeAgent(mockChatId, mockMessageId, 'ship date', mockUserId, jest.fn());
+      await service.executeAgent(mockChatId, mockMessageId, 'ship date', mockUserId, jest.fn(), testAnswerModel());
 
       const question = 'Sales by month\n\nClarification: ship date';
       expect(mockGroundingService.buildContextPack.mock.calls[0][1]).toBe(question);
@@ -1892,7 +1935,7 @@ describe('DataAgentAgentService', () => {
       const stored = () => mockDataAgentService.updateAssistantMessage.mock.calls.at(-1)![2] as any;
       const historyRead = () =>
         mockPrisma.dataChatMessage.findMany.mock.calls.map((c: any[]) => c[0]).find((a: any) => a.where.role === undefined) as any;
-      const ask = (target = service) => target.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      const ask = (target = service) => target.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn(), testAnswerModel());
 
       it('stores the caveat and the counts when the chat is longer than what was read', async () => {
         mockChatHistory(chatOf(27));
@@ -1996,7 +2039,7 @@ describe('DataAgentAgentService', () => {
         }
         mockChatHistory([...oldestFirst].reverse());
 
-        await withDataAgent({ conversation: { historyMessages: 30 } }).executeAgent(mockChatId, mockMessageId, 'reply 6', mockUserId, jest.fn());
+        await withDataAgent({ conversation: { historyMessages: 30 } }).executeAgent(mockChatId, mockMessageId, 'reply 6', mockUserId, jest.fn(), testAnswerModel());
 
         const question = mockGroundingService.buildContextPack.mock.calls[0][1] as string;
         expect(question.startsWith(`${original}\n\nClarification: reply 1`)).toBe(true);
@@ -2008,7 +2051,7 @@ describe('DataAgentAgentService', () => {
         mockChatHistory(chatOf(27, (i) => `secret message ${i}`));
         const log = jest.spyOn((service as any).logger, 'log');
 
-        await service.executeAgent(mockChatId, mockMessageId, 'secret question', mockUserId, jest.fn());
+        await service.executeAgent(mockChatId, mockMessageId, 'secret question', mockUserId, jest.fn(), testAnswerModel());
 
         const lines = log.mock.calls.map((c) => String(c[0]));
         const line = lines.find((l) => l.startsWith('Conversation context:'));
@@ -2072,6 +2115,7 @@ describe('DataAgentAgentService', () => {
           'Sales by month\n\nClarification: ship date',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         );
 
         expect(mockDataAgentService.createPreference).toHaveBeenCalledTimes(1);
@@ -2099,6 +2143,7 @@ describe('DataAgentAgentService', () => {
           'Sales by month\n\nProceed with these assumptions: order date',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         );
 
         expect(mockDataAgentService.createPreference).toHaveBeenCalledWith(
@@ -2139,6 +2184,7 @@ describe('DataAgentAgentService', () => {
           'A later question\n\nClarification: ship date',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         );
 
         expect(mockDataAgentService.createPreference).not.toHaveBeenCalled();
@@ -2156,6 +2202,7 @@ describe('DataAgentAgentService', () => {
           'Sales by month\n\nClarification: ship date',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         );
 
         expect(mockDataAgentService.createPreference).not.toHaveBeenCalled();
@@ -2183,6 +2230,7 @@ describe('DataAgentAgentService', () => {
           'Sales by month\n\nClarification: ship date',
           mockUserId,
           onEvent,
+          testAnswerModel(),
         );
 
         expect(mockDataAgentService.createPreference).not.toHaveBeenCalled();

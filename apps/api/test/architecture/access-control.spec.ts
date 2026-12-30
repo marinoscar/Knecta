@@ -1,6 +1,6 @@
 /**
  * Epic #1372 (ACC.3, #1377): every route on a connection, a semantic model or
- * an ontology says who may call it (docs/specs/ACCESS-CONTROL.md, "Route
+ * an ontology, and the Share API of an LLM model (#1392), says who may call it (docs/specs/ACCESS-CONTROL.md, "Route
  * declaration and architecture test"). A route that says nothing fails here,
  * so it cannot be forgotten. When this spec fails, the design is wrong, not
  * the spec: declare `access` in `@Auth()`.
@@ -79,9 +79,9 @@ const NO_ITEM: Readonly<Record<string, string>> = {
 const SYSTEM_ACTOR: Readonly<Record<string, string>> = {};
 
 /** The path word before the id of an item. */
-const WORD: Readonly<Record<AccessItemType, string>> = { connection: 'connections', semantic_model: 'semantic-models', ontology: 'ontologies' };
+const WORD: Readonly<Record<AccessItemType, string>> = { connection: 'connections', semantic_model: 'semantic-models', ontology: 'ontologies', ai_model: 'llm/models' };
 
-const SHARE_ROUTE = /^[A-Z]+ \/(connections|semantic-models|ontologies)\/:id\/access(\/|$)/;
+const SHARE_ROUTE = /^[A-Z]+ \/(connections|semantic-models|ontologies|llm\/models)\/:id\/access(\/|$)/;
 
 const SRC = resolve(__dirname, '../../src');
 
@@ -184,7 +184,19 @@ describe('access control (architecture)', () => {
   });
 
   it('no route elsewhere in the API declares access that is not checked here', () => {
-    expect(all.filter((h) => h.access !== undefined && !handlers.includes(h)).flatMap((h) => problemsOf(h, (route) => checking.has(route)))).toEqual([]);
+    expect(all.filter((h) => (h.access !== undefined || SHARE_ROUTE.test(h.route)) && !handlers.includes(h)).flatMap((h) => problemsOf(h, (route) => checking.has(route)))).toEqual([]);
+  });
+
+  it('the list of models a person may use asks AccessService, and nothing keeps its answer', () => {
+    expect(all.find((h) => h.route === 'GET /llm/models')?.access).toBe('in-service');
+    const { text } = texts.find(({ path }) => path === 'llm/model-access.service.ts')!;
+    expect(text).toMatch(/this\.access\.where\(person, 'ai_model'\)/);
+    expect(text).not.toMatch(/\bnew Map\b|[cC]ache|Date\.now|getModel\(/);
+    // Only the upgrade shares a model without a person who asks for it
+    expect(outside(/\bshareUpgradedModel\b/)).toEqual(['llm/provider-models.ts']);
+    expect(texts.filter((t) => /\bupgradeProvider\(/.test(t.text)).map((t) => t.path).sort()).toEqual([
+      'llm/llm-provider.service.ts', 'llm/model-upgrade.service.ts', 'llm/provider-models.ts',
+    ]);
   });
 
   it('the routes listed without an item exist', () => {
@@ -192,7 +204,7 @@ describe('access control (architecture)', () => {
     expect(Object.keys(NO_ITEM).filter((route) => !routes.includes(route))).toEqual([]);
   });
 
-  it('the Share API is the same for the three items: read with use, change with owner in a web session', () => {
+  it('the Share API is the same for every item: read with use, change with owner in a web session; an LLM model has no owner route', () => {
     const shape = [
       ['GET', '', 'use', false],
       ['PUT', '', 'owner', true],
@@ -200,9 +212,9 @@ describe('access control (architecture)', () => {
       ['PUT', '/owner', 'owner', true],
     ] as const;
     const expected = (Object.keys(WORD) as AccessItemType[]).flatMap((type) =>
-      shape.map(([method, rest, level, web]) => ({ route: `${method} /${WORD[type]}/:id/access${rest}`, access: { type, level, param: 'id' }, web })),
+      shape.filter(([, rest]) => type !== 'ai_model' || rest !== '/owner').map(([method, rest, level, web]) => ({ route: `${method} /${WORD[type]}/:id/access${rest}`, access: { type, level, param: 'id' }, web })),
     );
-    const actual = handlers.filter((h) => SHARE_ROUTE.test(h.route)).map(({ route, access, guards }) => ({ route, access, web: guards.includes(WebSessionOnlyGuard) }));
+    const actual = all.filter((h) => SHARE_ROUTE.test(h.route)).map(({ route, access, guards }) => ({ route, access, web: guards.includes(WebSessionOnlyGuard) }));
     const byRoute = (a: { route: string }, b: { route: string }) => a.route.localeCompare(b.route);
     expect(actual.sort(byRoute)).toEqual(expected.sort(byRoute));
   });
@@ -226,6 +238,7 @@ describe('access control (architecture)', () => {
 
     it.each([
       ['a Share route that declares nothing', problems('PUT /ontologies/:id/access'), 'declares no access'],
+      ['a Share route of an LLM model that declares nothing', problems('PUT /llm/models/:id/access'), 'declares no access'],
       ['a parameter that is not in the path', problems('GET /ontologies/:ontologyId/graph', ontology('id')), 'has no path parameter id'],
       ['the id of something else', problems('GET /semantic-models/runs/:runId', { type: 'semantic_model', level: 'use', param: 'runId' }), 'does not have the id of a semantic_model in runId'],
       ['a type of another area', problems('GET /semantic-models/:id/yaml', ontology('id')), 'does not have the id of a ontology in id'],

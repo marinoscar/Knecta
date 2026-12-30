@@ -4,6 +4,7 @@ import { resolveSemanticModelSettings } from '../../common/schemas/settings.sche
 import { requestBudgetSignal } from '../../common/request-budget';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import type { ModelWindow } from '../../llm/registered-model-facts';
 import { ModelConnections } from '../access/model-connections';
 import type { SourceRef } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
@@ -32,17 +33,14 @@ import { ContextSectionsService } from './sections/context-sections.service';
 import { sectionMatcher, type SectionMatch } from './sections/match-sections';
 import { modelVocabulary, placesOf, tablesOfDatasets } from './sections/section-vocabulary';
 
-export interface ContextRequest {
+/** With the model that answers (`windowOf`): what a call gets depends on its window and on the most it writes. */
+export interface ContextRequest extends ModelWindow {
   semanticModelId: string;
   /** What `resolveRequestContext` gave. */
   context: string | null;
   contextUsed: RequestContextSource;
-  /** Of the model that answers; null when not known. */
-  windowTokens: number | null;
   /** Whose request it is: only their connections are asked for the names of other tables. */
   person: PersonActor;
-  /** The name of that model, for the most it writes. */
-  model?: string | null;
 }
 
 /** The context of one request, or one job, on a stored model. Every call of it starts with the same text. */
@@ -95,10 +93,10 @@ export class ModelContextService {
   }
 
   /** 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` when what goes to every call does not fit one. */
-  async open({ semanticModelId, context, contextUsed, windowTokens, model, person }: ContextRequest): Promise<OpenedContext> {
+  async open({ semanticModelId, context, contextUsed, person, ...model }: ContextRequest): Promise<OpenedContext> {
     if (!context) return always(null);
     const { context: shares, llm } = resolveSemanticModelSettings((await this.systemSettingsService.getSettings())?.semanticModel);
-    const plan = contextPlan(estimateContextTokens(context.length), windowTokens, shares, outputAllowance(model, llm.maxOutputTokens));
+    const plan = contextPlan(estimateContextTokens(context.length), model.windowTokens, shares, outputAllowance(model, llm.maxOutputTokens));
     if (plan.mode === 'whole') {
       const { notes, documents } = contextUsed === 'model' ? contextContent(await this.parts.sourcesOfModel(semanticModelId)) : { notes: '', documents: [] };
       // Without a file it is what the person typed, and goes as it is

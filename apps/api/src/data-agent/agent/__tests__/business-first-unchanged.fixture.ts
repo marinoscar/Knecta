@@ -25,6 +25,12 @@ import type { OSIDataset } from '../../../semantic-models/agent/osi/types';
 import { queryDatasetView } from '../../../semantic-models/sources/dataset-statement';
 import { dataset, field, twoSourceDatasets, twoSourceModel } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
 import { DataAgentAgentService } from '../agent.service';
+import { testAnswerModel } from '../../../../test/helpers/answer-model';
+
+export const FIXTURE_MODEL = testAnswerModel();
+
+/** The recorded calls are older than #1388: a run whose chat named no provider was traced as `default`, not by its type. */
+const recordedProvider = (event: any) => (event.provider === FIXTURE_MODEL.provider.type ? { ...event, provider: 'default' } : event);
 
 // The conversion `@langchain/openai` runs on a Zod schema: what the provider is sent.
 const { interopZodResponseFormat } = require(
@@ -543,6 +549,7 @@ export function wire(spec: Case, coverage: boolean) {
   const { models, info } = scriptedModels(spec.script, calls);
   spec.models?.(models, calls);
   const llmService: any = {
+    modelFacts: async () => [],
     getPhaseModels: async () => ({ models, info }),
     getToolCallingModel: async (_p: unknown, _c: unknown, phase: string) => ({ model: models[phase], withoutReasoning: null }),
     getDefaultProvider: async () => 'openai',
@@ -680,7 +687,7 @@ export function wire(spec: Case, coverage: boolean) {
       calls,
       statements,
       events: events.map((e) => {
-        if (e.type !== 'message_complete') return e;
+        if (e.type !== 'message_complete') return recordedProvider(e);
         const metadata = todaysMetadata(e.metadata);
         // The same object is stored; it is printed once
         const same = answers.length > 0 && JSON.stringify(metadata) === JSON.stringify(answers[answers.length - 1].metadata);
@@ -702,8 +709,7 @@ export async function run(spec: Case, coverage: boolean) {
     spec.question,
     'user-1',
     (e) => void w.events.push(e),
-    undefined,
-    undefined,
+    FIXTURE_MODEL,
     false,
     spec.mode ? { mode: spec.mode } : {},
   );

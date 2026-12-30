@@ -2,10 +2,12 @@ import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common'
 import { ANSWER_INTERRUPTED, AnswerEndedError, CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
 import { type AnswerEndStatus, AnswerStoppedError, refuseWhenStopped, throwIfStopped, untilStopped } from '../answer-end';
 import { LiveAnswersService } from '../live-answers.service';
+import type { ModelChoice } from '../../llm/model-choice.service';
+import { answerModelMetadata, namedAnswerModel, resolveAnswerModel } from './answer-model';
 import { ActivityProgress } from './utils/activity-progress';
 import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
-import { LlmService, LlmModelConfig } from '../../llm/llm.service';
+import { LlmService, type AnswerModel, type LlmModelConfig } from '../../llm/llm.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SandboxService } from '../../sandbox/sandbox.service';
@@ -44,6 +46,7 @@ import { isValidTimeZone } from '../../common/time/time-zone';
 import { buildFollowUps } from './suggestions/follow-ups';
 import { DEFAULT_RESEARCH_SETTINGS, type ResearchSettings } from '../../common/schemas/settings.schema';
 import type { PriceOverride } from '../../llm/pricing';
+import { statedPrices, withBenchmarkPrices, withModelPrices } from '../../llm/registered-model-facts';
 import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
 import { BusinessSlicesService } from '../../ontologies/business/business-slices.service';
 import { BusinessSearchService } from '../../ontologies/business/business-search.service';
@@ -121,10 +124,11 @@ class AnswerRun {
   progress?: ActivityProgress;
   tracer?: DataAgentTracer;
   withActivity: <M extends object>(metadata: M) => M = (metadata) => metadata;
-  withDiagnostics: WithDiagnostics = (metadata) => metadata;
+  withDiagnostics: WithDiagnostics = (metadata) => ({ ...metadata, ...answerModelMetadata(this.model) });
 
   constructor(
     readonly signal: AbortSignal,
+    readonly model: AnswerModel,
     private readonly send: (event: AgentStreamEvent) => void,
   ) {}
 
@@ -221,11 +225,24 @@ export class DataAgentAgentService {
   readonly researchRuns: ResearchRunRegistry;
 
   /**
-   * The type of the provider a run that names none uses (#1093). Callers read
-   * `agentConfigs.dataAgent` with it (`resolveDataAgentProviderConfig`).
+   * The model decided for a question (#1393), as `executeAgent` takes it;
+   * `dataAgentConfigs` is `agentConfigs.dataAgent`.
    */
-  getDefaultProviderType(): Promise<string> {
-    return this.llmService.getDefaultProvider();
+  resolveAnswerModel(choice: ModelChoice, dataAgentConfigs: unknown): Promise<AnswerModel> {
+    return resolveAnswerModel(this.llmService, choice, dataAgentConfigs);
+  }
+
+  /**
+   * Refuses a benchmark arm on a registered model whose provider is off, gone
+   * or at another address since the benchmark started (#1395).
+   */
+  async assertProviderUsable({ ref, config }: AnswerModel): Promise<void> {
+    await this.llmService.getChatModel(ref, config);
+  }
+
+  /** The provider and configuration a benchmark arm names; no registered model takes part. */
+  namedAnswerModel(provider: string, config: LlmModelConfig): Promise<AnswerModel> {
+    return namedAnswerModel(this.llmService, provider, config);
   }
 
   /**
@@ -242,17 +259,16 @@ export class DataAgentAgentService {
     userQuestion: string,
     userId: string,
     onStreamEvent: (event: AgentStreamEvent) => void,
-    provider?: string,
-    providerConfig?: LlmModelConfig,
+    model: AnswerModel,
     webSearchEnabled: boolean = false,
     options: ExecuteAgentOptions = {},
   ): Promise<void> {
     const work = async (signal: AbortSignal) => {
-      const run = new AnswerRun(signal, onStreamEvent);
+      const run = new AnswerRun(signal, model, onStreamEvent);
       try {
         // Stopped before it began: nothing is read and no model is called
         throwIfStopped(signal);
-        await this.runAgent(chatId, messageId, userQuestion, userId, run, provider, providerConfig, webSearchEnabled, options);
+        await this.runAgent(chatId, messageId, userQuestion, userId, run, webSearchEnabled, options);
       } catch (error) {
         if (this.endOnEndedAnswer(error, messageId, onStreamEvent)) return;
         if (signal.aborted) return await this.endStopped(messageId, run, options.mode);
@@ -281,12 +297,11 @@ export class DataAgentAgentService {
     userQuestion: string,
     userId: string,
     run: AnswerRun,
-    provider: string | undefined,
-    providerConfig: LlmModelConfig | undefined,
     webSearchEnabled: boolean,
     options: ExecuteAgentOptions,
   ): Promise<void> {
     const deepResearch = options.mode === 'deep_research';
+    const modelMetadata = answerModelMetadata(run.model);
     // DA5.1: every activity event of the answer is also kept for metadata.activity
     const activityLog = new ActivityRecorder();
     const onEvent = activityLog.wrap(run.emit);
@@ -339,8 +354,7 @@ export class DataAgentAgentService {
         question: userQuestion,
         history: history.reverse(),
         mode,
-        provider,
-        providerConfig,
+        model: run.model,
         startedAt,
         suggestionsEnabled: settings.suggestionsEnabled,
         activityOptions,
@@ -349,13 +363,13 @@ export class DataAgentAgentService {
         activityLog,
         emit: onEvent,
         diagnose: (metadata, status, answered) =>
-          this.attachDiagnostics({ ...metadata, today }, status, {
-            messageId, mode, providerConfig, agentSettings: settings, activity: activityLog.list(), sqlErrors: [], ...answered,
+          this.attachDiagnostics({ ...metadata, ...modelMetadata, today }, status, {
+            messageId, mode, model: run.model, agentSettings: settings, activity: activityLog.list(), sqlErrors: [], ...answered,
           }),
         deps: {
           reads: this.businessReadService,
           search: this.businessSearchService,
-          phaseModels: () => this.llmService.getPhaseModels(provider, providerConfig, this.clientOptions(activityOptions, settings.maxOutputTokens)),
+          phaseModels: () => this.llmService.getPhaseModels(run.model.ref, run.model.config, this.clientOptions(activityOptions, settings.maxOutputTokens)),
           llm: this.llmService,
           messages: this.dataAgentService,
           logger: this.logger,
@@ -437,22 +451,20 @@ export class DataAgentAgentService {
       run.progress = new ActivityProgress(async () => this.dataAgentService.storeActivity(messageId, mode, activityLog.latest()));
     }
     // DIAG.1 (#515): the run context and derived signals, stored with every metadata this run writes
-    // (benchmark trials included). The provider and the models are filled in once they are resolved.
-    const diagnosticsRun: { provider: string | null; phaseInfo: PhaseModelInfoMap | null; versions: AnswerVersions | null } = {
-      provider: provider ?? null,
+    // (benchmark trials included). The models of the phases are filled in once they are resolved.
+    const diagnosticsRun: { phaseInfo: PhaseModelInfoMap | null; versions: AnswerVersions | null } = {
       phaseInfo: null,
       versions: null,
     };
     // DIAG2.2 (#544): safe descriptions of the SQL errors of the run, stored with its diagnostics only
     const sqlErrors = new SqlErrorLog();
     const withDiagnostics: WithDiagnostics = (metadata, status, traces) =>
-      this.attachDiagnostics({ ...metadata, today: todayMetadata }, status, {
+      this.attachDiagnostics({ ...metadata, ...modelMetadata, today: todayMetadata }, status, {
         messageId,
         mode: deepResearch ? 'deep_research' : 'standard',
-        provider: diagnosticsRun.provider,
         phaseInfo: diagnosticsRun.phaseInfo,
         versions: diagnosticsRun.versions,
-        providerConfig,
+        model: run.model,
         agentSettings,
         activity: activityLog.list(),
         traces: traces ?? [],
@@ -547,26 +559,24 @@ export class DataAgentAgentService {
     });
 
     // ── Step 5: Build and invoke multi-phase graph ──
-    // One model per phase (DA2.9): each phase gets its own model and reasoning
-    // effort from agentConfigs.dataAgent[provider].phases, else the code defaults.
+    // One model per phase (DA2.9): the model of the answer with its
+    // settings per step, else those of agentConfigs.dataAgent[type], else the code defaults.
     // DA5.1: the clients get the call time limit; their own retries are off and the tracer retries
     // (same total attempts as llm.maxRetries) so each retry is visible.
     const { models: phaseModels, info: phaseInfo } = await this.llmService.getPhaseModels(
-      provider,
-      providerConfig,
+      run.model.ref,
+      run.model.config,
       this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
     );
 
     // Create tracer for LLM interaction diagnostics
-    const providerName = provider || 'default';
-    const modelName = phaseInfo.default?.model || await this.llmService.resolveModelName(provider, providerConfig);
-    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent, phaseInfo, activityOptions, run.signal);
+    const providerType = run.model.provider.type;
+    const modelName = phaseInfo.default?.model || await this.llmService.resolveModelName(run.model.ref, run.model.config);
+    const tracer = new DataAgentTracer(messageId, providerType, modelName, run.model.config?.temperature, onEvent, phaseInfo, activityOptions, run.signal);
     run.tracer = tracer;
 
-    // Create web search tool when enabled; resolve the effective provider name for tool config
-    const resolvedProvider = provider || await this.llmService.getDefaultProvider();
-    const webSearchTool = webSearchEnabled ? createWebSearchTool(resolvedProvider) : null;
-    diagnosticsRun.provider = resolvedProvider || providerName;
+    // The web search tool is the provider's own: which one depends on its type
+    const webSearchTool = webSearchEnabled ? createWebSearchTool(providerType) : null;
     diagnosticsRun.phaseInfo = phaseInfo;
 
     throwIfStopped(run.signal);
@@ -581,20 +591,18 @@ export class DataAgentAgentService {
         userId,
         run,
         onEvent,
-        providerName,
         modelName,
-        providerConfig,
         phaseModels,
         toolModels: {
           research_scope: await this.llmService.getToolCallingModel(
-            provider,
-            providerConfig,
+            run.model.ref,
+            run.model.config,
             'research_scope',
             this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
           ),
           research_investigate: await this.llmService.getToolCallingModel(
-            provider,
-            providerConfig,
+            run.model.ref,
+            run.model.config,
             'research_investigate',
             this.clientOptions(activityOptions, agentSettings.maxOutputTokens),
           ),
@@ -813,6 +821,7 @@ export class DataAgentAgentService {
         ]),
       ];
       const metadata: DataAgentMessageMetadata = {
+        ...modelMetadata,
         today: todayMetadata,
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
@@ -1026,9 +1035,7 @@ export class DataAgentAgentService {
     userId: string;
     run: AnswerRun;
     onEvent: (event: AgentStreamEvent) => void;
-    providerName: string;
     modelName: string;
-    providerConfig?: LlmModelConfig;
     phaseModels: any;
     /** Clients of the phases that bind function tools (#848). */
     toolModels: ToolModelMap;
@@ -1077,9 +1084,9 @@ export class DataAgentAgentService {
     // llm_call_* of a sub-run carry its subQuestionId (section 5)
     const tracer = new DataAgentTracer(
       messageId,
-      ctx.providerName,
+      run.model.provider.type,
       ctx.modelName,
-      ctx.providerConfig?.temperature,
+      run.model.config?.temperature,
       tagSubQuestionEvents(onEvent),
       ctx.phaseInfo,
       ctx.activityOptions,
@@ -1115,6 +1122,13 @@ export class DataAgentAgentService {
     // A stop ends the loop as "Answer now" does; its report is then never written, since every model call is refused
     const signal = AbortSignal.any([this.researchRuns.register({ messageId, chatId, userId }), run.signal]);
     try {
+      // A benchmark arm on a registered model brings the prices it started with. Without the id of one it is an arm that names provider and model, or the environment, which has no stated price
+      const facts = run.model.priceOverrides ? [] : await this.llmService.modelFacts(run.model.ref);
+      const priceOverrides =
+        run.model.priceOverrides ??
+        (run.model.id
+          ? withModelPrices(agentSettings.priceOverrides, facts)
+          : withBenchmarkPrices(agentSettings.priceOverrides, statedPrices(facts)));
       const research = buildResearchGraph({
         graph: {
           llm: ctx.phaseModels.default,
@@ -1153,7 +1167,7 @@ export class DataAgentAgentService {
         signal,
         startedAt,
         callMaxMs: agentSettings.callMaxSeconds * 1000,
-        priceOverrides: agentSettings.priceOverrides,
+        priceOverrides,
       });
 
       const result = await untilStopped(run.signal, research.invoke({
@@ -1185,6 +1199,7 @@ export class DataAgentAgentService {
       const traces = persistTraces();
       const researchMeta = this.researchMetadata(result, limits);
       const common = {
+        ...answerModelMetadata(run.model),
         mode: 'deep_research' as const,
         today: ctx.todayMetadata,
         toolCalls: researchToolCalls(result.scope.toolCalls),
@@ -1371,10 +1386,9 @@ export class DataAgentAgentService {
     run: {
       messageId: string;
       mode: AgentMode;
-      provider: string | null;
+      model: AnswerModel;
       phaseInfo: PhaseModelInfoMap | null;
       versions: AnswerVersions | null;
-      providerConfig?: LlmModelConfig;
       agentSettings: Awaited<ReturnType<DataAgentAgentService['agentSettings']>>;
       activity: ReadonlyArray<{ phase: string; kind: string; detail: Record<string, unknown> }>;
       traces: CollectedTrace[];
@@ -1386,10 +1400,11 @@ export class DataAgentAgentService {
         context: buildRunContext({
           commit: parseCommit(process.env.KNECTA_GIT_SHA),
           mode: run.mode,
-          provider: run.provider,
+          provider: run.model.provider.type,
           phaseInfo: run.phaseInfo,
           dataAgentSettings: run.agentSettings.dataAgent,
-          agentConfig: run.providerConfig ?? null,
+          // `pinned` belongs to the benchmark, which keeps it in its own snapshot
+          agentConfig: run.model.config ? { ...run.model.config, pinned: undefined } : null,
           versions: run.versions,
         }),
         signals: deriveSignals({
@@ -1641,7 +1656,7 @@ export class DataAgentAgentService {
         evidenceInPrompt: dataAgent.evidence.inPrompt,
         suggestionsEnabled: dataAgent.suggestions.enabled,
         research: dataAgent.research ?? DEFAULT_RESEARCH_SETTINGS,
-        // Research budgetUsd prices calls like the benchmarks (benchmarks.prices overrides)
+        // For the budgetUsd of Deep research
         priceOverrides: Array.isArray(settings?.benchmarks?.prices) ? settings.benchmarks.prices : [],
         // DA5.1: live activity and the model call time limit
         activity: dataAgent.activity,

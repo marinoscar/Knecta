@@ -32,7 +32,8 @@ export const AnswerSummarySchema = component(
       total: z.number(),
     }).nullable().describe('Null when the answer recorded none.'),
     provider: z.string().nullable(),
-    model: z.string().nullable().describe('The default model of the run; null when it was not recorded.'),
+    modelName: z.string().nullable().describe('The display name, at that time, of the model that answered; null when it was not recorded.'),
+    model: z.string().nullable().describe('The name at the provider of the default model of the run; null when it was not recorded.'),
     models: z.array(z.string()).describe('Every model the run used, sorted; empty when none was recorded.'),
     rating: z.enum(ANSWER_FEEDBACK_RATINGS).nullable().describe('`down` when any feedback on the answer is down, else `up` when any is up, else null.'),
     reason: z.enum(ANSWER_FEEDBACK_REASONS).nullable().describe('The reason of the newest `down` feedback.'),
@@ -108,6 +109,7 @@ export const AnswersInsightsSchema = component(
     models: z.array(z.object({
       provider: z.string().nullable(),
       model: z.string().nullable(),
+      modelName: z.string().nullable().describe('The display name of the registered model; null when these answers recorded none, or more than one.'),
       answers: z.number(),
       rated: z.number(),
       helpful: z.number(),

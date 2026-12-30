@@ -2,6 +2,9 @@ import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { timeZoneSchema } from '../../common/time/time-zone';
 
+/** Sent by clients from before #1393. */
+const ignoredDefaultProvider = z.string().max(50).nullable().optional().describe('Deprecated and ignored: use defaultModelId');
+
 // Full replacement (PUT)
 export const updateUserSettingsSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']),
@@ -10,7 +13,9 @@ export const updateUserSettingsSchema = z.object({
     useProviderImage: z.boolean(),
     customImageUrl: z.string().url().nullable().optional(),
   }),
-  defaultProvider: z.string().max(50).optional(),
+  /** The model you ask with by default (`GET /llm/models`); absent or `null` removes it (#1393). */
+  defaultModelId: z.string().uuid().nullable().optional(),
+  defaultProvider: ignoredDefaultProvider,
   notifications: z
     .object({
       browser: z.boolean().optional(),
@@ -40,7 +45,9 @@ export const patchUserSettingsSchema = z.object({
       customImageUrl: z.string().url().nullable().optional(),
     })
     .optional(),
-  defaultProvider: z.string().max(50).optional(),
+  /** The model you ask with by default (`GET /llm/models`); `null` removes it, absent keeps it (#1393). */
+  defaultModelId: z.string().uuid().nullable().optional(),
+  defaultProvider: ignoredDefaultProvider,
   notifications: z
     .object({
       browser: z.boolean().optional(),

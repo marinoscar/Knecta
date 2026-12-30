@@ -9,7 +9,8 @@
 import { openAccess } from '../../../../test/helpers/open-access';
 import { McpToolsService } from '../../../mcp/mcp-tools.service';
 import { makeMcpAuth } from '../../../../test/helpers/mcp-test-utils';
-import { ONTOLOGY_ID, settingsOf, shop, silenceAndFix, wire, type Case } from './business-first-unchanged.fixture';
+import { FIXTURE_MODEL, ONTOLOGY_ID, settingsOf, shop, silenceAndFix, wire, type Case } from './business-first-unchanged.fixture';
+import { ENVIRONMENT_CHOICE, fixedModelChoice } from '../../../../test/helpers/model-choice';
 
 silenceAndFix();
 
@@ -69,12 +70,15 @@ async function askThroughMcp(spec: Case, coverage: boolean) {
       onEvent(e);
     }, ...rest)) as typeof w.service.executeAgent;
 
+  w.service.resolveAnswerModel = async () => FIXTURE_MODEL;
+  w.dataAgentService.modelForAnswer = async () => ENVIRONMENT_CHOICE;
+
   const tools = new McpToolsService(
     w.prisma as any,
     {} as any,
     w.dataAgentService,
     w.service,
-    { getSettings: async () => ({ defaultProvider: undefined }) } as any,
+    fixedModelChoice(),
     { getSettings: async () => ({ agentConfigs: {}, ...settingsOf(coverage) }) } as any,
     { get: async () => ({ askQuestionTimeoutSeconds: 30 }) } as any,
     { toolCalled: () => undefined } as any,

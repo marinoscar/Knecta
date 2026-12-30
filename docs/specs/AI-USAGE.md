@@ -54,7 +54,7 @@ A card in the **AI** group of Administration, at `/admin/settings/ai-usage`, sho
 - **Tiles:** Total tokens (with the change against the period of the same length before); Model calls (with tokens per call); Active people (of all people with an account); At their cap today (with how many more are past the warning level).
 - **Token types:** one tile each for Input, Cached input, Output, Reasoning and Embeddings, with its share of all tokens.
 - **Tokens per day:** stacked bars, one colour per token type, with "Tokens per day as a table" under it.
-- **By feature** and **By model:** one bar per row, largest first. Benchmarks is marked "not counted toward caps".
+- **By feature** and **By model:** one bar per row, largest first. Benchmarks is marked "not counted toward caps". A registered model is shown by its display name with its provider's name; any other by the recorded model name and provider. Two rows that would read the same also show the recorded name, or the provider, so no two models look alike. The Model filter lists recorded names.
 - **By person:** calls, the five token types, the total, and today's use against the person's cap ("No limit" without one). A chip says "Near cap" or "Cap reached". A name opens that person's page.
 - Calls of a deleted account, or that nobody started, are one row, "No person". The last row is everyone.
 - An empty period shows "No AI usage in this period".
@@ -76,7 +76,7 @@ At `/admin/settings/ai-usage/users/:userId`, with the back link "← AI usage".
 
 ![AI usage of one person (sample data)](../ux/screenshots/web-admin-ai-usage-person-desktop-dark.png)
 
-- Today's use against the cap, the days at the cap in the period, tokens per day (with the cap as a line when there is one), by feature and by model.
+- Today's use against the cap, the days at the cap in the period, tokens per day (with the cap as a line when there is one), by feature and by model (named as above).
 - The same Export menu, for this person only.
 - **Set daily cap** opens the same dialog as the Users page (needs `users:write`).
 
@@ -113,7 +113,7 @@ A card in the **AI** group of a person's Settings, at `/settings/ai-usage`. Ever
 
 - **Today:** use against the cap, what is left and when the count starts again. An alert shows near the cap and at it.
 - Without a cap the page says "No daily limit" and shows no meter and no alert.
-- **Period:** the last 7, 30 or 90 days, kept in the address: the token types, tokens per day, and by feature and by model.
+- **Period:** the last 7, 30 or 90 days, kept in the address: the token types, tokens per day, and by feature and by model (named as in Administration).
 - A person sees only their own figures, and nobody else's: the page asks only for `GET /api/ai-usage/me`.
 
 In the web: `AiUsageSettingsPage.tsx` (#997), from the parts in `apps/web/src/components/ai-usage/`.
@@ -348,15 +348,18 @@ The three settings are read and saved through the existing system settings route
 - A list of people reads the settings and today's counts once and applies the rules of `token-budget.ts` to each person, so it shows what `users/:userId/budget` shows.
 - `usageWhere` turns the filters into the condition on the rows, and `dto/ai-usage-query.dto.ts` holds the query rules. New routes over the ledger use both.
 
+- **Names (#1395).** The ledger keeps the provider's type and the model's name there. When figures are read, `ModelNamesService` (`apps/api/src/llm/model-names.service.ts`) looks up the registered models of today, those that are off too: each item of `byModel` has `displayName` and `providerName` when exactly one matches the type and the name, else null, and always null for embeddings. Two providers of one type with a model of the same name are therefore not told apart. No stored row changes, and `byModel` is still grouped by type and name.
+
 ### The export file
 
 | `detail` | One row per | Columns |
 |---|---|---|
 | `daily` | Person and day | `date`, `user_email`, `calls`, `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_tokens`, `embedding_tokens`, `total_tokens` |
-| `daily_feature_model` | Person, day, feature, provider and model | The same, with `feature`, `provider` and `model` after `user_email` |
-| `calls` | Model call | `occurred_at`, `user_email`, `feature`, `kind`, `provider`, `model`, the five token columns, `total_tokens`, `counts_toward_cap`, `estimated` |
+| `daily_feature_model` | Person, day, feature, provider and model | The same, with `feature`, `provider` and `model` after `user_email`, and `model_display_name` and `provider_name` last |
+| `calls` | Model call | `occurred_at`, `user_email`, `feature`, `kind`, `provider`, `model`, the five token columns, `total_tokens`, `counts_toward_cap`, `estimated`, `model_display_name`, `provider_name` |
 
 - `daily` and `daily_feature_model` are ordered by date, then email (in the order of the bytes); `calls` newest first.
+- `model_display_name` and `provider_name` are the names above, empty (`null` in JSON) when no registered model, or more than one, matches. They stand last, so a reader that goes by position still finds the older columns. `daily` has no model and is unchanged.
 - A deleted person's rows, and calls nobody started, have an empty `user_email` (`null` in JSON). They come first in their day.
 - `calls` holds at most 100,000 rows, the newest; the other two are never cut. Every file has the headers `X-AI-Usage-Count` (rows in the file), `X-AI-Usage-Total` (rows that matched) and `X-AI-Usage-Truncated` (`true` or `false`).
 - JSON holds the same fields in camelCase in `rows`, with `from`, `to`, `detail`, `generatedAt`, `filters` (`userId`, `feature` and `model`, `null` when not set) and `truncated` before them.
@@ -371,7 +374,7 @@ The three settings are read and saved through the existing system settings route
 | Command | Does |
 |---|---|
 | `app ai-usage me [--from --to --json]` | The caller's use today, cap, when the count starts again, totals by token type and top five features (`GET /api/ai-usage/me`) |
-| `app ai-usage summary [--from --to --user --feature --model --json]` | The administrator's totals by token type, feature and model, and the first 25 people with today's use and cap (`GET /api/ai-usage/summary` and `/users`). With `--user`, that person's budget in place of the people |
+| `app ai-usage summary [--from --to --user --feature --model --json]` | The administrator's totals by token type, feature and model (by its display name when it is a registered one), and the first 25 people with today's use and cap (`GET /api/ai-usage/summary` and `/users`). With `--user`, that person's budget in place of the people |
 | `app ai-usage export [--detail --format --out --force] [filters]` | Saves the export file, prints its path and number of rows, and says when it was cut |
 
 - `--user` takes an id, or a whole email address, which is looked up with `GET /api/users?search=` (`users:read`). No match, or several, is an error; a near match is never taken.

@@ -116,7 +116,7 @@ Examples:
     $ app benchmarks suites  # List suites and their state
     $ app benchmarks install --wait          # Install the built-in suite
     $ app benchmarks checks --wait           # Component checks (no chat model)
-    $ app benchmarks run --arm openai --control --estimate
+    $ app benchmarks run --arm model:<name> --control --estimate
     $ app benchmarks run --arm openai --category join_2 --wait
     $ app benchmarks show <id>               # Status and scorecard
     $ app benchmarks compare <id> --baseline <id>

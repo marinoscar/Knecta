@@ -316,7 +316,7 @@ describeIfDb('Query history (#1349)', () => {
       const agent = new AgentService(
         get('discovery/discovery.service', 'DiscoveryService') as never,
         get('prisma/prisma.service', 'PrismaService') as never,
-        { getDefaultProvider: async () => 'openai', getSemanticModelPhaseModels: async () => ({ models: llm(), info: {} }) } as never,
+        { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: llm(), info: {} }) } as never,
         { getSettings: async () => ({ semanticModel: { evidence } }) } as never,
         { getSpecText: async () => '' } as never,
         undefined,

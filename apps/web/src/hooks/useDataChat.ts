@@ -1,8 +1,8 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { api, answerResearchNow, getDataChat, sendDataAgentMessage, stopDataAgentAnswer, updateDataChat } from '../services/api';
-import { ANSWER_IN_PROGRESS, ANSWER_NOT_RUNNING, ONTOLOGY_ACCESS_REMOVED, ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, TOKEN_BUDGET_EXCEEDED, hasErrorCode, hasErrorStatus } from '../services/errorCodes';
+import { ANSWER_IN_PROGRESS, ANSWER_NOT_RUNNING, MODEL_NOT_AVAILABLE, ONTOLOGY_ACCESS_REMOVED, ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, TOKEN_BUDGET_EXCEEDED, hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import { errorFromResponse, fetchWithSession, gotNoAnswer, readBody } from '../services/http';
-import type { AgentMode, DataAgentActivityRecord, DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
+import type { AgentMode, DataAgentActivityRecord, DataChat, DataChatMessage, DataAgentStreamEvent, ModelNotice } from '../types';
 import type { AnswerNowState } from '../components/data-agent/ResearchRunPanel';
 import { answerErrorText } from '../components/data-agent/answerError';
 import { activityEventsFromMetadata } from '../components/data-agent/progressFeed';
@@ -21,6 +21,12 @@ export interface PreferenceSuggestion {
   question: string;
   /** 'auto_captured' for an answer the user gave, 'auto_assumed' for a default they proceeded with. */
   source?: 'auto_captured' | 'auto_assumed';
+}
+
+/** A model by its id and display name. */
+export interface ChosenModel {
+  id: string;
+  name: string;
 }
 
 /** A question that Knecta did not take because the person reached the daily AI budget (#998). */
@@ -69,7 +75,11 @@ interface UseDataChatResult {
   /** "Answer now" of a running Deep research answer: the report is written from what it found. */
   answerNow: () => Promise<void>;
   answerNowState: AnswerNowState;
-  changeProvider: (provider: string) => Promise<void>;
+  /** The model chosen in the box for the next questions of the open chat; null while the server decides (#1394). */
+  chosenModel: ChosenModel | null;
+  chooseModel: (model: ChosenModel | null) => void;
+  /** The model in use was taken away, until the next question. */
+  modelNotice: ModelNotice | null;
   toggleWebSearch: () => Promise<void>;
   /** Stops the answer on the server and keeps what was written. */
   cancelStream: () => void;
@@ -104,6 +114,10 @@ interface ChatState {
   refusedAsNoAccess: boolean;
   budgetRefusal: BudgetRefusal | null;
   answerNowState: AnswerNowState;
+  chosenModel: ChosenModel | null;
+  modelNotice: ModelNotice | null;
+  /** The notice that was up when the last question was sent: its answer reports it once more. */
+  seenNotice: ModelNotice | null;
 }
 
 const EMPTY: ChatState = {
@@ -122,6 +136,9 @@ const EMPTY: ChatState = {
   refusedAsNoAccess: false,
   budgetRefusal: null,
   answerNowState: 'idle',
+  chosenModel: null,
+  modelNotice: null,
+  seenNotice: null,
 };
 
 /** One stream request and the text it has not shown yet. */
@@ -146,6 +163,18 @@ const budgetRefusalOf = (err: unknown, text: string): BudgetRefusal | null =>
   hasErrorCode(err, TOKEN_BUDGET_EXCEEDED) ? { text, details: (err as { details?: unknown }).details } : null;
 
 const errorText = (err: unknown, fallback: string): string => (err instanceof Error && err.message ? err.message : fallback);
+
+/** What an answer that ended says about models: the notice, unless the person has seen it, and the model of the next question. */
+function modelsAfterAnswer(state: ChatState, metadata: DataChatMessage['metadata']): Partial<ChatState> {
+  const { answerModel, modelNotice } = metadata ?? {};
+  const seen = modelNotice && state.seenNotice?.from === modelNotice.from && state.seenNotice.to === modelNotice.to;
+  return {
+    ...(modelNotice && !seen ? { modelNotice } : {}),
+    ...(state.chat && answerModel?.id ? { chat: { ...state.chat, model: { id: answerModel.id, name: answerModel.name } } } : {}),
+    // The chosen model was lost before it could answer
+    ...(modelNotice && state.chosenModel?.name === modelNotice.from ? { chosenModel: null } : {}),
+  };
+}
 
 /** The stored message as the API creates it: no stream request has claimed it. */
 const isUnclaimed = (message: DataChatMessage): boolean =>
@@ -295,6 +324,7 @@ export function useDataChat(): UseDataChatResult {
             status,
             metadata: event.metadata as DataChatMessage['metadata'],
           }));
+          patch(chatId, (s) => modelsAfterAnswer(s, event.metadata as DataChatMessage['metadata']));
           announceEnd(chatId, status, event.content);
           break;
         }
@@ -453,6 +483,7 @@ export function useDataChat(): UseDataChatResult {
         streamEvents: answer?.metadata?.activity?.length ? [] : s.streamEvents,
         ...(failure ? { error: failure } : {}),
       }));
+      patch(chatId, (s) => modelsAfterAnswer(s, answer?.metadata));
       if (answer) announceEnd(chatId, answer.status, failure ?? answer.content);
     },
     [patch, followStream, announceEnd],
@@ -508,6 +539,7 @@ export function useDataChat(): UseDataChatResult {
             messages,
             isStreaming: writing,
             catchUp: writing ? { messageId: last.id, lost: false, unreached: false } : null,
+            modelNotice: now.chosenModel ? null : (data.modelNotice ?? null),
           });
         }
       } catch (err) {
@@ -519,11 +551,23 @@ export function useDataChat(): UseDataChatResult {
     [stateOf, patch, applyStored],
   );
 
+  /** Says which model answers in place of a chosen one that was refused. */
+  const noticeLostModel = useCallback(
+    async (chatId: string, from: string) => {
+      const stored = await getDataChat(chatId).catch(() => null);
+      if (!stored?.model) return;
+      const { model } = stored;
+      const notice: ModelNotice = { code: 'model_unavailable', from, to: model.name };
+      patch(chatId, (s) => ({ modelNotice: notice, seenNotice: notice, ...(s.chat ? { chat: { ...s.chat, model } } : {}) }));
+    },
+    [patch],
+  );
+
   const sendMessage = useCallback(
     async (content: string, mode: AgentMode = 'standard'): Promise<void | false> => {
       const chatId = openIdRef.current;
       if (!chatId || sending.current.has(chatId)) return;
-      const { chat, isStreaming } = stateOf(chatId);
+      const { chat, messages, isStreaming, chosenModel, modelNotice } = stateOf(chatId);
       if (!chat || isStreaming) return;
 
       sending.current.add(chatId);
@@ -532,6 +576,9 @@ export function useDataChat(): UseDataChatResult {
         error: null,
         budgetRefusal: null,
         answerNowState: 'idle',
+        modelNotice: null,
+        // The first question of a chat can come from home: the notice was up for no time at all
+        seenNotice: messages.length > 0 ? modelNotice : null,
         streamEvents: [],
         preferenceSuggestions: [],
         autoSavedPreferences: [],
@@ -540,7 +587,15 @@ export function useDataChat(): UseDataChatResult {
       let messageId: string;
       try {
         // Creates the question and the pending answer
-        const { userMessage, assistantMessage } = await sendDataAgentMessage(chatId, content, mode);
+        const { userMessage, assistantMessage } = await sendDataAgentMessage(chatId, content, mode, chosenModel?.id).catch((err: unknown) => {
+          if (!chosenModel || !hasErrorCode(err, MODEL_NOT_AVAILABLE)) throw err;
+          // The chosen model was taken away, and nothing was made: the server chooses
+          patch(chatId, { chosenModel: null });
+          return sendDataAgentMessage(chatId, content, mode).then((sent) => {
+            void noticeLostModel(chatId, chosenModel.name);
+            return sent;
+          });
+        });
         messageId = assistantMessage.id;
         const createdAt = new Date().toISOString();
         patch(chatId, (s) => ({
@@ -561,6 +616,7 @@ export function useDataChat(): UseDataChatResult {
           ],
         }));
       } catch (err) {
+        patch(chatId, { modelNotice });
         const budgetRefusal = budgetRefusalOf(err, content);
         if (budgetRefusal) {
           patch(chatId, { budgetRefusal });
@@ -573,22 +629,10 @@ export function useDataChat(): UseDataChatResult {
       }
       return followStream(chatId, messageId);
     },
-    [stateOf, patch, refusedByOntology, followStream],
+    [stateOf, patch, refusedByOntology, followStream, noticeLostModel],
   );
 
-  const changeProvider = useCallback(
-    async (provider: string) => {
-      const chatId = openIdRef.current;
-      if (!chatId || !stateOf(chatId).chat) return;
-      try {
-        const updated = await updateDataChat(chatId, { llmProvider: provider });
-        patch(chatId, (s) => (s.chat ? { chat: { ...s.chat, llmProvider: updated.llmProvider } } : {}));
-      } catch (err) {
-        patch(chatId, { error: errorText(err, 'Failed to update provider') });
-      }
-    },
-    [stateOf, patch],
-  );
+  const chooseModel = useCallback((chosenModel: ChosenModel | null) => patchOpen({ chosenModel, modelNotice: null }), [patchOpen]);
 
   const toggleWebSearch = useCallback(async () => {
     const chatId = openIdRef.current;
@@ -688,7 +732,9 @@ export function useDataChat(): UseDataChatResult {
     sendMessage,
     answerNow,
     answerNowState: open.answerNowState,
-    changeProvider,
+    chosenModel: open.chosenModel,
+    chooseModel,
+    modelNotice: open.modelNotice,
     toggleWebSearch,
     cancelStream,
     clearError,

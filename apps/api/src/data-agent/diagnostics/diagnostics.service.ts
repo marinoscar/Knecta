@@ -2,7 +2,9 @@ import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common'
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
+import { LlmService } from '../../llm/llm.service';
 import { priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
+import { statedPrices, withBenchmarkPrices, withModelPrices, type RegisteredModelFacts } from '../../llm/registered-model-facts';
 import { buildBundle, type BundleFeedbackInput, type BundleQuestionInput, type BundleReviewInput, type BundleTraceInput } from './build-bundle';
 import { redactBundle, UNDECIDED_DIALECT } from './redact';
 import { sqlDialectForDatabaseType } from '../../ontologies/verified-queries/verified-query-match';
@@ -64,6 +66,8 @@ interface ChatRow {
 /** What every bundle of an ontology's chats needs. */
 interface BundleContext {
   prices: PriceOverride[];
+  /** Stated prices, by the model or the provider type that answered: read once per bundle or export. */
+  facts: Map<string, Promise<RegisteredModelFacts[]>>;
   sensitiveValues: string[] | null;
   modelNames: ModelNames;
   /** Dialect of the ontology's connection; null when it is not known. */
@@ -99,6 +103,7 @@ export class DiagnosticsService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly systemSettings?: SystemSettingsService,
+    @Optional() private readonly llm?: LlmService,
   ) {}
 
   /** The bundle of one assistant message of an already authorised chat. 404 when the chat or message is unknown. */
@@ -251,8 +256,8 @@ export class DiagnosticsService {
     const parsedPrices = priceOverridesSchema.safeParse(settings?.benchmarks?.prices ?? []);
     const prices = parsedPrices.success ? parsedPrices.data : [];
     const { modelNames, dialectOf } = await this.loadModelNames(ontologyId);
-    if (level !== 'shareable') return { prices, sensitiveValues: [], modelNames, dialectOf };
-    return { prices, sensitiveValues: await this.loadSensitiveValues(ontologyId, settings), modelNames, dialectOf };
+    if (level !== 'shareable') return { prices, facts: new Map(), sensitiveValues: [], modelNames, dialectOf };
+    return { prices, facts: new Map(), sensitiveValues: await this.loadSensitiveValues(ontologyId, settings), modelNames, dialectOf };
   }
 
   /**
@@ -316,6 +321,30 @@ export class DiagnosticsService {
     }
   }
 
+  /**
+   * The prices of the calls of one answer: those stated for the models of the
+   * provider that answered (#1389), then the settings. An answer that names no
+   * registered model (a benchmark arm, the environment, an older one) takes
+   * the provider its type stands for, after the settings.
+   */
+  private async pricesFor(metadata: unknown, traces: readonly BundleTraceInput[], context: BundleContext): Promise<PriceOverride[]> {
+    const { llm } = this;
+    const type = traces[0]?.provider;
+    if (!llm || !type) return context.prices;
+    const id = (metadata as { answerModel?: { id?: unknown } } | null)?.answerModel?.id;
+    const key = typeof id === 'string' ? id : type;
+    let read = context.facts.get(key);
+    if (!read) {
+      read = (typeof id === 'string' ? llm.modelFactsOfAnswer(id) : llm.modelFacts(type)).catch(() => {
+        this.logger.warn('Diagnostics: the stated prices of the models could not be read; the settings and the built-in table are used');
+        return [];
+      });
+      context.facts.set(key, read);
+    }
+    const facts = await read;
+    return typeof id === 'string' ? withModelPrices(context.prices, facts) : withBenchmarkPrices(context.prices, statedPrices(facts));
+  }
+
   private async build(
     chat: ChatRow,
     message: MessageRow,
@@ -332,7 +361,8 @@ export class DiagnosticsService {
           this.prisma.dataAgentAnswerFeedback.findMany({ where: { messageId: message.id }, orderBy: { createdAt: 'asc' } }),
           this.prisma.dataAgentAnswerReview.findUnique({ where: { messageId: message.id } }),
         ]);
-    const full = buildBundle({ message, chat, question, traces, feedback, review, prices: context.prices, modelNames: context.modelNames, now: new Date() });
+    const prices = await this.pricesFor(message.metadata, traces, context);
+    const full = buildBundle({ message, chat, question, traces, feedback, review, prices, modelNames: context.modelNames, now: new Date() });
     if (level === 'full') return full;
     return redactBundle(full, {
       connectionDialect: context.dialectOf(full.review?.correctedSql as string | null | undefined),

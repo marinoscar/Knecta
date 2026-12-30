@@ -1,5 +1,5 @@
 // Administration → Groups (mocks access-control/01 and 02, #1384): the groups
-// that connections, semantic models and ontologies are shared with.
+// that connections, semantic models, ontologies and AI models are shared with.
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';

@@ -3,7 +3,7 @@ import { answerErrorText } from '../../../components/data-agent/answerError';
 import { REQUEST_ERROR_MESSAGE } from '../../../services/http';
 
 describe('answerErrorText (#817)', () => {
-  it.each(['setup_failed', 'no_user_message', 'interrupted', 'abandoned', 'ontology_access_removed'])('says %s in words', (code) => {
+  it.each(['setup_failed', 'no_user_message', 'provider_not_available', 'interrupted', 'abandoned', 'ontology_access_removed'])('says %s in words', (code) => {
     const text = answerErrorText(code);
     expect(text).toBeTruthy();
     expect(text).not.toContain('_');

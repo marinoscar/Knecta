@@ -26,6 +26,7 @@ export interface UserSettingsValue {
     useProviderImage: boolean;
     customImageUrl?: string | null;
   };
+  /** Read only, see `userSettingsSchema`. */
   defaultProvider?: string;
   notifications?: {
     browser?: boolean;

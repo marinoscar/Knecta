@@ -52,7 +52,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
       },
       {
         title: 'Groups',
-        description: 'Teams you share ontologies, semantic models and connections with.',
+        description: 'Teams you share ontologies, semantic models, connections and AI models with.',
         Icon: GroupsOutlinedIcon,
         path: '/admin/settings/groups',
         // `users:read` is what GET /api/groups enforces; changing a group needs `users:write`.
@@ -90,7 +90,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
     cards: [
       {
         title: 'LLM providers',
-        description: 'Add, test and choose the default AI providers.',
+        description: 'The AI providers, their models and who can use each model.',
         Icon: MemoryOutlinedIcon,
         path: '/admin/settings/llm-providers',
         // Every role can read the enabled providers (the chat's model picker),

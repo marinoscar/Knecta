@@ -122,7 +122,7 @@ export interface BuildBundleInput {
   feedback?: readonly BundleFeedbackInput[] | null;
   /** The message's answer review; null when there is none. */
   review?: BundleReviewInput | null;
-  /** Price overrides (`benchmarks.prices`); the built-in table is used without them. */
+  /** Price overrides (`benchmarks.prices`, with the stated prices of the models); the built-in table is used without them. */
   prices?: readonly PriceOverride[] | null;
   /**
    * Accepted so one input object serves `buildBundle` and `redactBundle`;
@@ -195,6 +195,12 @@ function checkList(value: unknown) {
   return recs(value)
     .filter((c) => typeof c.name === 'string')
     .map((c) => ({ name: c.name as string, outcome: str(c.outcome), detail: text(c.detail) }));
+}
+
+function answerModelOf(meta: Rec): DiagnosticBundle['header']['answerModel'] {
+  const model = rec(meta.answerModel);
+  const name = str(model?.name);
+  return name ? { name, provider: str(model?.provider) } : null;
 }
 
 export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
@@ -286,6 +292,7 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
       createdAt: iso(message.createdAt),
       benchmark: !!input.chat.benchmarkId,
       context: rec(diagnostics?.context),
+      answerModel: answerModelOf(meta),
     },
     question: {
       text: text(input.question?.content),

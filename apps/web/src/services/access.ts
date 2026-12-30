@@ -1,4 +1,4 @@
-/** Who can reach a connection, a semantic model or an ontology (docs/specs/ACCESS-CONTROL.md). */
+/** Who can reach a connection, a semantic model, an ontology or an LLM model (docs/specs/ACCESS-CONTROL.md). */
 import type { AccessLevel, GrantLevel, ItemOwner, SharedItemType, UserListItem, UsersResponse } from '../types';
 import { api } from './api';
 import { getGroup } from './groups';
@@ -21,6 +21,8 @@ export interface SharingState {
   owner: ItemOwner | null;
   myLevel: AccessLevel;
   canShare: boolean;
+  /** Only for an LLM model. True: everyone may use it, whatever its grants say. */
+  isDefault?: boolean;
   /** Only with level `owner`, as the two below. */
   everyone?: GrantLevel | null;
   everyoneGrantId?: string | null;
@@ -29,7 +31,7 @@ export interface SharingState {
 
 export type SubjectRef = { kind: 'everyone' } | { kind: 'user' | 'group'; id: string };
 
-const PATH: Record<SharedItemType, string> = { connection: 'connections', semantic_model: 'semantic-models', ontology: 'ontologies' };
+const PATH: Record<SharedItemType, string> = { connection: 'connections', semantic_model: 'semantic-models', ontology: 'ontologies', ai_model: 'llm/models' };
 const pathOf = (type: SharedItemType, id: string) => `/${PATH[type]}/${id}/access`;
 
 export const getSharing = (type: SharedItemType, id: string): Promise<SharingState> => api.get<SharingState>(pathOf(type, id));

@@ -18,7 +18,7 @@ import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver
 import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
-import { modelWindowTokens } from '../../llm/model-windows';
+import { windowOf, type RegisteredModelFacts } from '../../llm/registered-model-facts';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -319,9 +319,8 @@ export class DatasetQueryDraftService {
     const request = {
       semanticModelId: modelId,
       ...resolveRequestContext(stored.generationContext, undefined),
-      windowTokens: modelWindowTokens(chat.provider, chat.info?.model),
+      ...windowOf(chat),
       person,
-      model: chat.info?.model,
     };
     // The files about the tables the prompt shows, each on its own source
     const shown = cross
@@ -372,6 +371,7 @@ export class DatasetQueryDraftService {
         llm: chat.llm,
         provider: chat.provider,
         info: chat.info,
+        facts: chat.facts,
         phase: PHASE,
         purpose: 'draft_dataset_query',
         schema: QueryDraftOutputSchema,
@@ -587,11 +587,11 @@ export class DatasetQueryDraftService {
   }
 
   /** The chat model of the phase; 409 `LLM_NOT_CONFIGURED` when none can be built. */
-  private async chatModel(): Promise<{ llm: BaseChatModel; provider: string; info: PhaseModelInfo }> {
+  private async chatModel(): Promise<{ llm: BaseChatModel; provider: string; info: PhaseModelInfo; facts: RegisteredModelFacts[] }> {
     try {
-      const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
+      const { provider, agentConfig, client, facts } = await this.agentService.resolveAgentConfig();
       const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, PHASE);
-      return { llm: await this.llmService.getChatModel(provider, config, client), provider, info };
+      return { llm: await this.llmService.getChatModel(provider, config, client), provider, info, facts };
     } catch (error) {
       this.logger.warn(`No chat model for the ${PHASE} phase (${(error as Error)?.name ?? 'Error'})`);
       throw new ConflictException({

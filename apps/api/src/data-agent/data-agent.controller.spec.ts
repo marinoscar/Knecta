@@ -45,10 +45,11 @@ describe('DataAgentController', () => {
   });
 
   describe('Deep research mode (DA4.15)', () => {
-    it('sends a standard message with the same call as before', async () => {
+    it('sends the mode, and the model only when the question names one (#1393)', async () => {
       await controller.sendMessage(mockChatId, { content: 'Q', mode: 'standard' } as any, USER);
-      expect(mockService.createMessagePair).toHaveBeenCalledWith(mockChatId, 'Q', USER);
-      expect(mockService.createMessagePair.mock.calls[0]).toHaveLength(3);
+      expect(mockService.createMessagePair).toHaveBeenLastCalledWith(mockChatId, 'Q', USER, { mode: 'standard' });
+      await controller.sendMessage(mockChatId, { content: 'Q', mode: 'standard', modelId: 'model-1' } as any, USER);
+      expect(mockService.createMessagePair).toHaveBeenLastCalledWith(mockChatId, 'Q', USER, { mode: 'standard', modelId: 'model-1' });
     });
 
     it('passes deep_research to the service', async () => {

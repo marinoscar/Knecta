@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { credentialsOf, hideSecrets, rememberCredentials, traceErrorText } from './credential-redaction';
 import { LlmService } from './llm.service';
 import { LlmProviderService } from './llm-provider.service';
+import { credentialRedactor } from './provider-test';
 
 const hex = (bytes: number) => randomBytes(bytes).toString('hex');
 /** Lower-case letters only: no shape tells it is a key. */
@@ -27,6 +28,15 @@ describe('credentialsOf', () => {
     expect(credentialsOf('openai', { apiKey, model: 'gpt-5.2' })).toEqual([apiKey]);
     expect(credentialsOf('openai', { apiKey: '  ' })).toEqual([]);
     expect(credentialsOf('openai', undefined as never)).toEqual([]);
+  });
+
+  it('takes the key and every header value of a model server of its own, and not its address', () => {
+    const config = { baseUrl: 'https://llm.example.com', apiKey: 'own-key', headers: { 'X-Team': 'team-value', 'X-Zone': ' zone/value ', 'X-None': '' } };
+    expect(credentialsOf('openai_compatible', config)).toEqual(['own-key', 'team-value', ' zone/value ']);
+    expect(credentialRedactor('openai_compatible', config)('own-key team-value (zone/value) zone%2Fvalue sk-ab***wxyz at https://llm.example.com')).toBe(
+      '[hidden] [hidden] ([hidden]) [hidden] [hidden] at https://llm.example.com',
+    );
+    expect(credentialsOf('openai_compatible', { baseUrl: 'https://llm.example.com' })).toEqual([]);
   });
 });
 
@@ -74,6 +84,22 @@ describe('traceErrorText', () => {
     await service.getChatModel('openai');
 
     expect(traceErrorText(text)).toBe('The provider did not like [hidden] at all');
+  });
+
+  it('hides the key and the headers of a model server of its own, as stored, trimmed and URL-encoded', async () => {
+    const [apiKey, team] = [wordLike(), wordLike()];
+    const zone = ` ${wordLike()}/x `;
+    const config = { baseUrl: 'https://llm.example.com/v1', model: 'local-model', apiKey, headers: { 'X-Team': team, 'X-Zone': zone } };
+    const provider = { id: 'p1', type: 'openai_compatible', config };
+    const service = new LlmService(
+      { get: () => undefined } as unknown as ConfigService,
+      { resolveProvider: async () => provider, getDecryptedConfig: async () => config } as unknown as LlmProviderService,
+    );
+    await service.getChatModel('openai_compatible');
+
+    expect(traceErrorText(new Error(`refused ${apiKey}, ${team}, (${zone.trim()}) and ${encodeURIComponent(zone.trim())} by local-model`))).toBe(
+      'refused [hidden], [hidden], ([hidden]) and [hidden] by local-model',
+    );
   });
 
   it('ignores a value too short to be a credential', () => {

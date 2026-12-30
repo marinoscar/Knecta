@@ -337,7 +337,7 @@ describe('useDataChat — Deep research (DA4.16)', () => {
 
   it('sends the mode and marks the pending answer as Deep research', async () => {
     const { stream, sending, assistant } = await setup('deep_research');
-    expect(api.sendDataAgentMessage).toHaveBeenCalledWith('chat-1', 'What is revenue by region?', 'deep_research');
+    expect(api.sendDataAgentMessage).toHaveBeenCalledWith('chat-1', 'What is revenue by region?', 'deep_research', undefined);
     expect(assistant().metadata?.mode).toBe('deep_research');
     await act(async () => {
       stream.push({ type: 'message_complete', content: 'Report', status: 'complete', metadata: { mode: 'deep_research' } });
@@ -348,7 +348,7 @@ describe('useDataChat — Deep research (DA4.16)', () => {
 
   it('sends Standard by default', async () => {
     const { stream, sending, assistant } = await setup();
-    expect(api.sendDataAgentMessage).toHaveBeenCalledWith('chat-1', 'What is revenue by region?', 'standard');
+    expect(api.sendDataAgentMessage).toHaveBeenCalledWith('chat-1', 'What is revenue by region?', 'standard', undefined);
     expect(assistant().metadata?.mode).toBeUndefined();
     await act(async () => {
       stream.push({ type: 'message_complete', content: 'Done', status: 'complete', metadata: {} });
@@ -388,5 +388,103 @@ describe('useDataChat — Deep research (DA4.16)', () => {
       stream.close();
       await sending;
     });
+  });
+});
+
+describe('useDataChat — the model of a question (#1394)', () => {
+  const OPUS = { id: 'm-opus', name: 'Claude Opus' };
+  const SONNET = { id: 'm-sonnet', name: 'Claude Sonnet' };
+  const notice = { code: 'model_unavailable' as const, from: OPUS.name, to: SONNET.name };
+  const refusal = Object.assign(new Error('Not yours'), { status: 403, code: 'MODEL_NOT_AVAILABLE' });
+  const sentModels = () => vi.mocked(api.sendDataAgentMessage).mock.calls.map((call) => call[3]);
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(api.api.getAccessToken).mockReturnValue('token');
+    vi.mocked(api.sendDataAgentMessage).mockResolvedValue({ userMessage: { id: 'u-1' }, assistantMessage: { id: 'a-1' } } as any);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function open(stored: Partial<DataChat> = {}) {
+    vi.mocked(api.getDataChat).mockResolvedValue({ ...chat, model: SONNET, ...stored });
+    const { result } = renderHook(() => useDataChat());
+    await act(async () => {
+      await result.current.loadChat('chat-1');
+    });
+    /** One question, answered with this metadata. */
+    const ask = async (metadata: object = {}) => {
+      const stream = controllableStream();
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stream.response));
+      stream.push({ type: 'message_complete', content: 'Done', status: 'complete', metadata });
+      stream.close();
+      await act(async () => {
+        await result.current.sendMessage('Q');
+      });
+    };
+    return { result, ask };
+  }
+
+  it('names a model only after a choice, which holds for the next questions of the chat', async () => {
+    const { result, ask } = await open();
+    await ask();
+    act(() => result.current.chooseModel(OPUS));
+    await ask();
+    await ask();
+    expect(sentModels()).toEqual([undefined, 'm-opus', 'm-opus']);
+    expect(result.current.chosenModel).toEqual(OPUS);
+  });
+
+  it('knows from the answer which model the next question goes to', async () => {
+    const { result, ask } = await open();
+    await ask({ answerModel: { ...OPUS, provider: 'Anthropic' } });
+    expect(result.current.chat?.model).toEqual(OPUS);
+  });
+
+  it('shows the notice of the chat until the next question, whose answer does not bring it back', async () => {
+    const { result, ask } = await open({ modelNotice: notice, messages: [{ id: 'old', role: 'user', content: 'Before' } as any] });
+    expect(result.current.modelNotice).toEqual(notice);
+    await ask({ answerModel: { ...SONNET, provider: 'Anthropic' }, modelNotice: notice });
+    expect(result.current.modelNotice).toBeNull();
+  });
+
+  it('shows it after the first answer of a new chat, which home sends before anyone can read it', async () => {
+    const { result, ask } = await open({ modelNotice: notice, messages: [] });
+    await ask({ answerModel: { ...SONNET, provider: 'Anthropic' }, modelNotice: notice });
+    expect(result.current.modelNotice).toEqual(notice);
+    await ask({ answerModel: { ...SONNET, provider: 'Anthropic' } });
+    expect(result.current.modelNotice).toBeNull();
+  });
+
+  it('shows the notice of an answer whose model was lost after the question was sent', async () => {
+    const { result, ask } = await open();
+    act(() => result.current.chooseModel(OPUS));
+    await ask({ answerModel: { ...SONNET, provider: 'Anthropic' }, modelNotice: notice });
+    expect(result.current.modelNotice).toEqual(notice);
+    expect(result.current.chosenModel).toBeNull();
+    await ask();
+    expect(sentModels()).toEqual(['m-opus', undefined]);
+    expect(result.current.modelNotice).toBeNull();
+  });
+
+  it('asks again without the chosen model when it was taken away, and says so', async () => {
+    const { result, ask } = await open();
+    act(() => result.current.chooseModel(OPUS));
+    vi.mocked(api.sendDataAgentMessage).mockRejectedValueOnce(refusal);
+    await ask();
+    expect(sentModels()).toEqual(['m-opus', undefined]);
+    expect(result.current.error).toBeNull();
+    expect(result.current.messages.map((m) => m.content)).toEqual(['Q', 'Done']);
+    await waitFor(() => expect(result.current.modelNotice).toEqual(notice));
+    expect(result.current.chosenModel).toBeNull();
+  });
+
+  it('keeps the notice when the question could not be sent', async () => {
+    const { result, ask } = await open({ modelNotice: notice });
+    vi.mocked(api.sendDataAgentMessage).mockRejectedValue(Object.assign(new Error('Boom'), { status: 500 }));
+    await ask();
+    expect(result.current.error).toBe('Boom');
+    expect(result.current.modelNotice).toEqual(notice);
   });
 });

@@ -23,7 +23,7 @@ The Settings feature provides a flexible, type-safe configuration framework for 
 
 ### Core Capabilities
 
-- **User Settings**: Per-user preferences (theme, profile, default LLM provider)
+- **User Settings**: Per-user preferences (theme, profile, default AI model)
 - **System Settings**: Global application configuration (web search switch, UI overrides, Data Agent provider config)
 - **Optimistic Concurrency**: Version-based conflict detection with 409 responses
 - **Deep Partial Updates**: PATCH endpoints support nested object merging
@@ -34,7 +34,7 @@ The Settings feature provides a flexible, type-safe configuration framework for 
 
 ### Use Cases
 
-1. **User Customization**: Users set theme preference, profile image, and default LLM provider
+1. **User Customization**: Users set theme preference, profile image, and default AI model
 2. **Admin Control**: Admins configure web search and global UI settings
 3. **Data Agent Configuration**: Admins configure per-provider LLM model settings (temperature, reasoning level)
 4. **Graceful Defaults**: Missing settings keys use default values from Zod schemas
@@ -53,7 +53,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 │                                                               │
 │  SettingsPage → useUserSettings hook → API client          │
 │  SystemSettingsPage → useSystemSettings hook → API client  │
-│  ThemeSettings, ProfileSettings, DefaultProviderSettings    │
+│  ThemeSettings, ProfileSettings, DefaultModelSettings       │
 │  UISettings, WebSearchSettingsForm, DataAgentSettings       │
 └────────────────────────────┬────────────────────────────────┘
                              │ HTTPS (Nginx)
@@ -87,7 +87,7 @@ The settings framework follows a clean layered architecture with JSONB storage a
 
 #### Frontend
 - **Pages**: a hub and one page per card, under `apps/web/src/pages/settings/` (user, `/settings`) and `apps/web/src/pages/admin/` (administration, `/admin/settings`); the cards are declared in `apps/web/src/config/userSettingsSections.ts` and `adminSections.ts`
-- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `WebSearchSettingsForm.tsx`, `DataAgentSettings.tsx` and one form per settings block)
+- **Components**: `apps/web/src/components/settings/` (`ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultModelSettings.tsx`) and `apps/web/src/components/admin/` (`UISettings.tsx`, `WebSearchSettingsForm.tsx`, `DataAgentSettings.tsx` and one form per settings block)
 - **Hooks**: `useUserSettings.ts`, `useSystemSettings.ts` - State management and optimistic concurrency
 - **Types**: TypeScript interfaces matching Zod schemas
 - **API Client**: `services/api.ts` - HTTP requests with `If-Match` header handling
@@ -148,7 +148,7 @@ export const userSettingsSchema = z.object({
     useProviderImage: z.boolean(),
     customImageUrl: z.string().url().nullable().optional(),
   }),
-  defaultProvider: z.string().max(50).optional(),
+  defaultProvider: z.string().max(50).optional(), // from before #1393: read, no longer written
   notifications: z.object({ browser, email, sms }).optional(), // each an optional boolean
   dataAgent: z.object({ activityLogOpen: z.boolean().optional() }).optional(),
   timeZone: timeZoneSchema.optional(), // apps/api/src/common/time/time-zone.ts
@@ -163,10 +163,13 @@ export const userSettingsSchema = z.object({
 | `profile.displayName` | String | `undefined` | Optional display name (synced to `users.display_name` column) |
 | `profile.useProviderImage` | Boolean | `true` | Use OAuth provider profile image (Google avatar) |
 | `profile.customImageUrl` | String | `undefined` | Custom profile image URL (overrides provider image) |
-| `defaultProvider` | String | `undefined` | User's preferred LLM provider for Data Agent ('openai', 'anthropic', 'azure') |
 | `notifications.browser` / `.email` / `.sms` | Boolean | `undefined` | Notification channels |
 | `dataAgent.activityLogOpen` | Boolean | `undefined` (closed) | The activity log under the Data Agent's activity line is open (DA5.2, #472); PATCH merges `dataAgent` key by key |
 | `timeZone` | String | `undefined` (not chosen) | The person's time zone: an IANA id or `UTC`; an offset, an abbreviation or an unknown name is 400. PATCH `null` removes it; PUT without it removes it. Returned by `GET /api/auth/me` (`null` when absent). Personal data: never logged with content, never in user lists or exports (`docs/specs/TIME-ZONES.md`) |
+
+**Default model** (`defaultModelId`, #1393): the registered model the person's questions run on when the chat has none yet. It is in the requests and responses of the three routes, but not in the stored JSON: it has the columns `user_settings.default_model_id` (set null when the model is deleted) and `default_model_name` (stays, for the notice), because a server of the version before drops JSON keys it does not know. One the person cannot use is 400 `MODEL_NOT_AVAILABLE`; the stored one sent back by a `PUT` is accepted. `null` removes it. When it is lost later, `GET` still returns it and questions run on the platform's default, the first with a notice, until the model is back. `default_model_name` is null once the notice was given ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#which-model-a-question-runs-on-1393)).
+
+`defaultProvider` in the stored JSON is what it replaced. It is still read, as a model of that provider, until the person chooses a model or a question reports it as lost (it then becomes the id of that model), and is no longer returned or accepted: in a request it is ignored (for one release).
 
 ### Default Values
 
@@ -229,9 +232,8 @@ const merged = {
 Special handling:
 - `undefined` (field left out) = don't change
 - `profile.customImageUrl: null` = clear the custom image URL
-- `timeZone: null` = remove the time zone (with `profile.customImageUrl`, the only nullable fields)
+- `timeZone: null` = remove the time zone; `defaultModelId: null` = remove the default model (with `profile.customImageUrl`, the only nullable fields)
 - `profile.displayName: ""` = clear the display name (`users.display_name` becomes `null`)
-- `defaultProvider` cannot be cleared with `null` or by leaving it out; PATCH keeps the stored value
 
 ---
 
@@ -268,12 +270,14 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 |-------|------|---------|-------------|
 | `ui.allowUserThemeOverride` | Boolean | `true` | Stored and editable (Administration > Interface); no code enforces it today |
 | `features` | Record<string, boolean> | `{}` | `webSearchEnabled` (off unless set, Administration > Web search) lets the Data Agent search the web. No code reads another key; the API still accepts and keeps them |
-| `agentConfigs.dataAgent.<provider>.model` | String (max 100) | unset | Model name; unset uses the provider's configured model |
+| `agentConfigs.dataAgent.<provider>.model` | String (max 100) | unset | Model name, used only when no registered model answers (below); unset uses the provider's configured model |
 | `agentConfigs.dataAgent.<provider>.temperature` | Number 0-2 | unset | Temperature |
 | `agentConfigs.dataAgent.<provider>.reasoningLevel` | String (max 50) | unset | Reasoning effort, see below |
 | `agentConfigs.dataAgent.<provider>.phases` | Object | unset | Per-phase overrides, see below |
 
-`<provider>` is the provider type, such as `openai`, `anthropic`, `azure_openai` or `snowflake_cortex`. `agentConfigs.semanticModel.<provider>` takes the same four fields with its own phase names.
+`<provider>` is the provider type, such as `openai`, `anthropic`, `azure_openai`, `snowflake_cortex` or `openai_compatible`; providers of one type share the entry. `agentConfigs.semanticModel.<provider>` takes the same four fields with its own phase names.
+
+**What `agentConfigs.dataAgent.<provider>.model` does (#1388).** An answer that runs on a registered model, which is every answer of a deployment with an enabled model in the database, does not read it, nor the `model` of a phase: the registered model and its settings per step name the model. The entry still gives the effort and the temperature that a step of the model leaves out. The two `model` fields apply to a provider configured by environment variables, and, through the benchmark's settings snapshot, to a benchmark arm, whose own model replaces them. See [LLM-PROVIDERS.md](LLM-PROVIDERS.md#what-a-data-agent-answer-runs-on-1388).
 
 ### Default Values
 
@@ -290,7 +294,7 @@ Initial system settings row created during seed:
 
 ### Data Agent Provider Configuration
 
-Admins can configure LLM model settings per provider (Administration > Agent configuration). They are used by the Data Agent when executing its phases. A provider's entry applies to every answer that runs on that provider, also when the chat names none and so runs on the default provider (#1093); it is looked up under the provider type as given, then under its alias (`azure` is `azure_openai`).
+Admins can configure LLM model settings per provider (Administration > Agent configuration). They are used by the Data Agent when executing its phases. A type's entry applies to every answer that runs on a provider of that type, whether a registered model or the environment answers; it is looked up under the provider type as given, then under its alias (`azure` is `azure_openai`).
 
 #### Reasoning Level Mapping
 
@@ -333,12 +337,13 @@ phases?: Partial<Record<
 >>
 ```
 
+- The `model` of a phase is not read when a registered model answers (#1388, above).
 - A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql`, `research_scope` and `research_investigate`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). `research_investigate` is its investigation loop, called only with `dataAgent.research.investigation.mode` `tools` (#859); it uses tools and may think. See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app the three research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
-- The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
+- The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with an effort list per phase and a **Reset to defaults** button. It has no model fields for the Data Agent (#1391): its models are registered under Administration → LLM providers, and the step settings of a model win over the effort and temperature here (`docs/specs/LLM-PROVIDERS.md`, "LlmModelDialog"). A phase model stored before stays as stored. The semantic model agent keeps its model fields.
 
-![Agent configuration, per-phase model and effort fields](../ux/screenshots/web-admin-agents-research-phases-desktop-dark.png)
+![Agent configuration, per-phase effort fields](../ux/screenshots/web-admin-agents-research-phases-desktop-dark.png)
 *Advanced: per phase, with the phases of Deep research at the end of the list. Sample data.*
 
 ```json
@@ -426,7 +431,7 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
 | `semanticModel.traces.retentionDays` | Integer: `0`, or 7-3650 | `90` | #741: days the LLM traces of AI suggestions and drafts are kept; `0` keeps everything. See below. Editable at Administration > Semantic models |
 | `semanticModel.llm.callTimeoutSeconds` | Integer: `0`, or 10-1800 | `120` | #828: time limit of one model call of a suggestion or a draft, passed to the provider client; `0` means none. The request as a whole ends after 50 seconds (504 `REQUEST_TIMED_OUT`), so only a value under 50 ends a call sooner. Generation runs do not use it. Editable at Administration > Semantic models |
-| `semanticModel.llm.maxOutputTokens` | Integer: `0`, or 1000-128000 | `16000` | DA6.1 (#845): most output tokens of one model call of generation, suggestions, drafts and domain suggestions (those of a business ontology included), reasoning tokens included; `0` means none is set. A run whose replies are cut (wide tables, many columns per call) needs a higher limit or a smaller `describe.columnsPerCall`. This much of the window (capped by the model's maximum; 16000 when `0`) is also kept for the answer when the context of a call is chosen (#1418). Editable at Administration > Semantic models |
+| `semanticModel.llm.maxOutputTokens` | Integer: `0`, or 1000-128000 | `16000` | DA6.1 (#845): most output tokens of one model call of generation, suggestions, drafts and domain suggestions (those of a business ontology included), reasoning tokens included; `0` means none is set. A run whose replies are cut (wide tables, many columns per call) needs a higher limit or a smaller `describe.columnsPerCall`. A model with a [stated context window](LLM-PROVIDERS.md#stated-context-window-and-prices) is asked for at most a quarter of it (#1455). What is asked for (that of 16000 when `0`) is also kept for the answer when the context of a call is chosen (#1418). Editable at Administration > Semantic models |
 | `semanticModel.context.wholeShare` | Number 0.05-0.9 | `0.25` | #1339: a generation context of at most this share of the model's window goes whole into every call; a larger one is [read in parts](SEMANTIC-MODELS.md#what-a-model-call-gets). An unknown window counts as 120,000 tokens for this choice. Editable at Administration > Semantic models, as a percentage |
 | `semanticModel.context.callShare` | Number 0.1-0.9 | `0.4` | #1339: the most of the window that the context of one call takes when it does not go whole. A call takes less when the window minus the answer allowance (`llm.maxOutputTokens`) and the prompt leaves less; notes and general sections are never dropped (#1418). Smaller than `wholeShare` is 400. Editable at Administration > Semantic models, as a percentage |
 | `semanticModel.context.files.maxPdfMb` | Integer 1-50 | `50` | #1337: largest PDF, in MB, that can be added to the context of a semantic model (413 `PAYLOAD_TOO_LARGE`). It only lowers the PDF limit: text files are always 20 MB. Applies to the next upload. Editable at Administration > Semantic models |
@@ -636,7 +641,7 @@ What the Data Agent shows while it works, and how long one model call may take. 
 | `llm.callTimeoutSeconds` | `120` | 0, or 10-1800 | Longest silence of one Data Agent model call: the time since the last streamed fragment, or since the start. Passed to the provider client too; 0 means none. The last attempt past it fails the step (`llm_timeout`) |
 | `llm.callMaxSeconds` | `300` | 0, or 30-3600 | DA6.2 (#846): longest time of one attempt of a model call in all, whether or not the reply keeps arriving; 0 means none. Then as above |
 | `llm.degenerateOutputChars` | `4000` | 0, or 500-100000 | DA6.2 (#846): blank characters (spaces, tabs, line breaks) in a row in a streamed reply after which the attempt is stopped: the model no longer makes progress. 0 turns the check off. It needs `activity.enabled` for structured replies, which are streamed only then |
-| `llm.maxOutputTokens` | `16000` | 0, or 1000-128000 | DA6.1 (#845): most output tokens of one Data Agent model call, the schema-only benchmark arm included. Reasoning tokens count as output tokens. 0 means none is set and the provider's maximum applies. A structured reply cut at it is asked for once more (`llm_retry`, `output_limit`). A model known to accept less gets its own maximum; an Anthropic thinking budget raises the limit to the budget plus 4,000 ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#output-token-limit-da61)). An answer or report cut at it says "The answer was cut at the output limit." |
+| `llm.maxOutputTokens` | `16000` | 0, or 1000-128000 | DA6.1 (#845): most output tokens of one Data Agent model call, the schema-only benchmark arm included. Reasoning tokens count as output tokens. 0 means none is set and the provider's maximum applies. A structured reply cut at it is asked for once more (`llm_retry`, `output_limit`). A model known to accept less gets its own maximum, and one with a [stated context window](LLM-PROVIDERS.md#stated-context-window-and-prices) at most a quarter of it (#1455); an Anthropic thinking budget raises the limit to the budget plus 4,000 ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#output-token-limit-da61)). An answer or report cut at it says "The answer was cut at the output limit." |
 
 ### Benchmarks settings (`benchmarks`, epic #237)
 
@@ -650,7 +655,7 @@ The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` i
 | `trialTimeoutSeconds` | `180` | integer 10-3600 | Time allowed for one trial |
 | `healthMaxErrorRate` | `0.05` | 0-1 | Share of errored trials above which a run is reported unhealthy |
 | `maxArms` | `6` | integer 1-20 | Most arms (model or mode variants) in one benchmark |
-| `prices` | none | up to 200 entries | Optional price overrides: `{ provider, model, inputPerMTok, cachedInputPerMTok?, outputPerMTok }`, USD per million tokens; the built-in price table covers the rest |
+| `prices` | none | up to 200 entries | Optional price overrides: `{ provider, model, inputPerMTok, cachedInputPerMTok?, outputPerMTok }`, USD per million tokens; prices stated on a [registered model](LLM-PROVIDERS.md#stated-context-window-and-prices), then the built-in price table, cover the rest. A model with none of the three has an unknown cost, never 0, and the budget does not count it |
 
 Permissions `benchmarks:read` and `benchmarks:run` are Admin only; the environment variable `BENCHMARK_DB_NAME` (default `knecta_benchmark`) names the database of the built-in suite and is not a system setting.
 
@@ -961,7 +966,7 @@ GET /api/user-settings
       "useProviderImage": false,
       "customImageUrl": "https://example.com/avatar.png"
     },
-    "defaultProvider": "anthropic",
+    "defaultModelId": "2f6c0f7e-0c3b-4c55-9b0e-6f1d2a7c9e10",
     "updatedAt": "2025-01-15T10:00:00Z",
     "version": 5
   }
@@ -990,7 +995,7 @@ PUT /api/user-settings
     "displayName": "Alice Johnson",
     "useProviderImage": true
   },
-  "defaultProvider": "openai"
+  "defaultModelId": "2f6c0f7e-0c3b-4c55-9b0e-6f1d2a7c9e10"
 }
 ```
 
@@ -1117,7 +1122,7 @@ If-Match: 13
 
 ### User Settings Pages
 
-`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **Default AI provider**, **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiProviderSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
+`/settings` is a hub of cards (`apps/web/src/config/userSettingsSections.ts`): **Profile**, **Appearance**, **Sign-in and security**, **Access tokens**, **AI model** (with two or more models in `GET /api/llm/models`), **AI usage** and **Connected apps**. The settings object of this document is edited by three of them, each in its own page under `apps/web/src/pages/settings/` (`ProfileSettingsPage.tsx`, `AppearanceSettingsPage.tsx`, `AiModelSettingsPage.tsx`), sharing `UserSettingsFrame.tsx`, which uses `useUserSettings()`. A change is saved through the hook with `PATCH` and reported with a snackbar.
 
 ---
 
@@ -1176,17 +1181,17 @@ If-Match: 13
 
 ---
 
-### Default Provider Settings Component
+### Default Model Settings Component
 
-**Location**: `apps/web/src/components/settings/DefaultProviderSettings.tsx`
+**Location**: `apps/web/src/components/settings/DefaultModelSettings.tsx` (Settings → AI model, `/settings/ai-model`)
 
-**Purpose**: Select default LLM provider for Data Agent
+**Purpose**: The model a person's new questions start with
 
 **Features**:
-- Dropdown with available providers (from `GET /api/llm/providers`)
-- Displays provider name and icon
-- Saves to `userSettings.defaultProvider`
-- Used by Data Agent to determine which LLM to use when multiple providers are configured
+- One choice from the models of `GET /api/llm/models`, under one heading per provider, with their descriptions and "Default" on the platform's default
+- Saved to `userSettings.defaultModelId` as soon as it is chosen
+- The card is hidden from a person with fewer than two models
+- Details: `docs/specs/LLM-PROVIDERS.md`, "Default Model of a Person"
 
 ---
 
@@ -1238,7 +1243,7 @@ If-Match: 13
 
 **Features**:
 - One section per enabled LLM provider
-- Model text field (the provider's own model as placeholder)
+- No model field: models are chosen under LLM providers (#1391)
 - Temperature slider (0-2 with 0.1 step)
 - Reasoning level select (None/Low/Medium/High for OpenAI and Azure; None/Adaptive/Custom Budget for Anthropic)
 - **Advanced: per phase** overrides (`DataAgentPhaseSettings.tsx`)
@@ -1438,7 +1443,7 @@ Audit events enable:
 | `apps/web/src/config/userSettingsSections.ts`, `adminSections.ts` | Card declarations |
 | `apps/web/src/pages/settings/` | User settings hub and card pages |
 | `apps/web/src/pages/admin/` | Administration hub and card pages |
-| `apps/web/src/components/settings/` | Theme, profile and default provider components; page shell |
+| `apps/web/src/components/settings/` | Theme, profile and default model components; page shell |
 | `apps/web/src/components/admin/` | System settings forms |
 | `apps/web/src/hooks/useUserSettings.ts`, `useSystemSettings.ts` | State and API calls |
 
@@ -1591,7 +1596,7 @@ File: `apps/web/src/__tests__/components/admin/DataAgentSettings.test.tsx`
    - Change theme → Verify UI updates immediately
    - Set display name → Save → Verify name appears in user menu
    - Upload custom avatar → Save → Verify image appears in header
-   - Set default provider → Save → Verify Data Agent uses provider
+   - With two or more models: Settings → AI model → choose one → Verify a new question names it in its box and in its answer
 
 2. **System Settings**:
    - Login as admin
@@ -1670,7 +1675,7 @@ The Settings feature provides a production-ready, type-safe configuration framew
 - **Concurrency Control**: Version-based optimistic locking prevents lost updates
 - **Audit Trail**: System settings changes logged for compliance and debugging
 - **Deep Partial Updates**: PATCH endpoints support nested object merging
-- **User Preferences**: Theme, profile, and LLM provider defaults
+- **User Preferences**: Theme, profile, and default AI model
 - **Admin Control**: Web search, UI overrides, and Data Agent configuration
 - **Data Integrity**: Display name synced between settings and users table
 

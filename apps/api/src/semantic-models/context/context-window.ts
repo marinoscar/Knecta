@@ -12,6 +12,7 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 import { HumanMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
+import { isPromptTooLongText } from '../../llm/prompt-too-long';
 import { contextLength, lengthWithoutContext, prefixLength, splitAfterContext, type PromptContext } from './context-block';
 
 export const CONTEXT_EXCEEDS_MODEL_WINDOW = 'CONTEXT_EXCEEDS_MODEL_WINDOW';
@@ -132,15 +133,12 @@ export function assertContextFits(window: PhaseWindow, context: PromptContext, p
   });
 }
 
-const TOO_LONG =
-  /context[ _]length[ _]exceeded|maximum context length|prompt is too long|input is too long|exceeds? (?:the )?(?:model'?s? )?context (?:window|limit|length)|request_too_large|max(?:imum)? tokens of \d+ exceeded/i;
-
 /** A provider's refusal because of the size of the prompt. */
 export function isPromptTooLongError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { name?: unknown; code?: unknown; message?: unknown; error?: { code?: unknown; type?: unknown } };
   if (e.name === 'ContextOverflowError') return true;
-  return [e.code, e.error?.code, e.error?.type, e.message].some((v) => typeof v === 'string' && TOO_LONG.test(v));
+  return [e.code, e.error?.code, e.error?.type, e.message].some((v) => typeof v === 'string' && isPromptTooLongText(v));
 }
 
 /** Share of a refused prompt from which the context is named as the cause. */

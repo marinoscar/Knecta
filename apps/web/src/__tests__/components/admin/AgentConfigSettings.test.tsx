@@ -181,6 +181,12 @@ describe('AgentConfigSettings', () => {
       });
     });
 
+    it('shows one card for two providers of one type, which share the settings', async () => {
+      vi.mocked(api.getLlmProviders).mockResolvedValue({ providers: [mockProviders[0], { ...mockProviders[0], id: 'second', name: 'Second' }] });
+      render(<AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={baseSettings} onSave={mockOnSave} />, { wrapperOptions: { user: mockAdminUser } });
+      expect(await screen.findAllByRole('heading', { name: 'OpenAI' })).toHaveLength(1);
+    });
+
     it('only shows enabled providers (filters out disabled)', async () => {
       vi.mocked(api.getLlmProviders).mockResolvedValue({
         providers: [
@@ -257,8 +263,8 @@ describe('AgentConfigSettings', () => {
     it('renders model text field with placeholder from provider model', async () => {
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={mockOnSave}
         />,
@@ -276,14 +282,14 @@ describe('AgentConfigSettings', () => {
       const settingsWithModel: SystemSettings = {
         ...baseSettings,
         agentConfigs: {
-          dataAgent: { openai: { model: 'gpt-4-turbo', temperature: 0.0 } },
+          semanticModel: { openai: { model: 'gpt-4-turbo', temperature: 0.0 } },
         },
       };
 
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={settingsWithModel}
           onSave={mockOnSave}
         />,
@@ -301,8 +307,8 @@ describe('AgentConfigSettings', () => {
 
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={mockOnSave}
         />,
@@ -318,6 +324,13 @@ describe('AgentConfigSettings', () => {
       await user.type(modelInput, 'gpt-4-turbo');
 
       expect(modelInput).toHaveValue('gpt-4-turbo');
+    });
+
+    it('has no model field for the Data Agent and says where its models are chosen (#1391)', async () => {
+      render(<AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={baseSettings} onSave={mockOnSave} />, { wrapperOptions: { user: mockAdminUser } });
+      expect(await screen.findByRole('link', { name: 'LLM providers' })).toHaveAttribute('href', '/admin/settings/llm-providers');
+      expect(screen.getByText(/that setting wins over the effort and temperature here/)).toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Model' })).not.toBeInTheDocument();
     });
   });
 
@@ -393,8 +406,8 @@ describe('AgentConfigSettings', () => {
     it('save button is disabled when no changes are made', async () => {
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={mockOnSave}
         />,
@@ -413,8 +426,8 @@ describe('AgentConfigSettings', () => {
 
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={mockOnSave}
         />,
@@ -436,8 +449,8 @@ describe('AgentConfigSettings', () => {
 
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={mockOnSave}
         />,
@@ -470,8 +483,8 @@ describe('AgentConfigSettings', () => {
 
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={slowSave}
         />,
@@ -501,8 +514,8 @@ describe('AgentConfigSettings', () => {
 
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={mockOnSave}
         />,
@@ -536,8 +549,8 @@ describe('AgentConfigSettings', () => {
     it('disables model inputs when disabled prop is true', async () => {
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={mockOnSave}
           disabled={true}
@@ -554,8 +567,8 @@ describe('AgentConfigSettings', () => {
     it('disables save button when disabled prop is true', async () => {
       render(
         <AgentConfigSettings
-          agentKey="dataAgent"
-          agentDisplayName="Data Agent"
+          agentKey="semanticModel"
+          agentDisplayName="Semantic Model Agent"
           settings={baseSettings}
           onSave={mockOnSave}
           disabled={true}

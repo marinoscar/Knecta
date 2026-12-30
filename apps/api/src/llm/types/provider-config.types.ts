@@ -1,6 +1,9 @@
 // =============================================================================
 // LLM Provider Configuration Types
 // =============================================================================
+import type { OpenAICompatibleProviderConfig } from '../own-server/config';
+
+export type { OpenAICompatibleProviderConfig };
 
 /**
  * OpenAI provider config — stored encrypted in llm_providers.encrypted_config
@@ -54,7 +57,8 @@ export type ProviderConfig =
   | AnthropicProviderConfig
   | AzureOpenAIProviderConfig
   | SnowflakeCortexProviderConfig
-  | DatabricksProviderConfig;
+  | DatabricksProviderConfig
+  | OpenAICompatibleProviderConfig;
 
 /** Supported provider type identifiers */
 export const PROVIDER_TYPES = [
@@ -63,6 +67,7 @@ export const PROVIDER_TYPES = [
   'azure_openai',
   'snowflake_cortex',
   'databricks',
+  'openai_compatible',
 ] as const;
 
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
@@ -74,6 +79,7 @@ export const SENSITIVE_FIELDS: Record<ProviderType, string[]> = {
   azure_openai: ['apiKey'],
   snowflake_cortex: ['pat'],
   databricks: ['token'],
+  openai_compatible: ['apiKey', 'headers'], // each value of `headers`
 };
 
 /** Default model per provider type (used when no model is configured) */
@@ -83,6 +89,7 @@ export const DEFAULT_MODELS: Record<ProviderType, string> = {
   azure_openai: '', // Uses deployment name
   snowflake_cortex: 'claude-3-7-sonnet',
   databricks: '', // Uses endpoint name as model
+  openai_compatible: '', // Has the models registered for it, none of its own
 };
 
 /** Display names for provider types */
@@ -92,6 +99,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<ProviderType, string> = {
   azure_openai: 'Azure OpenAI',
   snowflake_cortex: 'Snowflake Cortex',
   databricks: 'Databricks',
+  openai_compatible: 'OpenAI-compatible (your own server)',
 };
 
 /**

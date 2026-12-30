@@ -346,7 +346,7 @@ export class SemanticModelDomainsService {
     // SMC.7: this step reads the generation context like every other one
     const saved = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { generationContext: true } });
     const { llm, window } = await this.domainsModel(body.llmProvider);
-    const request = { semanticModelId, ...resolveRequestContext(saved?.generationContext, undefined), windowTokens: window?.windowTokens ?? null, person };
+    const request = { semanticModelId, ...resolveRequestContext(saved?.generationContext, undefined), ...window, person };
     // It groups every dataset: of a large context it reads what is about no table in particular
     const instructions = await (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forTables([]);
     const result = await suggestDomains({

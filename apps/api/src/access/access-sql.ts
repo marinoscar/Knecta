@@ -12,6 +12,12 @@ export const ownerIdOf = (type: AccessItemType, alias: string): Prisma.Sql => {
   return column ? Prisma.raw(`${alias}.${column}`) : Prisma.sql`NULL::uuid`;
 };
 
+/** Whether everyone may use an item without a grant. */
+export const openToAll = (type: AccessItemType, alias: string): Prisma.Sql => {
+  const column = ACCESS_ITEMS[type].openToAll;
+  return column ? Prisma.raw(`${alias}.${column}`) : Prisma.sql`FALSE`;
+};
+
 /** The grants `ag` of an item, to go on with `AND`. */
 export const grantsOf = (type: AccessItemType, alias: string): Prisma.Sql =>
   Prisma.sql`access_grants ag WHERE ag.${Prisma.raw(ACCESS_ITEMS[type].grantColumn)} = ${Prisma.raw(alias)}.id`;

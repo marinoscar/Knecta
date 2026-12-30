@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROVIDER_TYPES } from '../llm/types/provider-config.types';
 import { component, dateTime } from '../openapi/response-schema';
 
 export const UserSettingsSchema = component(
@@ -10,7 +11,7 @@ export const UserSettingsSchema = component(
       useProviderImage: z.boolean(),
       customImageUrl: z.string().nullable().optional(),
     }),
-    defaultProvider: z.string().optional(),
+    defaultModelId: z.string().uuid().nullable().describe('The model you ask with by default, or null. It can be one you can no longer use: a question then runs on the default model, with a notice.'),
     notifications: z.object({
       browser: z.boolean().optional(),
       email: z.boolean().optional(),
@@ -227,7 +228,7 @@ export const SystemSettingsSchema = component(
       healthMaxErrorRate: z.number().describe('Share of errored trials above which a run is reported unhealthy (0 to 1).'),
       maxArms: z.number(),
       prices: z.array(z.object({
-        provider: z.enum(['openai', 'anthropic', 'azure_openai', 'snowflake_cortex', 'databricks']),
+        provider: z.enum(PROVIDER_TYPES),
         model: z.string(),
         inputPerMTok: z.number(),
         outputPerMTok: z.number(),

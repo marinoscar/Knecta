@@ -72,6 +72,13 @@ describe('AI usage statistics (integration)', () => {
 
   it('summary: totals, the period before, each day, features, models, people and history', async () => {
     const claude = { provider: 'anthropic', model: 'claude-sonnet-4-5' };
+    db.llmProvider.findMany.mockResolvedValue([
+      { type: 'openai', name: 'Main account', encryptedConfig: '', models: [
+        { id: UNKNOWN, model: 'gpt-5-mini', name: 'Fast model', steps: null },
+        // An embedding model is not a registered model, whatever its name
+        { id: LUCIA, model: 'text-embedding-3-small', name: 'Odd one', steps: null },
+      ] },
+    ]);
     given([
       usageRow(addDays(today, -40), LUCIA, { inputTokens: 70 }),
       usageRow(addDays(today, -7), MATEO, { inputTokens: 5 }),
@@ -107,9 +114,9 @@ describe('AI usage statistics (integration)', () => {
       { feature: 'unattributed', calls: 1, totalTokens: 1, countsTowardCap: false },
     ]);
     expect(summary.byModel).toEqual([
-      { provider: 'openai', model: 'gpt-5-mini', kind: 'chat', calls: 3, totalTokens: 511 },
-      { ...claude, kind: 'chat', calls: 1, totalTokens: 200 },
-      { provider: 'openai', model: 'text-embedding-3-small', kind: 'embedding', calls: 1, totalTokens: 7 },
+      { provider: 'openai', model: 'gpt-5-mini', kind: 'chat', calls: 3, totalTokens: 511, displayName: 'Fast model', providerName: 'Main account' },
+      { ...claude, kind: 'chat', calls: 1, totalTokens: 200, displayName: null, providerName: null },
+      { provider: 'openai', model: 'text-embedding-3-small', kind: 'embedding', calls: 1, totalTokens: 7, displayName: null, providerName: null },
     ]);
     expectTypesAddUp(summary, 2);
     // Lucía, Mateo and the calls of nobody

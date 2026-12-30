@@ -28,6 +28,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { LlmService, type LLMProviderInfo } from '../../llm/llm.service';
+import { isProviderId } from '../../llm/provider-ref';
+import { withBenchmarkPrices } from '../../llm/registered-model-facts';
+import { statedPricesOf } from '../model-prices';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { GeneratedSemanticsService } from '../generated/generated-semantics.service';
@@ -58,6 +61,8 @@ import {
 } from './estimate';
 import { scorecardToCsv } from './scorecard-csv';
 import { trialGrounding } from './trial-grounding';
+import { recordedNames } from '../../llm/pinned-model';
+import { pricesOfModel, readArmModels } from '../model-arms';
 import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
 import { OwnOntologySuiteService } from '../own-ontology/own-ontology-suite.service';
 import type { CreateBenchmarkBody, EstimateBenchmarkBody, ListTrialsQuery } from './dto/benchmarks.dto';
@@ -86,6 +91,9 @@ export interface BenchmarkArmView {
   ref: string;
   label: string;
   provider: string;
+  /** #1395: the registered model of the arm, and its display name when the benchmark started; null for an arm that names provider and model. */
+  modelId: string | null;
+  modelName: string | null;
   /** The arm's model; else the provider model of the settings snapshot; null when neither names one. */
   model: string | null;
   mode: 'ontology' | 'schema_only';
@@ -107,7 +115,8 @@ export interface BenchmarkListItemView {
   arms: BenchmarkArmView[];
   progress: { total: number; done: number; byVerdict: { pass: number; fail: number; error: number; skipped: number } };
   budgetUsd: number | null;
-  spentUsd: number;
+  /** Null: unknown, since trials ran and no model of theirs has a price. */
+  spentUsd: number | null;
   costKnown: boolean;
   topArm: { ref: string; label: string; accuracy: number | null; interval: [number, number] | null; provisional: boolean } | null;
   headlineWithheld: boolean;
@@ -460,21 +469,42 @@ export class BenchmarksApiService {
     const settings = await this.systemSettings.getSettings();
     const bs = settings.benchmarks;
     const providers = await this.llm.getEnabledProviders().catch(() => [] as LLMProviderInfo[]);
+    const models = await readArmModels(this.llm, body.arms);
     const agentConfigs = isObject(settings.agentConfigs) ? settings.agentConfigs : {};
 
     const arms: EstimateArm[] = body.arms.map((arm, i) => {
-      const resolved = this.resolveProvider(arm, providers, false);
-      const info = providers.find((p) => p.type === resolved || p.name === resolved);
-      const configured = isObject(agentConfigs.dataAgent) && isObject(agentConfigs.dataAgent[resolved]) ? agentConfigs.dataAgent[resolved] : null;
-      const model = arm.model ?? (typeof configured?.model === 'string' && configured.model ? configured.model : null) ?? info?.model ?? null;
-      return {
+      const common = {
         ref: arm.ref ?? `arm-${i + 1}`,
-        label: arm.label ?? defaultLabel(resolved, arm.model, arm.mode, arm.semantics),
-        provider: info?.type ?? resolved,
-        model,
         mode: arm.mode,
         semantics: armSemantics(arm),
         ...(arm.agentMode === 'deep_research' && arm.mode !== 'schema_only' ? { agentMode: 'deep_research' as const } : {}),
+      };
+      const registered = arm.modelId ? models[arm.modelId] : null;
+      if (registered) {
+        const recorded = recordedNames(registered);
+        return {
+          ...common,
+          label: arm.label ?? modelLabel(registered.name, arm.mode, arm.semantics),
+          provider: registered.provider.type,
+          model: registered.model,
+          modelId: arm.modelId,
+          modelName: registered.name,
+          pricedAs: recorded.model,
+          stepModels: recorded.steps,
+          overrides: pricesOfModel(bs.prices ?? [], registered),
+        };
+      }
+      const resolved = this.resolveProvider(arm, providers, false);
+      const matching = providers.filter((p) => p.type === resolved || p.name === resolved);
+      // Of several providers of a type, the default one runs, else the oldest (`LlmProviderService.resolveProvider`)
+      const info = matching.find((p) => p.isDefault) ?? matching[0];
+      const configured = isObject(agentConfigs.dataAgent) && isObject(agentConfigs.dataAgent[resolved]) ? agentConfigs.dataAgent[resolved] : null;
+      const model = arm.model ?? (typeof configured?.model === 'string' && configured.model ? configured.model : null) ?? info?.model ?? null;
+      return {
+        ...common,
+        label: arm.label ?? defaultLabel(resolved, arm.model, arm.mode, arm.semantics),
+        provider: info?.type ?? resolved,
+        model,
       };
     });
     // DRD.2 (#448): Deep research arms are priced from research history or the research caps
@@ -499,7 +529,7 @@ export class BenchmarksApiService {
       trialsPerQuestion: body.trialsPerQuestion ?? bs.defaultTrials,
       arms,
       basis: await this.estimateBasis(suiteKey, researchCaps),
-      overrides: bs.prices ?? [],
+      overrides: withBenchmarkPrices(bs.prices ?? [], await statedPricesOf(this.llm, arms.filter((arm) => !arm.overrides && !isProviderId(arm.provider)))),
       budgetUsd: body.budgetUsd ?? bs.defaultBudgetUsd,
       generation,
     });
@@ -604,6 +634,7 @@ export class BenchmarksApiService {
 
   /** The runner's input from the web body: aliases resolved, providers by id resolved, default labels. */
   private async toStartInput(body: CreateBenchmarkBody): Promise<StartBenchmarkInput> {
+    const models = await readArmModels(this.llm, body.arms);
     const needsLookup = body.arms.some((a) => !a.provider && a.providerId);
     const providers = needsLookup ? await this.llm.getEnabledProviders() : [];
     return {
@@ -612,11 +643,12 @@ export class BenchmarksApiService {
       ...(body.questionIds ? { questionIds: body.questionIds } : {}),
       ...(body.categories ? { categories: body.categories } : {}),
       arms: body.arms.map((arm) => {
-        const provider = this.resolveProvider(arm, providers, true);
+        const provider = arm.modelId ? '' : this.resolveProvider(arm, providers, true);
         return {
           ...(arm.ref ? { ref: arm.ref } : {}),
-          label: arm.label ?? defaultLabel(provider, arm.model, arm.mode, arm.semantics),
-          provider,
+          ...(arm.modelId
+            ? { modelId: arm.modelId, label: arm.label ?? modelLabel(models[arm.modelId].name, arm.mode, arm.semantics) }
+            : { provider, label: arm.label ?? defaultLabel(provider, arm.model, arm.mode, arm.semantics) }),
           ...(arm.model ? { model: arm.model } : {}),
           mode: arm.mode,
           ...(arm.phases ? { phases: arm.phases } : {}),
@@ -686,6 +718,8 @@ export class BenchmarksApiService {
       label: arm.label,
       provider: arm.provider,
       model: arm.model ?? providerModel ?? null,
+      modelId: arm.modelId ?? null,
+      modelName: arm.modelName ?? null,
       mode: arm.mode,
       semantics: armSemantics(arm),
       ...(arm.agentMode === 'deep_research' ? { agentMode: 'deep_research' as const } : {}),
@@ -696,6 +730,8 @@ export class BenchmarksApiService {
   }
 
   private listItem(row: Benchmark, scorecard: Scorecard | null): BenchmarkListItemView {
+    const spent = num(row.spentUsd);
+    const costKnown = scorecard ? !scorecard.arms.some((a) => a.cost.atLeast) : true;
     const config = this.config(row);
     const progress = scorecard?.progress;
     const pendingOrRunning = (progress?.byStatus.pending ?? 0) + (progress?.byStatus.running ?? 0);
@@ -720,8 +756,8 @@ export class BenchmarksApiService {
         },
       },
       budgetUsd: config ? config.budgetUsd : null,
-      spentUsd: num(row.spentUsd),
-      costKnown: scorecard ? !scorecard.arms.some((a) => a.cost.atLeast) : true,
+      spentUsd: spent === 0 && !costKnown ? null : spent,
+      costKnown,
       topArm:
         top && top.accuracy.judged > 0
           ? {
@@ -820,7 +856,11 @@ export function defaultLabel(
   mode: 'ontology' | 'schema_only',
   semantics?: 'gold' | 'generated',
 ): string {
-  const base = model ? `${provider} · ${model}` : provider;
+  return modelLabel(model ? `${provider} · ${model}` : provider, mode, semantics);
+}
+
+/** The label of an arm on a registered model: its display name (#1395). */
+function modelLabel(base: string, mode: 'ontology' | 'schema_only', semantics?: 'gold' | 'generated'): string {
   if (mode === 'schema_only') return `${base} (control)`.slice(0, 255);
   return (semantics === 'generated' ? `${base} (generated)` : base).slice(0, 255);
 }

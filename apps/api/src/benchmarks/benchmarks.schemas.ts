@@ -60,8 +60,13 @@ export const benchmarkArmSchema = z.object({
   /** Stable reference within the benchmark; used in trial rows and the unique key. */
   ref: z.string().trim().min(1).max(100),
   label: z.string().trim().min(1).max(255),
+  /** Of a registered model: the type of its provider, and its exact name there. */
   provider: z.string().trim().min(1).max(50),
-  model: z.string().trim().min(1).max(100).optional(),
+  model: z.string().trim().min(1).max(200).optional(),
+  /** #1395: the registered model of the arm. It runs on the copy in `settingsSnapshot.models`. */
+  modelId: z.string().uuid().optional(),
+  /** Its display name when the benchmark started. */
+  modelName: z.string().max(100).optional(),
   mode: armModeSchema.default('ontology'),
   semantics: armSemanticsSchema.optional(),
   /** DA4.15: absent means `standard`. */

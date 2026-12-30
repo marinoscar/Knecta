@@ -14,6 +14,7 @@ import { AiUsageStatsService } from '../src/ai-usage/ai-usage-stats.service';
 import { aiUsageExportQuerySchema } from '../src/ai-usage/dto/ai-usage-query.dto';
 import { TokenBudgetService } from '../src/ai-usage/token-budget.service';
 import { addDays, usageDayOf } from '../src/ai-usage/usage-day';
+import { ModelNamesService } from '../src/llm/model-names.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 import { createFreshDatabase, dropDatabase, migrateDatabase, pgSettings } from './helpers/auth-pg.helper';
@@ -52,7 +53,7 @@ describeIfDb('AI usage export on PostgreSQL (#993)', () => {
     prisma = new PrismaClient({ datasources: { db: { url: `postgresql://${user}:${password}@${host}:${port}/${DB}` } } });
     const db = prisma as unknown as PrismaService;
     const settings = new SystemSettingsService(db);
-    stats = new AiUsageStatsService(db, settings, new TokenBudgetService(db, settings));
+    stats = new AiUsageStatsService(db, settings, new TokenBudgetService(db, settings), new ModelNamesService(db));
     await prisma.user.createMany({ data: EMAILS.map((email, i) => ({ id: id(i), email })) });
     await prisma.aiUsageEvent.createMany({
       data: Array.from({ length: 600 }, (_, i) => {
@@ -67,7 +68,7 @@ describeIfDb('AI usage export on PostgreSQL (#993)', () => {
     });
   });
   beforeEach(() => {
-    service = new AiUsageExportService(prisma as unknown as PrismaService);
+    service = new AiUsageExportService(prisma as unknown as PrismaService, new ModelNamesService(prisma as unknown as PrismaService));
     service.limits.batchRows = 7;
   });
   afterAll(async () => {
@@ -78,8 +79,8 @@ describeIfDb('AI usage export on PostgreSQL (#993)', () => {
   it('has the columns of each detail in order, and prints the first lines', async () => {
     const files = {
       daily: `date,user_email,calls,${SNAKE_TOKENS}`,
-      daily_feature_model: `date,user_email,feature,provider,model,calls,${SNAKE_TOKENS}`,
-      calls: `occurred_at,user_email,feature,kind,provider,model,${SNAKE_TOKENS},counts_toward_cap,estimated`,
+      daily_feature_model: `date,user_email,feature,provider,model,calls,${SNAKE_TOKENS},model_display_name,provider_name`,
+      calls: `occurred_at,user_email,feature,kind,provider,model,${SNAKE_TOKENS},counts_toward_cap,estimated,model_display_name,provider_name`,
     };
     for (const [detail, header] of Object.entries(files)) {
       const { text, count, total, truncated } = await read({ detail });
@@ -92,6 +93,22 @@ describeIfDb('AI usage export on PostgreSQL (#993)', () => {
       expect(Object.keys(rows[0]).join().replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)).toBe(header);
       process.stdout.write(`${lines.slice(0, 3).join('\n')}\n`);
     }
+  });
+
+  it('names the registered model of the calls in the last two columns, and changes no row (#1395)', async () => {
+    const before = await prisma.aiUsageEvent.findMany({ orderBy: { id: 'asc' } });
+    const row = await prisma.llmProvider.create({
+      data: { name: 'Main account', type: 'openai', encryptedConfig: 'none', models: { create: { model: 'gpt-5-mini', name: 'Fast model' } } },
+    });
+    for (const detail of ['daily_feature_model', 'calls']) {
+      const rows = await rowsOf({ detail });
+      expect(new Set(rows.map((r) => [r.model, r.modelDisplayName, r.providerName].join()))).toEqual(new Set(['gpt-5-mini,Fast model,Main account', 'gpt-5,,']));
+      expect((await read({ detail })).text).toContain(',Fast model,Main account\r\n');
+    }
+    const { byModel } = await stats.getSummary(aiUsageExportQuerySchema.parse({ from, to }));
+    expect(Object.fromEntries(byModel.map((m) => [m.model, [m.displayName, m.providerName]]))).toEqual({ 'gpt-5-mini': ['Fast model', 'Main account'], 'gpt-5': [null, null] });
+    expect(await prisma.aiUsageEvent.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
+    await prisma.llmProvider.delete({ where: { id: row.id } });
   });
 
   it('adds up to the totals of the summary, with every filter', async () => {

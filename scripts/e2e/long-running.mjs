@@ -21,6 +21,9 @@
 // `--suite query-connection` runs tests/e2e/specs/query-connection.spec.ts
 // (#1324): a dataset from a query on a connection the model does not read, with
 // three databases of its own, through nginx too.
+// `--suite model-selection` runs tests/e2e/specs/model-selection.spec.ts
+// (#1395): two model servers of its own, no environment provider, Neo4j stood
+// in, and every address the API connects to is checked at the end.
 // `--suite semantic-context` runs tests/e2e/specs/semantic-context.spec.ts
 // (#1351): a model from notes, files and the tables of the hard test schema, then
 // an update of what a changed context affects.
@@ -41,8 +44,9 @@
 // _USER, _PASSWORD; default 127.0.0.1:5432 postgres/postgres), Neo4j
 // (NEO4J_HOST, _PORT, _PASSWORD; default 127.0.0.1:7687 neo4j/knecta-neo4j) and
 // a Playwright runner with Chromium (E2E_PLAYWRIGHT_BIN overrides).
-// E2E_NEO4J_STUB=1, for a machine without Neo4j (never set in CI), preloads
-// stub-neo4j.cjs into the API: only for a suite that reads and writes no graph.
+// E2E_NEO4J_STUB=1, for a machine without Neo4j (never set in CI), or a set-up
+// with `neo4jStub`, preloads stub-neo4j.cjs into the API: only for a suite that
+// looks at no graph.
 import { execFileSync, spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -94,6 +98,8 @@ const work = env.E2E_WORK_DIR || join(tmpdir(), `knecta-e2e-long-${process.pid}`
 mkdirSync(work, { recursive: true });
 const apiLogFile = join(work, 'api.log');
 const refusedFile = join(work, 'refused-hosts.log');
+/** Every address the API opened a connection to, for a suite that checks them. */
+const contactedFile = join(work, 'contacted-hosts.log');
 
 const log = (message) => console.log(`[e2e-long] ${message}`);
 const research = { subQuestions: [], answers: scripted, queryDraft: setup?.queryDraft, describe: setup?.describe };
@@ -177,6 +183,7 @@ async function startApi() {
     // preload redirects; the AWS SDK reads its endpoint itself.
     E2E_STAND_IN_URL: `http://127.0.0.1:${MODEL_PORT}/v1`,
     E2E_REFUSED_FILE: refusedFile,
+    ...(setup?.modelServers ? { E2E_CONTACTED_FILE: contactedFile } : {}),
     E2E_ALLOWED_HOSTS: [pg.host, env.NEO4J_HOST, ...(setup?.outboundHosts ?? [])].filter(Boolean).join(','),
     LLM_DEFAULT_PROVIDER: 'openai',
     OPENAI_API_KEY: 'sk-stub',
@@ -192,9 +199,11 @@ async function startApi() {
     no_proxy: '127.0.0.1,localhost',
   };
   for (const key of ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'AZURE_OPENAI_API_KEY', 'MICROSOFT_CLIENT_ID', 'HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete apiEnv[key];
+  // A suite with providers of its own: the environment gives the API none
+  if (setup?.ownProviders) for (const key of ['LLM_DEFAULT_PROVIDER', 'OPENAI_API_KEY', 'OPENAI_MODEL']) delete apiEnv[key];
   rmSync(refusedFile, { force: true });
   const guard = join(root, 'scripts/e2e/api-outbound-guard.cjs');
-  const graph = env.E2E_NEO4J_STUB === '1' ? ['--require', join(root, 'scripts/e2e/stub-neo4j.cjs')] : [];
+  const graph = env.E2E_NEO4J_STUB === '1' || setup?.neo4jStub ? ['--require', join(root, 'scripts/e2e/stub-neo4j.cjs')] : [];
   apiProcess = spawn(process.execPath, ['--require', guard, ...graph, 'dist/main.js'], { cwd: apiDir, env: apiEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   // Appended: a test may restart the API, and the log of both runs is wanted
   const out = createWriteStream(apiLogFile, { flags: 'a' });
@@ -216,6 +225,20 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
+
+/** The addresses the API connected to, as written by its preload. */
+const contactedHosts = () => (existsSync(contactedFile) ? [...new Set(readFileSync(contactedFile, 'utf8').split('\n').filter(Boolean))].sort() : []);
+
+/** Only the database, the S3 stand-in and the suite's model servers, and each of those was used. */
+function checkContacted() {
+  const contacted = contactedHosts();
+  log(`the API connected to: ${contacted.join(', ')}`);
+  const allowed = [`${pg.host}:${pg.port}`, `localhost:${pg.port}`, `127.0.0.1:${S3_PORT}`, ...setup.modelServers];
+  const others = contacted.filter((address) => !allowed.includes(address));
+  const unused = setup.modelServers.filter((address) => !contacted.includes(address));
+  if (others.length > 0) throw new Error(`FAIL: the API connected to other addresses: ${others.join(', ')}`);
+  if (unused.length > 0) throw new Error(`FAIL: the API never connected to ${unused.join(', ')}`);
+}
 
 /** Outside hosts the API tried to reach, as written by its preload. */
 const refusedHosts = () => (existsSync(refusedFile) ? [...new Set(readFileSync(refusedFile, 'utf8').split('\n').filter(Boolean))] : []);
@@ -353,11 +376,11 @@ async function until(what, read, timeoutMs = 180_000) {
   }
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, headers = {}) {
   const res = await fetch(`http://127.0.0.1:${API_PORT}/api${path}`, {
     method,
     redirect: 'manual',
-    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status >= 400) throw new Error(`${method} ${path} answered ${res.status}: ${(await res.text()).slice(0, 500)}`);
@@ -372,6 +395,7 @@ async function signInAdministrator() {
   token = new URLSearchParams(new URL(signIn.headers.get('location'), BASE_URL).hash.slice(1)).get('token');
   if (!token) throw new Error('the test sign-in did not return a token in the fragment of its callback address');
   // The web app offers the AI steps only when a provider is stored
+  if (setup?.ownProviders) return;
   await api('POST', '/llm/providers', { type: 'openai', name: 'Stand-in model', isDefault: true, config: { apiKey: 'sk-stub', model: 'gpt-4o' } });
 }
 
@@ -462,7 +486,8 @@ function runSpec(sample) {
 
 /** Removes what lives outside the throwaway databases: the graphs in Neo4j. */
 async function removeGraphs() {
-  if (!token) return;
+  // A stand-in holds no graph, and would never confirm one as empty
+  if (!token || setup?.neo4jStub) return;
   try {
     const { data } = await api('GET', '/ontologies?pageSize=100');
     for (const item of data.items) if (item.status !== 'deleting') await api('DELETE', `/ontologies/${item.id}`);
@@ -497,6 +522,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => teardown(
 try {
   buildIfNeeded();
   rmSync(apiLogFile, { force: true }); // appended to from here on, over a restart too
+  rmSync(contactedFile, { force: true });
   await prepareDatabase();
   stubs = await startStubs({ modelPort: MODEL_PORT, s3Port: S3_PORT, proxyPort: PROXY_PORT, postgres: pg, research });
   await startApi();
@@ -517,12 +543,14 @@ try {
     await new Promise(() => setInterval(() => undefined, 60_000));
   }
   exitCode = await runSpec(sample);
+  if (setup?.modelServers) checkContacted();
   if (stubs.unexpected.length > 0) {
     console.error(`[e2e-long] FAIL: requests the stand-ins did not expect: ${[...new Set(stubs.unexpected)].join('; ')}`);
     exitCode = 1;
   }
 } catch (error) {
   console.error(`[e2e-long] ${error.message}`);
+  exitCode = 1;
 } finally {
   // Checked here too, so a run that stopped early still names the host
   if (refusedHosts().length > 0) {

@@ -30,7 +30,7 @@ const HomePage = lazy(() => import('./pages/HomePage'));
 const UserSettingsHubPage = lazy(() => import('./pages/settings/UserSettingsHubPage'));
 const ProfileSettingsPage = lazy(() => import('./pages/settings/ProfileSettingsPage'));
 const AppearanceSettingsPage = lazy(() => import('./pages/settings/AppearanceSettingsPage'));
-const AiProviderSettingsPage = lazy(() => import('./pages/settings/AiProviderSettingsPage'));
+const AiModelSettingsPage = lazy(() => import('./pages/settings/AiModelSettingsPage'));
 const AiUsageSettingsPage = lazy(() => import('./pages/settings/AiUsageSettingsPage'));
 const ConnectedAppsPage = lazy(() => import('./pages/settings/ConnectedAppsPage'));
 const AccessTokensPage = lazy(() => import('./pages/settings/AccessTokensPage'));
@@ -144,7 +144,7 @@ function AppRoutes() {
                 <Route path="/settings/profile" element={<ProfileSettingsPage />} />
                 <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
                 <Route path="/settings/security" element={<SignInSecurityPage />} />
-                <Route path="/settings/ai-provider" element={<AiProviderSettingsPage />} />
+                <Route path="/settings/ai-model" element={<AiModelSettingsPage />} />
                 <Route path="/settings/ai-usage" element={<AiUsageSettingsPage />} />
                 <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
                 <Route path="/settings/tokens" element={<AccessTokensPage />} />
@@ -209,6 +209,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>
                 {/* Old addresses */}
+                <Route path="/settings/ai-provider" element={<Navigate to="/settings/ai-model" replace />} />
                 <Route path="/admin" element={<Navigate to={ADMIN_HUB_PATH} replace />} />
                 <Route path="/admin/users" element={<Navigate to="/admin/settings/users" replace />} />
                 <Route path="/admin/settings/diagnostics" element={<RedirectKeepingQuery to="/admin/settings/answers" />} />

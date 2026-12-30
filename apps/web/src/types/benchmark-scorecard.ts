@@ -39,7 +39,8 @@ export interface BenchmarkGuardStats {
 }
 
 export interface BenchmarkCost {
-  totalUsd: number;
+  /** Null: no trial had a known price, so the cost is unknown, never $0. The two figures below are null then too. */
+  totalUsd: number | null;
   medianPerTrialUsd: number | null;
   perCorrectUsd: number | null;
   /** A price was unknown: show every figure as "at least". */

@@ -6,6 +6,7 @@ import { AccessReviewExportService } from './review/access-review-export.service
 import { AccessReviewService } from './review/access-review.service';
 import { AccessSharingService } from './sharing/access-sharing.service';
 import { ConnectionAccessController } from './sharing/connection-access.controller';
+import { LlmModelAccessController } from './sharing/llm-model-access.controller';
 import { OntologyAccessController } from './sharing/ontology-access.controller';
 import { SemanticModelAccessController } from './sharing/semantic-model-access.controller';
 
@@ -13,7 +14,7 @@ import { SemanticModelAccessController } from './sharing/semantic-model-access.c
 @Global()
 @Module({
   imports: [PrismaModule],
-  controllers: [ConnectionAccessController, SemanticModelAccessController, OntologyAccessController, AccessReviewController],
+  controllers: [ConnectionAccessController, SemanticModelAccessController, OntologyAccessController, LlmModelAccessController, AccessReviewController],
   providers: [AccessService, AccessSharingService, AccessReviewService, AccessReviewExportService],
   exports: [AccessService],
 })

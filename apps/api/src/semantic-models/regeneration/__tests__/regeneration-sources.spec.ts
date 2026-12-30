@@ -85,7 +85,7 @@ async function execute(prisma: any, run: any, meanwhile?: () => void, { llm = st
   const agent = new AgentService(
     discovery as any,
     prisma,
-    { getDefaultProvider: async () => 'openai', getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
+    { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
     { getSettings: async () => ({}) } as any,
     { getSpecText: async () => '' } as any,
   );

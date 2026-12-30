@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 
 import type { BenchmarkScorecard } from '../../../types/benchmark-scorecard';
 import type { BenchmarkDetail } from '../../../types/benchmarks';
-import { formatLift, formatShare, formatSpend } from '../format';
+import { NO_PRICE_BUDGET_NOTE, formatLift, formatShare, formatSpend } from '../format';
 import type { ArmInfo } from './arms';
 
 function Tile({ label, value, tone, children }: { label: string; value: ReactNode; tone?: 'success.main' | 'warning.main'; children?: ReactNode }) {
@@ -53,7 +53,7 @@ export function BenchmarkSummaryStrip({ benchmark, scorecard, arms }: BenchmarkS
   const live = benchmark.status === 'queued' || benchmark.status === 'running';
   const done = progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
   const budget = benchmark.budgetUsd;
-  const spentShare = budget && budget > 0 ? Math.min(100, (benchmark.spentUsd / budget) * 100) : null;
+  const spentShare = budget && budget > 0 && benchmark.spentUsd !== null ? Math.min(100, (benchmark.spentUsd / budget) * 100) : null;
   const labelOf = (ref: string) => arms.find((a) => a.ref === ref)?.label ?? ref;
   const pairs = (scorecard?.ontologyLift ?? []).filter((l) => l.accuracyDeltaPoints !== null);
 
@@ -136,9 +136,14 @@ export function BenchmarkSummaryStrip({ benchmark, scorecard, arms }: BenchmarkS
             sx={{ mt: 1, borderRadius: 1 }}
           />
         ) : (
-          <Caption>No budget set.</Caption>
+          (budget === null || budget === undefined) && <Caption>No budget set.</Caption>
         )}
-        {!benchmark.costKnown && <Caption>A model price was unknown: the spend is a lower bound.</Caption>}
+        {!benchmark.costKnown && (
+          <Caption>
+            {benchmark.spentUsd === null ? 'No price was known for the models.' : 'A model price was unknown: the spend is a lower bound.'}
+            {budget !== null && budget !== undefined ? ` ${NO_PRICE_BUDGET_NOTE}` : ''}
+          </Caption>
+        )}
       </Tile>
       {liftTile}
     </Paper>

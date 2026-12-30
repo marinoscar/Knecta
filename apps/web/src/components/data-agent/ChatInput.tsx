@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { FormControlLabel, Stack, Switch, Typography } from '@mui/material';
-import { AskComposer } from '../ask';
-import { ModelSelector } from './ModelSelector';
-import type { AgentMode, LLMProviderInfo } from '../../types';
+import { Stack } from '@mui/material';
+import { AskComposer, type AskModels } from '../ask';
+import type { AgentMode } from '../../types';
 import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
 
 /** Stands in for the chat's ontology id when the caller does not pass one: the scope is fixed anyway. */
@@ -29,10 +28,8 @@ interface ChatInputProps {
   /** The chat's ontology, shown as the fixed scope and in the placeholder. */
   ontologyId?: string;
   ontologyName?: string;
-  /** Model choice for the chat, offered in the options menu when there is more than one provider. */
-  providers?: LLMProviderInfo[];
-  selectedProvider?: string | null;
-  onProviderChange?: (provider: string) => void;
+  /** The models the person may use, and the one of the next question. */
+  models?: AskModels;
 }
 
 /** The chat's question box: the shared composer, docked, with the scope fixed to the chat's ontology. */
@@ -48,9 +45,7 @@ export function ChatInput({
   onStop,
   ontologyId,
   ontologyName,
-  providers,
-  selectedProvider = null,
-  onProviderChange,
+  models,
 }: ChatInputProps) {
   const scopeId = ontologyId ?? CURRENT_CHAT_SCOPE;
 
@@ -71,40 +66,6 @@ export function ChatInput({
       : ontologyName
         ? `Ask a follow-up about ${ontologyName}…`
         : 'Ask a question about your data...';
-
-  const showModel = !!providers && providers.length > 1 && !!onProviderChange;
-  const options =
-    globalWebSearchEnabled || showModel ? (
-      <Stack spacing={2}>
-        {showModel && (
-          <Stack spacing={0.5}>
-            <Typography variant="caption" color="text.secondary">
-              Model
-            </Typography>
-            <ModelSelector
-              providers={providers!}
-              selectedProvider={selectedProvider}
-              onChange={onProviderChange!}
-              disabled={disabled || isStreaming}
-              ariaLabel="Model"
-            />
-          </Stack>
-        )}
-        {globalWebSearchEnabled && (
-          <FormControlLabel
-            control={
-              <Switch
-                checked={webSearchEnabled}
-                onChange={() => onToggleWebSearch?.()}
-                disabled={disabled || isStreaming}
-              />
-            }
-            label="Web search"
-            sx={{ minHeight: 44, mr: 0 }}
-          />
-        )}
-      </Stack>
-    ) : undefined;
 
   return (
     <Stack
@@ -135,7 +96,12 @@ export function ChatInput({
           disabledReason={disabledReason}
           placeholder={placeholder}
           autoFocus
-          options={options}
+          models={models}
+          webSearch={
+            globalWebSearchEnabled
+              ? { checked: webSearchEnabled, onToggle: () => onToggleWebSearch?.(), disabled: isStreaming }
+              : undefined
+          }
         />
       </Stack>
     </Stack>

@@ -99,7 +99,7 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
     const agent = new AgentService(
       discovery,
       asPrisma(),
-      { getDefaultProvider: async () => 'openai', getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
+      { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
       settings,
       { getSpecText: async () => '' } as any,
     );

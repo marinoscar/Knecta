@@ -16,6 +16,7 @@ import { AiUsageStatsService } from '../src/ai-usage/ai-usage-stats.service';
 import { aiUsageSummaryQuerySchema } from '../src/ai-usage/dto/ai-usage-query.dto';
 import { TokenBudgetService } from '../src/ai-usage/token-budget.service';
 import { addDays, usageDayOf } from '../src/ai-usage/usage-day';
+import { ModelNamesService } from '../src/llm/model-names.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 import { createFreshDatabase, dropDatabase, migrateDatabase, pgSettings } from './helpers/auth-pg.helper';
@@ -69,7 +70,7 @@ describeIfDb('AI usage statistics on PostgreSQL (#992)', () => {
     prisma = new PrismaClient({ datasources: { db: { url: `postgresql://${user}:${password}@${host}:${port}/${DB}?connection_limit=1` } } });
     const settings = new SystemSettingsService(prisma as unknown as PrismaService);
     budgets = new TokenBudgetService(prisma as unknown as PrismaService, settings);
-    stats = new AiUsageStatsService(prisma as unknown as PrismaService, settings, budgets);
+    stats = new AiUsageStatsService(prisma as unknown as PrismaService, settings, budgets, new ModelNamesService(prisma as unknown as PrismaService));
 
     await prisma.user.createMany({
       data: PEOPLE.map((id, i) => ({ id, email: `persona${i}@example.com`, dailyTokenCap: i % 2 === 0 ? 1_000 + 250 * i : null, isActive: i !== 1 })),
