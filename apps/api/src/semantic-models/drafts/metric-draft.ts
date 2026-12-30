@@ -6,7 +6,9 @@
  */
 import { z } from 'zod';
 import { humanizeName } from '../agent/describe/describe-output';
-import { checkMetricStatic, metricFragment } from '../agent/metrics/metric-checks';
+import { checkMetricStatic, columnTextsOf, metricFragment } from '../agent/metrics/metric-checks';
+import { acceptProposedFormat } from '../agent/osi/number-format-proposal';
+import { NUMBER_FORMAT_VALUE } from '../agent/osi/number-format-value';
 import { portableMetricExpression } from '../agent/metrics/portable-expression';
 import { ProposedMetricSchema, sanitiseProposedMetrics } from '../agent/metrics/propose-metrics-output';
 import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
@@ -91,6 +93,8 @@ export interface MetricDraftContext {
   takenNames: string[];
   /** The dataset the metric is declared on, when it is. */
   declaredOn?: string;
+  /** The generation context of the call and what the person asked: what may state a currency. */
+  context?: string;
 }
 
 /** The checked draft of one answer (at most one); null when the answer cannot be read. */
@@ -101,14 +105,17 @@ export function finalizeMetricDraft(candidate: unknown, ctx: MetricDraftContext)
 
   const dropped: Dropped[] = [];
   for (const raw of root.data.metrics) {
-    const answer = sanitiseProposedMetrics({ metrics: [raw] }, 1);
+    const columns = metricCheckContext(ctx.doc, ctx.declaredOn);
+    const answer = sanitiseProposedMetrics({ metrics: [raw] }, 1, [], (format, expression) =>
+      acceptProposedFormat(format, { context: ctx.context ?? '', texts: columnTextsOf(expression, columns), numeric: true }),
+    );
     const proposed = answer.ok ? answer.metrics[0] : undefined;
     if (!proposed) {
       dropped.push({ what: 'metric', reason: DROP_REASONS.unreadable });
       continue;
     }
     const metric = { ...proposed, expression: portableMetricExpression(proposed.expression) };
-    const { evidence } = checkMetricStatic(metric, metricCheckContext(ctx.doc, ctx.declaredOn));
+    const { evidence } = checkMetricStatic(metric, columns);
     if (evidence.checks.parses !== 'passed') {
       dropped.push({ what: metric.name, reason: DROP_REASONS.formulaUnreadable });
       continue;
@@ -120,7 +127,7 @@ export function finalizeMetricDraft(candidate: unknown, ctx: MetricDraftContext)
 
     const own = ctx.form ? clone(ctx.form) : {};
     const name = freeName(text(own.name) || metric.name, ctx.takenNames);
-    const drafted = metricFragment({ ...metric, name, synonyms: [] }) as unknown as Fragment;
+    const drafted = metricFragment({ ...metric, name, synonyms: [], numberFormat: undefined }) as unknown as Fragment;
     const fragment: Fragment = { ...own, name, expression: drafted.expression, ...(drafted.description ? { description: drafted.description } : {}) };
     const examples: unknown[] = isObj(own.ai_context) && Array.isArray(own.ai_context.examples) ? own.ai_context.examples : [];
     setAiContext(fragment, {
@@ -130,6 +137,10 @@ export function finalizeMetricDraft(candidate: unknown, ctx: MetricDraftContext)
     });
     const label = isObj(raw) ? text(raw.label).slice(0, 200) : '';
     setKnectaValues(fragment, { label: label || text(knectaValue(own, 'label')) || humanizeName(name) });
+    // A format the person's metric states is never replaced
+    if (metric.numberFormat && knectaValue(own, NUMBER_FORMAT_VALUE) === undefined) {
+      setKnectaValues(fragment, { [NUMBER_FORMAT_VALUE]: metric.numberFormat });
+    }
     return { drafts: [{ fragment, reason: `Uses ${evidence.datasetsUsed.join(', ') || 'no dataset'}. Not checked on the data yet.` }], dropped };
   }
   return { drafts: [], dropped };

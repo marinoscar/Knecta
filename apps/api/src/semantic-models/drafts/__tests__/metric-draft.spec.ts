@@ -135,3 +135,20 @@ describe('metric draft prompt (SMA.4)', () => {
     }
   });
 });
+
+describe('the number format of a metric draft (NF.6)', () => {
+  const usd = { kind: 'amount', decimals: 2, currency: 'USD', percent_scale: null, unit: null };
+  const draftOf = (extra: Partial<MetricDraftContext>) =>
+    finalizeMetricDraft({ metrics: [metric({ number_format: usd })] }, ctx(extra))!.drafts[0].fragment;
+
+  it('is cleaned as in generation, the currency only when stated', () => {
+    expect(knectaValue(draftOf({ context: 'Amounts are in US dollars' }), 'number_format')).toEqual({ kind: 'amount', decimals: 2, currency: 'USD' });
+    expect(knectaValue(draftOf({}), 'number_format')).toEqual({ kind: 'amount', decimals: 2 });
+  });
+
+  it('never replaces the format of the form', () => {
+    const own = { kind: 'number', decimals: 1 };
+    const form = { name: 'm', custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { number_format: own } }) }] };
+    expect(knectaValue(draftOf({ form }), 'number_format')).toEqual(own);
+  });
+});

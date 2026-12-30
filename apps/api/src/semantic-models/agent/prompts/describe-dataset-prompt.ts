@@ -82,13 +82,13 @@ const EXAMPLES = `Example 1 (columns with evidence):
 {"name":"ord_dt","type":"date","distinct":812,"empty":"0%","range":["2021-01-03","2024-06-30"]}
 {"name":"sts_cd","type":"character varying","distinct":3,"empty":"0%","values":["A","C","P"]}
 {"name":"net_amt","type":"numeric","distinct":9310,"empty":"0%","range":["0.50","18250.00"]}
-→ {"name":"ord_dt","label":"Order Date","description":"Date the order was placed.","is_time":true,"synonyms":["order date","purchase date","date ordered"]}
-→ {"name":"sts_cd","label":"Status Code","description":"Order status code (A, C or P); the meaning of each code is not documented.","is_time":false,"synonyms":["status","order status"]}
-→ {"name":"net_amt","label":"Net Amount","description":"Net amount of the order.","is_time":false,"synonyms":["net amount","net revenue","net sales"]}
+→ {"name":"ord_dt","label":"Order Date","description":"Date the order was placed.","is_time":true,"synonyms":["order date","purchase date","date ordered"],"number_format":null}
+→ {"name":"sts_cd","label":"Status Code","description":"Order status code (A, C or P); the meaning of each code is not documented.","is_time":false,"synonyms":["status","order status"],"number_format":null}
+→ {"name":"net_amt","label":"Net Amount","description":"Net amount of the order.","is_time":false,"synonyms":["net amount","net revenue","net sales"],"number_format":{"kind":"amount","decimals":2,"currency":null,"percent_scale":null,"unit":null}}
 
 Example 2 (opaque name, no evidence of meaning):
 {"name":"x7_flag","type":"integer","distinct":2,"empty":"40%","range":["0","1"]}
-→ {"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[]}`;
+→ {"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[],"number_format":null}`;
 
 /**
  * How a prompt names the source of a query dataset: the tables it reads, never
@@ -135,13 +135,14 @@ ${params.instructions ? `\n## Instructions from the user\n${params.instructions}
 - Never guess a meaning for a synonym that the name, a comment, the profile or the user's instructions do not support, and never give a synonym that belongs to a different column. When the meaning is unknown, the list is empty.
 - Abbreviated or opaque names: describe them from their values and comments, or say that the meaning is unknown.
 - "is_time" is true only for date or time columns, or text columns with a "date_format".
+- "number_format" says how a number is written: "year", "code" (an identifier or a code), "count", "amount" (money), "percent", "unit" (a measure in "unit") or "number". It is null unless the evidence is clear, and always null for text, dates and booleans. Give "currency" only when the context, a comment or the column name states it, never because the values look like money. Use "percent" only when "range" or the context shows whether 0.5 or 50 means 50% ("percent_scale"), else null.
 - A column with "all_empty" gets a label only; its description is written by the system.
 - Return exactly one entry in "fields" for each column listed above, with "name" exactly as given. Do not add columns.
 - "dataset.name" is ${query ? 'the name of the dataset' : 'the table name without the schema'}: ${profile.name}.
 - Labels are short and readable ("Customer ID" for customer_id). Descriptions are one or two plain sentences.
 
 ## Output
-A JSON object: {"dataset": {"name", "label", "description" (string or null), "synonyms" (list), "instructions" (string or null)}, "fields": [{"name", "label", "description" (string or null), "is_time" (boolean), "synonyms" (list)}]}
+A JSON object: {"dataset": {"name", "label", "description" (string or null), "synonyms" (list), "instructions" (string or null)}, "fields": [{"name", "label", "description" (string or null), "is_time" (boolean), "synonyms" (list), "number_format" (null or {"kind", "decimals", "currency", "percent_scale", "unit"})}]}
 
 ${EXAMPLES}
 ${params.previousError ? `\n## Your previous answer was rejected\n${params.previousError}\nAnswer again, correcting this.\n` : ''}`;
