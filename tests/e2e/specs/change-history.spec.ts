@@ -243,6 +243,9 @@ test.describe('change history of a semantic model', () => {
   });
 
   test('a person who cannot write reads the history and is offered no restore', async ({ page }) => {
+    await signIn(page, VIEWER_EMAIL, 'viewer'); // signed in once, so that there is a user to share with
+    await signIn(page);
+    await shareItem(page.request, token, 'semantic-models', MODEL, VIEWER_EMAIL, 'use');
     await signIn(page, VIEWER_EMAIL, 'viewer');
     const restoreButtons = () => page.getByRole('button', { name: /restore/i });
 

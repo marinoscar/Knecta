@@ -12,6 +12,7 @@
  * imports a model of its own.
  */
 import { expect, test, type APIRequestContext, type Locator, type Page, type Request } from '@playwright/test';
+import { shareItem } from '../helpers/share.helper';
 
 const env = (name: string) => process.env[name] ?? '';
 const BASE_URL = env('BASE_URL');
@@ -444,8 +445,17 @@ test('without connections:read: straight to the query, no other connection, and 
   const { id } = await newModel(page.request);
   const before = stored(await modelOf(page.request, id));
 
+  // The model and the connections are the administrator's. The person edits the model and may use both
+  // connections, so that only the missing permission keeps the second one from them
+  const person = 'martin.soto@example.com';
+  await signIn(page, person, 'contributor'); // signed in once, so that there is a user to share with
+  await signIn(page);
+  await shareItem(page.request, token, 'semantic-models', id, person, 'edit');
+  await shareItem(page.request, token, 'connections', shop.id, person, 'use');
+  await shareItem(page.request, token, 'connections', shipping.id, person, 'use');
+
   // query-connection-setup.mjs took connections:read from the contributor role: no built-in role is like this
-  await signIn(page, 'martin.soto@example.com', 'contributor');
+  await signIn(page, person, 'contributor');
   const me = await read<{ permissions: string[] }>(page.request, '/auth/me');
   expect(me.permissions).toContain('semantic_models:write');
   expect(me.permissions).not.toContain('connections:read');
