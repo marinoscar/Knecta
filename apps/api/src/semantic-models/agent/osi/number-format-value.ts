@@ -12,13 +12,13 @@ import { readKnectaExtension } from './knecta-extensions';
 export const NUMBER_FORMAT_VALUE = 'number_format';
 export const MAX_UNIT_LENGTH = 20;
 
-const KINDS = ['year', 'code', 'count', 'amount', 'percent', 'unit', 'number'] as const satisfies readonly NumberFormatKind[];
+export const NUMBER_FORMAT_KINDS = ['year', 'code', 'count', 'amount', 'percent', 'unit', 'number'] as const satisfies readonly NumberFormatKind[];
 /** Whole numbers by definition: they take no `decimals`. */
-const WHOLE_KINDS: readonly string[] = ['year', 'code', 'count'];
+export const WHOLE_NUMBER_KINDS: readonly string[] = ['year', 'code', 'count'];
 
 export const StoredNumberFormatSchema = z
   .object({
-    kind: z.enum(KINDS),
+    kind: z.enum(NUMBER_FORMAT_KINDS),
     decimals: z.number().int().min(0).max(MAX_DECIMALS).optional(),
     currency: z.string().regex(/^[A-Z]{3}$/, 'must be three capital letters').optional(),
     percent_scale: z.enum(['fraction', 'percent']).optional(),
@@ -32,7 +32,7 @@ export const StoredNumberFormatSchema = z
   .strict()
   .superRefine((value, ctx) => {
     const issue = (key: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message });
-    if (value.decimals !== undefined && WHOLE_KINDS.includes(value.kind)) issue('decimals', `is not allowed with kind "${value.kind}"`);
+    if (value.decimals !== undefined && WHOLE_NUMBER_KINDS.includes(value.kind)) issue('decimals', `is not allowed with kind "${value.kind}"`);
     if (value.currency !== undefined && value.kind !== 'amount') issue('currency', 'is allowed only with kind "amount"');
     if (value.kind === 'percent' && value.percent_scale === undefined) issue('percent_scale', 'is required with kind "percent"');
     if (value.kind !== 'percent' && value.percent_scale !== undefined) issue('percent_scale', 'is allowed only with kind "percent"');

@@ -13,7 +13,8 @@ import { AgentStateType } from '../state';
 import { OSIDataset, OSIRelationship } from '../osi/types';
 import { knectaValue } from '../osi/knecta-extensions';
 import { ProposeMetricsOutputSchema, sanitiseProposedMetrics } from '../metrics/propose-metrics-output';
-import type { ProposedMetric } from '../metrics/metric-checks';
+import { columnTextsOf, type ProposedMetric } from '../metrics/metric-checks';
+import { acceptProposedFormat } from '../osi/number-format-proposal';
 import {
   buildProposeMetricsPrompt,
   MetricPromptDataset,
@@ -23,7 +24,7 @@ import { metricUsageBlock } from '../prompts/observed-usage-block';
 import { callTablesOf, givenCall } from '../../context/given-context';
 import { tableIdsOf } from '../../evidence/run-tables';
 import { extractTokenUsage } from '../utils';
-import { lengthWithoutContext } from '../../context/context-block';
+import { contextText, lengthWithoutContext, type PromptContext } from '../../context/context-block';
 import { promptOfCall } from '../../context/run-call-context';
 import { promptBudgetTokens } from '../../context/context-selection';
 import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
@@ -194,7 +195,7 @@ export function createProposeMetricsNode(
     }
 
     const tokensUsed = { ...state.tokensUsed };
-    const answers: unknown[] = [];
+    const answers: { candidate: unknown; context: PromptContext }[] = [];
     let calls = 0;
     let failure: string | undefined;
     for (const { prompt, context } of prompts) {
@@ -214,7 +215,7 @@ export function createProposeMetricsNode(
           failure ??= 'invalid_response';
           continue;
         }
-        answers.push(candidate);
+        answers.push({ candidate, context });
       } catch (error) {
         if (endsAllCalls(error)) throw error;
         failure ??= 'llm_error';
@@ -226,9 +227,14 @@ export function createProposeMetricsNode(
     // Merge the answers; one cap and one name space for the whole model
     const merged: ProposedMetric[] = [];
     const counts = { dropped: 0, truncated: 0, renamed: 0 };
+    let numberFormatsDropped = 0;
     let invalid = 0;
-    for (const answer of answers) {
-      const v = sanitiseProposedMetrics(answer, settings.maxPerModel - merged.length, merged.map((m) => m.name));
+    const columns = { datasets: state.datasets, relationships, profiles: state.tableProfiles ?? [], sources: state.sources };
+    for (const { candidate, context } of answers) {
+      const v = sanitiseProposedMetrics(candidate, settings.maxPerModel - merged.length, merged.map((m) => m.name), (proposed, expression) =>
+        // NF.6: a currency only when this call's context or a column it reads states it
+        acceptProposedFormat(proposed, { context: contextText(context), texts: columnTextsOf(expression, columns), numeric: true }),
+      );
       if (!v.ok) {
         invalid += 1;
         continue;
@@ -237,6 +243,7 @@ export function createProposeMetricsNode(
       counts.dropped += v.dropped;
       counts.truncated += v.truncated;
       counts.renamed += v.renamed;
+      numberFormatsDropped += v.numberFormatsDropped;
     }
     if (invalid > 0) failure ??= 'invalid_response';
 
@@ -249,6 +256,7 @@ export function createProposeMetricsNode(
       groups,
       proposed: merged.length,
       ...counts,
+      numberFormatsDropped,
     };
 
     logger.log(
