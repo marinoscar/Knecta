@@ -1,9 +1,15 @@
-import { NodeSDK, tracing } from '@opentelemetry/sdk-node';
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
-import { resourceFromAttributes } from '@opentelemetry/resources';
+import {
+  envDetector,
+  hostDetector,
+  processDetector,
+  resourceFromAttributes,
+} from '@opentelemetry/resources';
 import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
@@ -38,17 +44,26 @@ export function initializeOtel(): NodeSDK | null {
 
   const sdk = new NodeSDK({
     resource,
+    // The SDK's own default also adds `os.*` and a random `service.instance.id`.
+    // OTEL_NODE_RESOURCE_DETECTORS, when set, still decides.
+    resourceDetectors: process.env.OTEL_NODE_RESOURCE_DETECTORS
+      ? undefined
+      : [envDetector, processDetector, hostDetector],
     // Addresses are redacted before a span reaches the exporter.
     spanProcessors: [
       new RedactUrlSpanProcessor(),
-      new tracing.BatchSpanProcessor(new OTLPTraceExporter({ url: `${endpoint}/v1/traces` })),
-    ],
-    metricReader: new PeriodicExportingMetricReader({
-      exporter: new OTLPMetricExporter({
-        url: `${endpoint}/v1/metrics`,
+      new BatchSpanProcessor({
+        exporter: new OTLPTraceExporter({ url: `${endpoint}/v1/traces` }),
       }),
-      exportIntervalMillis: 60000, // Export every 60 seconds
-    }),
+    ],
+    metricReaders: [
+      new PeriodicExportingMetricReader({
+        exporter: new OTLPMetricExporter({
+          url: `${endpoint}/v1/metrics`,
+        }),
+        exportIntervalMillis: 60000, // Export every 60 seconds
+      }),
+    ],
     instrumentations: [
       getNodeAutoInstrumentations({
         // Customize instrumentations
@@ -59,16 +74,16 @@ export function initializeOtel(): NodeSDK | null {
             if (!url) return;
             const redacted = redactUrl(url);
             if (redacted === url) return;
-            const q = redacted.indexOf('?');
-            span.setAttribute('http.target', redacted);
-            span.setAttribute('url.query', q >= 0 ? redacted.slice(q + 1) : '');
-            const host = 'headers' in request ? request.headers?.host : undefined;
-            if (host) span.setAttribute('http.url', `http://${host}${redacted}`);
+            span.setAttribute('url.query', redacted.slice(redacted.indexOf('?') + 1));
           },
           ignoreIncomingRequestHook: (request) => {
             const url = request.url || '';
             return url.includes('/api/health/live') || url.includes('/api/health/ready');
           },
+        },
+        // Never prompts or answers on a span, whatever the environment says.
+        '@opentelemetry/instrumentation-openai': {
+          captureContent: 'no_content',
         },
         '@opentelemetry/instrumentation-fs': {
           enabled: false, // Disable noisy FS instrumentation
