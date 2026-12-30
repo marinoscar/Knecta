@@ -91,7 +91,7 @@ const TABLE = {
 
   USERS: tag('Administration', 'Users', 'Add, invite and manage users, their roles, passwords and sessions.'),
   GROUPS: tag('Administration', 'Groups', 'Groups of people to share with, and the search for people and groups an item can be shared with.'),
-  ACCESS_REVIEW: tag('Administration', 'Access review', 'Who can reach which connection, semantic model and ontology, for administrators.'),
+  ACCESS_REVIEW: tag('Administration', 'Access review', 'Who can reach which connection, semantic model, ontology and LLM model, for administrators.'),
   ALLOWLIST: tag('Administration', 'Allowlist', 'Email addresses that may sign in.'),
   LLM_PROVIDERS: tag('Administration', 'LLM providers', 'The AI providers Knecta can use, and tests of their settings.'),
   AI_USAGE: tag('Administration', 'AI usage', 'The AI tokens people used and their daily caps: your own, or for administrators those of any user.'),

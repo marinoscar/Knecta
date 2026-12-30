@@ -85,8 +85,8 @@ const AccessReviewItemSchema = component(
     owner: z
       .object({ id: z.string(), displayName: z.string().describe('The email for a person without a name.') })
       .nullable()
-      .describe('Null for an item without an owner: administrators manage it.'),
-    everyone: z.enum(['use', 'edit']).nullable().describe('What everyone who can sign in may do; null for nothing.'),
+      .describe('Null for an item without an owner, and always for an LLM model: administrators manage it.'),
+    everyone: z.enum(['use', 'edit']).nullable().describe('What everyone who can sign in may do; null for nothing. `use` for the default LLM model, also without a grant.'),
     grants: z
       .array(z.object({ id: z.string(), subject: grantSubject(), level: z.enum(['use', 'edit']) }))
       .describe('The first 5 people and groups it is shared with, oldest first; `grantCount` counts all.'),

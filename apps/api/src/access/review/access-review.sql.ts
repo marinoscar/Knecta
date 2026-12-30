@@ -7,10 +7,10 @@
 import { Prisma } from '@prisma/client';
 import { ROLES } from '../../common/constants/roles.constants';
 import { ACCESS_ITEMS, ACCESS_ITEM_TYPES, type AccessItemType } from '../access-items';
-import { ownerIdOf } from '../access-sql';
+import { openToAll, ownerIdOf, sharedWith } from '../access-sql';
 
-/** Types in the order of the review, what people ask on first: the reverse of what is built on what. */
-const TYPE_ORDER = [...ACCESS_ITEM_TYPES].reverse();
+/** The order of the types in the review, what people ask on first. */
+const RANK: Readonly<Record<AccessItemType, number>> = { ontology: 0, semantic_model: 1, connection: 2, ai_model: 3 };
 
 export interface ItemRef {
   type: AccessItemType;
@@ -19,14 +19,15 @@ export interface ItemRef {
 
 const union = (parts: Prisma.Sql[]): Prisma.Sql => Prisma.join(parts, ' UNION ALL ');
 
-/** `type, rank, id, name, owner_id` of the items that match; `item` is the table inside `where`. */
+/** `type, rank, id, name, owner_id, open_to_all` of the items that match; `item` is the table inside `where`. */
 export const itemsSql = (where: (type: AccessItemType) => Prisma.Sql, only?: AccessItemType): Prisma.Sql =>
   union(
-    TYPE_ORDER.flatMap((type, rank) =>
+    ACCESS_ITEM_TYPES.flatMap((type) =>
       only && only !== type
         ? []
         : [
-            Prisma.sql`SELECT ${type}::text AS type, ${rank}::int AS rank, item.id, item.name, ${ownerIdOf(type, 'item')} AS owner_id
+            Prisma.sql`SELECT ${type}::text AS type, ${RANK[type]}::int AS rank, item.id, item.name, ${ownerIdOf(type, 'item')} AS owner_id,
+                ${openToAll(type, 'item')} AS open_to_all
               FROM ${Prisma.raw(ACCESS_ITEMS[type].table)} item WHERE ${where(type)}`,
           ],
     ),
@@ -36,6 +37,10 @@ export const theseItems = (items: readonly ItemRef[]): Prisma.Sql =>
   itemsSql((type) => Prisma.sql`item.id = ANY(${items.filter((item) => item.type === type).map(({ id }) => id)}::uuid[])`);
 
 export const ITEM_ORDER = Prisma.sql`items.rank, lower(items.name), items.id`;
+
+/** Who reaches an item, `private`, `some` or `everyone`: from its grants, or because it is open to all without one. */
+export const reachedBy = (type: AccessItemType, alias: string): Prisma.Sql =>
+  Prisma.sql`CASE WHEN ${openToAll(type, alias)} THEN 'everyone' ELSE ${sharedWith(type, alias)} END`;
 
 /** The name of a user, the email for one without a name. */
 export const nameOf = (alias: string): Prisma.Sql => {
@@ -57,13 +62,22 @@ export const PEOPLE = Prisma.sql`
   WHERE u.is_active
     AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.name = ${ROLES.ADMIN})`;
 
-/** `people`, `items` and `grants` (those of the items), to start a query with. */
+/**
+ * `people`, `items`, `grants` (those of the items) and `everyone`, to start a query with.
+ * `everyone` has one row, with the level, for each item that everyone reaches: by a grant, or because it is open to all.
+ */
 export const withItems = (items: Prisma.Sql): Prisma.Sql => Prisma.sql`
   WITH people AS (${PEOPLE}),
     items AS (${items}),
-    grants AS (SELECT ag.* FROM (${allGrants}) ag JOIN items ON items.type = ag.type AND items.id = ag.item_id)`;
+    grants AS (SELECT ag.* FROM (${allGrants}) ag JOIN items ON items.type = ag.type AND items.id = ag.item_id),
+    everyone AS (
+      SELECT type, item_id, level FROM grants WHERE subject = 'everyone'
+      UNION ALL
+      SELECT type, id, 'use' FROM items
+      WHERE open_to_all AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.type = items.type AND g.item_id = items.id AND g.subject = 'everyone')
+    )`;
 
-/** One row per item, person and way, but for the grants to everyone. The person can be one the review leaves out. */
+/** One row per item, person and way, but for what everyone reaches. The person can be one the review leaves out. */
 export const NAMED_WAYS = Prisma.sql`
   SELECT type, id AS item_id, owner_id AS user_id, 'owner' AS way, NULL::uuid AS group_id, NULL::text AS group_name, 'owner' AS level
   FROM items WHERE owner_id IS NOT NULL
@@ -73,6 +87,6 @@ export const NAMED_WAYS = Prisma.sql`
   SELECT g.type, g.item_id, m.user_id, 'group', g.group_id, ug.name, g.level
   FROM grants g JOIN user_groups ug ON ug.id = g.group_id JOIN user_group_members m ON m.group_id = g.group_id`;
 
-/** The same for the grants to everyone: a row for each person. */
+/** The same for what everyone reaches: a row for each person. */
 export const EVERYONE_WAYS = Prisma.sql`
-  SELECT g.type, g.item_id, people.id, 'everyone', NULL::uuid, NULL::text, g.level FROM grants g CROSS JOIN people WHERE g.subject = 'everyone'`;
+  SELECT e.type, e.item_id, people.id, 'everyone', NULL::uuid, NULL::text, e.level FROM everyone e CROSS JOIN people`;

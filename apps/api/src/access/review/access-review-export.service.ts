@@ -83,7 +83,7 @@ export class AccessReviewExportService {
     };
   }
 
-  /** The items with a row in the file, in its order. A grant to everyone is multiplied here, not in the database. */
+  /** The items with a row in the file, in its order. What everyone reaches is multiplied here, not in the database. */
   private async countRows(selected: Prisma.Sql, subject: ReviewSubject | null): Promise<CountedItem[]> {
     if (subject?.kind === 'user' && subject.administrator) {
       const items = await this.prisma.$queryRaw<ItemRef[]>`SELECT items.type, items.id FROM (${selected}) items ORDER BY ${ITEM_ORDER}`;
@@ -93,7 +93,7 @@ export class AccessReviewExportService {
     const items = await this.prisma.$queryRaw<(ItemRef & { named: number; everyone: boolean })[]>`
       ${withItems(selected)}
       SELECT items.type, items.id, coalesce(counted.named, 0) AS named,
-        EXISTS (SELECT 1 FROM grants g WHERE g.type = items.type AND g.item_id = items.id AND g.subject = 'everyone') AS everyone
+        EXISTS (SELECT 1 FROM everyone e WHERE e.type = items.type AND e.item_id = items.id) AS everyone
       FROM items LEFT JOIN (
         SELECT ways.type, ways.item_id, count(*)::int AS named
         FROM (${NAMED_WAYS}) ways JOIN people ON people.id = ways.user_id

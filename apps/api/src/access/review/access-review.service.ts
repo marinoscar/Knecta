@@ -6,9 +6,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { isAdministrator, type PersonActor } from '../access-actor';
 import { ACCESS_ITEMS, type AccessItemType } from '../access-items';
 import { AccessService } from '../access.service';
-import { grantsOf, ownerIdOf, sharedWith } from '../access-sql';
+import { grantsOf, ownerIdOf } from '../access-sql';
 import { NO_OWNER, type AccessReviewFilters, type AccessReviewQuery } from './access-review.dto';
-import { ITEM_ORDER, NAMED_WAYS, PEOPLE, itemsSql, nameOf, theseItems, withItems, type ItemRef } from './access-review.sql';
+import { ITEM_ORDER, NAMED_WAYS, PEOPLE, itemsSql, nameOf, reachedBy, theseItems, withItems, type ItemRef } from './access-review.sql';
 
 /** Grants a row shows. */
 const GRANTS_SHOWN = 5;
@@ -81,7 +81,7 @@ export class AccessReviewService {
       const conditions = [Prisma.sql`TRUE`];
       if (q) conditions.push(Prisma.sql`item.name ILIKE ${`%${escapeLike(q)}%`}`);
       if (ownerId) conditions.push(owned(of));
-      if (shared) conditions.push(Prisma.sql`${sharedWith(of, 'item')} = ${shared}`);
+      if (shared) conditions.push(Prisma.sql`${reachedBy(of, 'item')} = ${shared}`);
       if (subjectKind) conditions.push(reached(of));
       return Prisma.join(conditions, ' AND ');
     }, type);
@@ -110,10 +110,10 @@ export class AccessReviewService {
       this.prisma.$queryRaw<(ItemRef & Pick<ReviewItem, 'name' | 'everyone'> & { ownerId: string | null; ownerName: string | null; people: number })[]>`
         ${start}
         SELECT items.type, items.id, items.name, owner.id AS "ownerId", ${nameOf('owner')} AS "ownerName",
-          (SELECT max(g.level) FROM grants g WHERE g.type = items.type AND g.item_id = items.id AND g.subject = 'everyone') AS everyone,
-          coalesce(reached.people, 0) AS people
+          everyone.level AS everyone, coalesce(reached.people, 0) AS people
         FROM items
         LEFT JOIN users owner ON owner.id = items.owner_id
+        LEFT JOIN everyone ON everyone.type = items.type AND everyone.item_id = items.id
         LEFT JOIN (
           SELECT ways.type, ways.item_id, count(DISTINCT ways.user_id)::int AS people
           FROM (${NAMED_WAYS}) ways JOIN people ON people.id = ways.user_id
