@@ -204,8 +204,9 @@ function relationshipRow(r: Neo4jRecord, one: Intern): SliceRelationshipRow {
  * Each request reads the layer version from Postgres, retries a stale
  * projection first, then cuts the slice from an in-memory index of the
  * projection. The index, the summary and the overview are cached per
- * ontology, layer version and projection generation, so an edit or a
- * re-projection (after a rebuild) is seen on the next read. Nothing is cached
+ * ontology, layer version, graph version and projection
+ * generation, so an edit or a re-projection (after a rebuild) is seen on the
+ * next read, also when another server made it (SRV.1). Nothing is cached
  * while a refresh runs or the projection is stale. The cache is per process,
  * and bounded by the rows it holds as well as by the number of ontologies.
  *
@@ -304,7 +305,7 @@ export class BusinessSlicesService {
 
   private async entry(ontologyId: string): Promise<CacheEntry> {
     const [ontology, model] = await Promise.all([
-      this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } }),
+      this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true, graphVersion: true } }),
       this.prisma.ontologyBusinessModel.findUnique({
         where: { ontologyId },
         select: { version: true, projectionStale: true, annotations: true },
@@ -320,7 +321,8 @@ export class BusinessSlicesService {
     const version = model?.version ?? 0;
     // Read with the version, so the listed domains belong to it
     const listed = listedDomains({ annotations: (model?.annotations ?? undefined) as Record<string, unknown> | undefined }).map((d) => d.name);
-    const key = `${version}:${generation}`;
+    // The layer version, then what another server can change without it (SRV.1): a build or a refresh of the projection
+    const key = `${version}:${ontology.graphVersion}:${generation}`;
     const cached = this.cache.get(ontologyId);
     if (cached && cached.key === key && !stale) {
       // Most recently used last.

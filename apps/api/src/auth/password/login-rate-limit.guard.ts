@@ -1,15 +1,15 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import { InMemoryRateLimiter, clientIpOf } from '../../oauth/rate-limiter';
+import { RateLimiter, clientIpOf } from '../../oauth/rate-limiter';
 
 /** Password sign-in attempts per client address per window. */
 export const LOGIN_RATE_LIMIT = 10;
 export const LOGIN_RATE_WINDOW_MS = 60 * 1000;
 
-/** The limiter shared by every use of the guard (one per process). */
+/** The limiter shared by every use of the guard. */
 @Injectable()
-export class LoginRateLimiter extends InMemoryRateLimiter {
+export class LoginRateLimiter extends RateLimiter {
   constructor() {
-    super(LOGIN_RATE_LIMIT, LOGIN_RATE_WINDOW_MS);
+    super('auth.login', LOGIN_RATE_LIMIT, LOGIN_RATE_WINDOW_MS);
   }
 }
 
@@ -17,10 +17,10 @@ export class LoginRateLimiter extends InMemoryRateLimiter {
  * Rate limit per client address on `POST /api/auth/login`: 10 per minute,
  * then 429 TOO_MANY_REQUESTS with `Retry-After`.
  *
- * A small in-process fixed-window limiter (the one dynamic client
- * registration already uses) rather than `@fastify/rate-limit`: no new
- * dependency, and Knecta runs one API process, so an in-memory window is
- * exact. It sits beside the per-email lockout, which lives in the database.
+ * A fixed-window limiter counted in PostgreSQL (the one dynamic client
+ * registration also uses) rather than `@fastify/rate-limit`: no new
+ * dependency, and the limit holds across API processes. It sits beside the
+ * per-email lockout, which lives in the database too.
  * The address comes from `clientIpOf`: the socket peer, or, behind our
  * nginx (a private peer), the right-most public X-Forwarded-For entry.
  * Runs as a guard so it counts before the body is validated.
@@ -29,10 +29,10 @@ export class LoginRateLimiter extends InMemoryRateLimiter {
 export class LoginRateLimitGuard implements CanActivate {
   constructor(private readonly limiter: LoginRateLimiter) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const http = context.switchToHttp();
     const req = http.getRequest();
-    const result = this.limiter.hit(clientIpOf(req));
+    const result = await this.limiter.hit(clientIpOf(req));
     if (!result.allowed) {
       http.getResponse().header('Retry-After', String(result.retryAfterSeconds));
       throw new HttpException(

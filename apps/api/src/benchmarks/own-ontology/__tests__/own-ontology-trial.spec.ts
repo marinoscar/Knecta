@@ -18,6 +18,7 @@ import { TrialExecutor } from '../../trials/trial-executor.service';
 import type { BenchmarkArm } from '../../benchmarks.schemas';
 import { GroundingService } from '../../../ontologies/grounding/grounding.service';
 import { JoinPathResolverService } from '../../../ontologies/join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../../../ontologies/join-paths/fake-graph-versions.fixture';
 import { VerifiedQueriesService } from '../../../ontologies/verified-queries/verified-queries.service';
 import type { GroundingCatalogDataset } from '../../../ontologies/neo-ontology.service';
 import { createPlannerNode } from '../../../data-agent/agent/nodes/planner.node';
@@ -87,7 +88,7 @@ function realGrounding() {
       names.map((n) => ({ name: n, description: '', source: `shop.public.${n}`, yaml: `name: ${n}` })),
     ),
   };
-  const resolver = new JoinPathResolverService({} as any);
+  const resolver = new JoinPathResolverService({} as any, unchangedGraphs);
   jest.spyOn(resolver, 'getTopology').mockResolvedValue({
     datasets: ['orders', 'regions'],
     edges: [{ relationshipName: 'order_region', fromDataset: 'orders', toDataset: 'regions', fromColumns: ['region_id'], toColumns: ['region_id'] }],

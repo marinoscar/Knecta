@@ -55,7 +55,7 @@ describe('Semantic model suggestions (Integration, SMS.2)', () => {
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(SuggestionsService).limiter.reset();
+    await context.app.get(SuggestionsService).limiter.reset();
     store = createFakePrisma();
     traces = [];
     const raw = shopModel();

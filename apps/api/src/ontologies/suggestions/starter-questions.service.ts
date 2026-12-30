@@ -66,7 +66,8 @@ export class StarterQuestionsService {
     denyPatterns: string[],
   ): Promise<string[]> {
     if (!ontology.semanticModel) return this.definitionsFor(ontology.id);
-    const version = ontology.sourceModelHash ?? `updated:${ontology.semanticModel.updatedAt.toISOString()}`;
+    // The built model, and the model as it is: the templates are read from the latter, so every server agrees (SRV.1)
+    const version = `${ontology.sourceModelHash}|${ontology.semanticModel.updatedAt.toISOString()}`;
     const layer = await this.layerVersion(ontology.id);
     const key = `${ontology.id}|${version}|${layer}|${denyPatterns.join('\u0000')}`;
     const cached = this.templateCache.get(key);

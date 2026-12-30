@@ -149,14 +149,15 @@ export interface GroundingCatalog {
  * the previous answer's lineage become candidates; the join path resolver adds
  * bridge datasets. No LLM call.
  *
- * Caches each ontology's name catalog; `invalidate` must be called when the
- * graph changes (ontology delete and rebuild do).
+ * Caches each ontology's name catalog, and uses it only while
+ * `ontologies.graph_version` is the one read before its load (SRV.1).
+ * `invalidate` only frees memory at once on the server that did the work.
  */
 @Injectable()
 export class GroundingService {
   private readonly logger = new Logger(GroundingService.name);
   /** Insertion order is recency order. */
-  private readonly catalogCache = new Map<string, Promise<GroundingCatalog>>();
+  private readonly catalogCache = new Map<string, { version: number; catalog: Promise<GroundingCatalog> }>();
 
   constructor(
     private readonly neoOntologyService: NeoOntologyService,
@@ -230,10 +231,12 @@ export class GroundingService {
     const { ontologyId } = pack;
     const { found } = addition;
     const { sources } = options;
+    // One graph version for the catalog, the topology and the joins (SRV.1)
+    const version = await this.joinPathResolver.readGraphVersion(ontologyId);
     const [settings, catalog, stored] = await Promise.all([
       this.resolveSettings(options),
-      this.getCatalog(ontologyId),
-      this.joinPathResolver.getTopology(ontologyId),
+      this.getCatalog(ontologyId, version),
+      this.joinPathResolver.getTopology(ontologyId, version),
     ]);
     const known = new Set(catalog.datasets.map((d) => d.name));
     const added = new Set(addition.datasets.filter((d) => known.has(d)));
@@ -243,7 +246,7 @@ export class GroundingService {
     const foundDatasets = new Map(found.datasets.map((d) => [d.name, d]));
     const candidateNames = [...new Set([...pack.datasets.filter((d) => d.role === 'candidate').map((d) => d.name), ...added])];
     const topology = sources ? sources.markTopology(stored) : stored;
-    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames, sources);
+    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames, sources, version);
     const packNames = [...new Set([...candidateNames, ...held.keys(), ...bridges])];
     const relationships = relationshipsAmong(topology, new Set(packNames));
 
@@ -411,7 +414,9 @@ export class GroundingService {
 
     // ── Retrieve ──
     const retrievalStart = Date.now();
-    const catalog = await this.getCatalog(ontologyId);
+    // One graph version for the catalog, the topology and the joins (SRV.1)
+    const version = await this.joinPathResolver.readGraphVersion(ontologyId);
+    const catalog = await this.getCatalog(ontologyId, version);
     const graphVersion = catalog.model?.graphVersion ?? 1;
     const known = new Set(catalog.datasets.map((d) => d.name));
 
@@ -564,9 +569,9 @@ export class GroundingService {
     // ── Resolve joins over the candidates ──
     const resolveStart = Date.now();
     const { sources } = options;
-    const stored = await this.joinPathResolver.getTopology(ontologyId);
+    const stored = await this.joinPathResolver.getTopology(ontologyId, version);
     const topology = sources ? sources.markTopology(stored) : stored;
-    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames, sources);
+    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames, sources, version);
     const resolveMs = Date.now() - resolveStart;
 
     // ── Fetch YAML of the pack datasets ──
@@ -743,27 +748,37 @@ export class GroundingService {
     return pack;
   }
 
-  /** The ontology's name catalog, cached (empty catalogs are not kept). */
-  async getCatalog(ontologyId: string): Promise<GroundingCatalog> {
+  /**
+   * The ontology's name catalog, cached (empty catalogs are not kept).
+   * `graphVersion` is the one the caller read before; without it, it is read here.
+   */
+  async getCatalog(ontologyId: string, graphVersion?: number | null): Promise<GroundingCatalog> {
+    const version = graphVersion === undefined ? await this.joinPathResolver.readGraphVersion(ontologyId) : graphVersion;
     const cached = this.catalogCache.get(ontologyId);
-    if (cached) {
+    if (cached && cached.version === version) {
       this.catalogCache.delete(ontologyId);
       this.catalogCache.set(ontologyId, cached);
-      return cached;
+      return cached.catalog;
     }
     const pending = this.loadCatalog(ontologyId);
-    this.catalogCache.set(ontologyId, pending);
+    // Not kept without the ontology, nor over a copy of a newer version
+    if (version === null) {
+      this.catalogCache.delete(ontologyId);
+      return pending;
+    }
+    if (cached && cached.version > version) return pending;
+    this.catalogCache.set(ontologyId, { version, catalog: pending });
     while (this.catalogCache.size > CATALOG_CACHE_SIZE) {
       this.catalogCache.delete(this.catalogCache.keys().next().value as string);
     }
     try {
       const catalog = await pending;
-      if (catalog.datasets.length === 0 && this.catalogCache.get(ontologyId) === pending) {
+      if (catalog.datasets.length === 0 && this.catalogCache.get(ontologyId)?.catalog === pending) {
         this.catalogCache.delete(ontologyId);
       }
       return catalog;
     } catch (error) {
-      if (this.catalogCache.get(ontologyId) === pending) this.catalogCache.delete(ontologyId);
+      if (this.catalogCache.get(ontologyId)?.catalog === pending) this.catalogCache.delete(ontologyId);
       throw error;
     }
   }
@@ -985,11 +1000,12 @@ export class GroundingService {
     ontologyId: string,
     candidates: string[],
     sources?: AnswerSources,
+    graphVersion?: number | null,
   ): Promise<{ joins: ContextPackJoins; bridges: string[] }> {
     if (candidates.length < 2) return { joins: { status: 'single' }, bridges: [] };
 
     const resolve = (names: string[]) =>
-      sources ? this.joinPathResolver.resolve(ontologyId, names, { sources }) : this.joinPathResolver.resolve(ontologyId, names);
+      this.joinPathResolver.resolve(ontologyId, names, { ...(sources ? { sources } : {}), graphVersion });
     const resolution = await resolve(candidates);
     if (resolution.status !== 'not_connected') {
       return { joins: fromResolution(resolution), bridges: bridgesOf([resolution]) };

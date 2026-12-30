@@ -333,7 +333,7 @@ describe('AgentStreamController', () => {
     it('a provider that is off or has no model that is on: provider_not_available, in plain words (#1390)', async () => {
       const t = setup();
       Object.assign(t.agentService, { resolveAnswerModel: jest.fn().mockRejectedValue(new ProviderNotAvailableException()) });
-      await t.controller.streamResponse(chatId, messageId, 'user-1', t.reply);
+      await t.controller.streamResponse(chatId, messageId, USER, t.reply);
       expect(t.dataAgentService.failAnswer.mock.calls).toEqual([[messageId, 'provider_not_available']]);
       const { provider_not_available: message } = SETUP_FAILURE_MESSAGE;
       expect(t.writes.join('')).toContain(JSON.stringify({ type: 'message_error', message, code: 'provider_not_available' }));

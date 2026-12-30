@@ -7,7 +7,7 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { AuthenticatedUser, RequestUser, toRequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { ApiDiagnosticsFilters } from '../diagnostics/admin-diagnostics.controller';
@@ -55,10 +55,10 @@ const TOO_MANY = 'Too many requests for answers; try again later';
 @ApiTag('ANSWERS')
 @Controller('ontologies/:id/answers')
 export class AnswersController {
-  readonly listLimiter = new InMemoryRateLimiter(ANSWERS_READ_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
-  readonly summaryLimiter = new InMemoryRateLimiter(ANSWERS_READ_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
-  readonly insightsLimiter = new InMemoryRateLimiter(ANSWERS_INSIGHTS_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
-  readonly viewLimiter = new InMemoryRateLimiter(ANSWER_VIEW_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
+  readonly listLimiter = new RateLimiter('answers.list', ANSWERS_READ_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
+  readonly summaryLimiter = new RateLimiter('answers.summary', ANSWERS_READ_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
+  readonly insightsLimiter = new RateLimiter('answers.insights', ANSWERS_INSIGHTS_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
+  readonly viewLimiter = new RateLimiter('answers.view', ANSWER_VIEW_RATE_LIMIT, ANSWERS_RATE_WINDOW_MS);
 
   constructor(private readonly service: AnswersService) {}
 
@@ -96,7 +96,7 @@ export class AnswersController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.listLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.listLimiter, userId, res, TOO_MANY);
     return this.service.list(id, userId, query);
   }
 
@@ -125,7 +125,7 @@ export class AnswersController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.summaryLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.summaryLimiter, userId, res, TOO_MANY);
     return this.service.summary(id, query);
   }
 
@@ -160,7 +160,7 @@ export class AnswersController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.insightsLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.insightsLimiter, userId, res, TOO_MANY);
     return this.service.insights(id, query);
   }
 
@@ -192,7 +192,7 @@ export class AnswersController {
     @CurrentUser() user: RequestUser | AuthenticatedUser,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.viewLimiter, user.id, res, TOO_MANY);
+    await countDiagnosticsDownload(this.viewLimiter, user.id, res, TOO_MANY);
     // `@Auth()` without a permission sets only the JWT user
     return this.service.getAnswer(id, messageId, 'permissions' in user ? user : toRequestUser(user));
   }

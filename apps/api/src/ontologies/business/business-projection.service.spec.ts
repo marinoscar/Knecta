@@ -12,6 +12,7 @@ import {
 import { currentAiUsage, startAiUsage } from '../../ai-usage/ai-usage-context';
 import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { affectedConcepts } from './business-projection-plan';
+import { ProjectionSupersededError } from '../build/graph-fence';
 import type { BusinessLayer } from './business-ontology-read.service';
 import type { MappingDocument, OntologyDocument } from './business.types';
 
@@ -101,7 +102,17 @@ function setup(opts: { layer: BusinessLayer; neo?: ReturnType<typeof fakeNeo>; p
   const service = new BusinessProjectionService(prisma as any, neo.neoGraph as any, neoVector as any, embeddingService as any);
   const loadLayer = jest.fn(async () => opts.layer);
   (service as any).reader = { loadLayer };
-  return { service, prisma, neo, neoVector, generateEmbeddings, loadLayer };
+  // The lock of the writes across processes (SRV.1) is `GraphFence`'s, stubbed out of the statements counted here
+  const fence = {
+    ensureConstraint: jest.fn().mockResolvedValue(undefined),
+    serialize: jest.fn().mockResolvedValue(undefined),
+    remove: jest.fn().mockResolvedValue(undefined),
+  };
+  (service as any).fence = fence;
+  // Likewise the graph version: `$executeRaw` here counts the writes of the stale mark
+  const raiseGraphVersion = jest.fn().mockResolvedValue(undefined);
+  (service as any).raiseGraphVersion = raiseGraphVersion;
+  return { service, prisma, neo, neoVector, generateEmbeddings, loadLayer, fence, raiseGraphVersion };
 }
 
 const EMBEDDING_STATEMENTS: string[] = [PROJECTION_CYPHER.setConceptEmbeddings, PROJECTION_CYPHER.setRelationshipEmbeddings];
@@ -866,5 +877,76 @@ describe('Cypher of the business projection never writes the physical graph', ()
       }
     }
     expect(PROJECTION_CYPHER.createMapsTo).toMatch(/MATCH \(d:Dataset \{ontologyId: \$ontologyId, name: row\.dataset\}\)/);
+  });
+});
+
+describe('BusinessProjectionService with other servers (SRV.1)', () => {
+  it('locks every write transaction with the layer version it read, before the build is asked', async () => {
+    const layer = layerOf('people');
+    layer.model = { projectionStale: false, version: 7 } as BusinessLayer['model'];
+    const { service, fence } = setup({ layer });
+    const inWrite = jest.fn().mockResolvedValue(undefined);
+    await service.refresh(ONTOLOGY_ID, undefined, { inWrite });
+    // The main write and the one batch of vectors
+    expect(fence.serialize.mock.calls.map((c) => c.slice(1))).toEqual([
+      [ONTOLOGY_ID, 7, false],
+      [ONTOLOGY_ID, 7, false],
+    ]);
+    expect(fence.serialize.mock.invocationCallOrder[0]).toBeLessThan(inWrite.mock.invocationCallOrder[0]);
+  });
+
+  it('reads the layer again when another server projected a newer one', async () => {
+    const older = layerOf('people');
+    older.model = { projectionStale: false, version: 3 } as BusinessLayer['model'];
+    const newer = layerOf('people');
+    newer.model = { projectionStale: false, version: 4 } as BusinessLayer['model'];
+    const { service, fence, loadLayer, neo, prisma } = setup({ layer: older });
+    loadLayer.mockResolvedValueOnce(older).mockResolvedValue(newer);
+    fence.serialize.mockRejectedValueOnce(new ProjectionSupersededError(4));
+    await service.refresh(ONTOLOGY_ID);
+    expect(loadLayer).toHaveBeenCalledTimes(2);
+    expect(fence.serialize.mock.calls.at(-1)!.slice(2)).toEqual([4, false]);
+    // The refused transaction wrote nothing
+    expect(neo.writes.flat().filter((r) => r.cypher === PROJECTION_CYPHER.upsertConcepts)).toHaveLength(1);
+    expect(prisma.$executeRaw.mock.calls.at(-1)!.slice(1)).toEqual([false, ONTOLOGY_ID]);
+  });
+
+  it('writes what PostgreSQL holds when it stays older than the graph (a restored database)', async () => {
+    const layer = layerOf('people');
+    layer.model = { projectionStale: false, version: 2 } as BusinessLayer['model'];
+    const { service, fence, loadLayer } = setup({ layer });
+    fence.serialize.mockImplementation(async (_tx: unknown, _id: string, version: number, force: boolean) => {
+      if (version < 9 && !force) throw new ProjectionSupersededError(9);
+    });
+    await service.refresh(ONTOLOGY_ID);
+    expect(loadLayer).toHaveBeenCalledTimes(2);
+    expect(fence.serialize.mock.calls.at(-1)!.slice(2)).toEqual([2, true]);
+  });
+
+  it('raises the graph version after its writes, also when they fail, and not when it wrote nothing', async () => {
+    const ok = setup({ layer: layerOf('people') });
+    await ok.service.refresh(ONTOLOGY_ID);
+    expect(ok.raiseGraphVersion).toHaveBeenCalledWith(ONTOLOGY_ID);
+    const failed = setup({ layer: layerOf('people'), neo: fakeNeo({ failWrite: true }) });
+    await expect(failed.service.refresh(ONTOLOGY_ID)).rejects.toThrow('neo4j down');
+    expect(failed.raiseGraphVersion).toHaveBeenCalledWith(ONTOLOGY_ID);
+    const nothing = setup({ layer: layerOf('people') });
+    await nothing.service.refresh(ONTOLOGY_ID, []);
+    expect(nothing.raiseGraphVersion).not.toHaveBeenCalled();
+  });
+
+  it('leaves the mark set when the layer changed while it was projected', async () => {
+    const layer = layerOf('people');
+    layer.model = { projectionStale: false, version: 5 } as BusinessLayer['model'];
+    const { service, prisma } = setup({ layer });
+    prisma.ontologyBusinessModel.findUnique.mockResolvedValue({ version: 6 });
+    await service.refresh(ONTOLOGY_ID);
+    expect(prisma.$executeRaw.mock.calls.map((c) => c[1])).toEqual([true, false, true]);
+  });
+
+  it('removes the lock node with the projection', async () => {
+    const { service, fence } = setup({ layer: layerOf('people') });
+    await service.removeAll(ONTOLOGY_ID);
+    expect(fence.remove).toHaveBeenCalledWith(ONTOLOGY_ID);
   });
 });

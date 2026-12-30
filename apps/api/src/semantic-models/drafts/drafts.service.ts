@@ -16,7 +16,7 @@ import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../co
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
 import type { RegisteredModelFacts } from '../../llm/registered-model-facts';
 import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -131,8 +131,8 @@ class DraftCallError extends Error {
 @Injectable()
 export class DraftsService {
   private readonly logger = new Logger(DraftsService.name);
-  /** Per user; in memory, one API process (as the suggestions limiter). */
-  readonly limiter = new InMemoryRateLimiter(DRAFTS_RATE_LIMIT, DRAFTS_RATE_WINDOW_MS);
+  /** Per user, counted over all API processes. */
+  readonly limiter = new RateLimiter('semantic-model.drafts', DRAFTS_RATE_LIMIT, DRAFTS_RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -143,8 +143,8 @@ export class DraftsService {
   ) {}
 
   /** Counts one draft request for the user; 429 over the limit. */
-  checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {

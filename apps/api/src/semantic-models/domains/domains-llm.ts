@@ -7,7 +7,7 @@ import { ConflictException, HttpException, HttpStatus, type Logger } from '@nest
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { ChatClientOptions, LlmService } from '../../llm/llm.service';
 import type { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import type { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import type { RateLimiter } from '../../oauth/rate-limiter';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { contextWindowOf } from '../../llm/registered-model-facts';
 import type { PhaseWindow } from '../context/context-window';
@@ -76,8 +76,8 @@ export async function domainsChatModelWithWindow(
 }
 
 /** Counts one suggestion for the user; 429 (`details.retryAfterSeconds`) over the limit. */
-export function hitDomainSuggestRateLimit(limiter: InMemoryRateLimiter, userId: string): void {
-  const hit = limiter.hit(userId);
+export async function hitDomainSuggestRateLimit(limiter: RateLimiter, userId: string): Promise<void> {
+  const hit = await limiter.hit(userId);
   if (!hit.allowed) {
     throw new HttpException(
       { code: 'RATE_LIMITED', message: 'Too many domain suggestions; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },

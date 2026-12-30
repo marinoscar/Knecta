@@ -467,16 +467,17 @@ describe('BusinessSearchService (BO.8)', () => {
     await expect(service.search(ONTOLOGY_ID, query('well'))).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('rate limits per user', () => {
+  it('rate limits per user', async () => {
+    expect.assertions(3);
     const { service } = setup();
-    for (let i = 0; i < 60; i++) service.checkRateLimit('user-a');
-    expect(() => service.checkRateLimit('user-a')).toThrow(HttpException);
+    for (let i = 0; i < 60; i++) await service.checkRateLimit('user-a');
+    await expect(service.checkRateLimit('user-a')).rejects.toThrow(HttpException);
     try {
-      service.checkRateLimit('user-a');
+      await service.checkRateLimit('user-a');
     } catch (e) {
       expect((e as HttpException).getStatus()).toBe(429);
     }
-    expect(() => service.checkRateLimit('user-b')).not.toThrow();
+    await expect(service.checkRateLimit('user-b')).resolves.toBeUndefined();
   });
 
   it('never writes the query text to a log (every path)', async () => {

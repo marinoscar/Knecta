@@ -66,7 +66,7 @@ describe('GET elements/:elementId/columns (HTTP, #673)', () => {
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(DatasetQueryTestService).limiter.reset();
+    await context.app.get(DatasetQueryTestService).limiter.reset();
 
     const document: any = authoringDocument();
     const query: any = { name: 'customer_view', source: 'x', primary_key: ['customer_id'], fields: [typed('customer_id', 'text'), typed('name', 'text')] };

@@ -61,17 +61,17 @@ describe('MappingSuggestionService', () => {
     next.mockRestore();
   });
 
-  it('allows a number of requests per user and minute', () => {
+  it('allows a number of requests per user and minute', async () => {
     const { service } = build(jest.fn());
-    for (let i = 0; i < MAPPING_SUGGESTION_RATE_LIMIT; i++) service.checkRateLimit('user-1');
+    for (let i = 0; i < MAPPING_SUGGESTION_RATE_LIMIT; i++) await service.checkRateLimit('user-1');
     let error: any;
     try {
-      service.checkRateLimit('user-1');
+      await service.checkRateLimit('user-1');
     } catch (e) {
       error = e;
     }
     expect(error.getStatus()).toBe(429);
     expect(error.getResponse()).toMatchObject({ code: 'TOO_MANY_REQUESTS', details: { retryAfterSeconds: expect.any(Number) } });
-    expect(() => service.checkRateLimit('user-2')).not.toThrow();
+    await expect(service.checkRateLimit('user-2')).resolves.toBeUndefined();
   });
 });

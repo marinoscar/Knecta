@@ -13,6 +13,7 @@
 import * as yaml from 'js-yaml';
 import { GroundingService } from '../../../ontologies/grounding/grounding.service';
 import { JoinPathResolverService } from '../../../ontologies/join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../../../ontologies/join-paths/fake-graph-versions.fixture';
 import type { OntologyTopology } from '../../../ontologies/join-paths/join-path-resolver';
 import type { GroundingCatalogDataset, OntologyMetric } from '../../../ontologies/neo-ontology.service';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
@@ -118,7 +119,7 @@ describe('business layer absent (BO.13, #538): no business block in the pack or 
       ),
     };
     const embedding: any = { getProvider: () => ({ generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2]) }) };
-    const resolver = new JoinPathResolverService({} as any);
+    const resolver = new JoinPathResolverService({} as any, unchangedGraphs);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };
     businessTerms = {

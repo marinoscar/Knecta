@@ -306,11 +306,15 @@ Grounding turns a question into a **context pack**: the small, complete set of o
 
 `DataAgentAgentService.executeAgent` calls `GroundingService.buildContextPack(ontologyId, question, previousMessages, preferences, options)` before the graph is built. For a reply to a clarification, `question` is the original question plus the reply (section 10). If the ontology has no datasets at all (`ontologyDatasetCount === 0`) the run ends with `error: 'no_datasets'`.
 
+### Graph version
+
+Each API process keeps the name catalog and the join topology of an ontology in memory. `ontologies.graph_version` says whether they are still current (#1404): it is raised whenever the graph in Neo4j may have changed, on any server. A cached copy is used only when the version it was loaded under equals the stored one. The version is read once at the start of a context pack, before anything is loaded, so a pack never mixes two versions, and a load that overlaps a rebuild is not kept under the new number. The check is one read by primary key; an unchanged ontology is not read from Neo4j again. `invalidate` only frees memory at once on the server that did the work ([ARCHITECTURE](../ARCHITECTURE.md#58-copies-in-memory-and-several-servers)).
+
 ### Retrieval
 
 1. The question is embedded once. A failed embedding is not fatal: the pack falls back to lexical retrieval and carries the warning `question_embedding_failed`.
 2. Fields, metrics and datasets of this ontology are scored by exact cosine similarity (`NeoVectorService.searchScoped`, Cypher `vector.similarity.cosine`, scoped by `ontologyId`; no vector index). Top K: datasets 20, fields 50, metrics 10.
-3. A lexical match runs over names, labels and synonyms (top 50). It uses a name catalog cached per ontology (50 ontologies, dropped on rebuild and delete).
+3. A lexical match runs over names, labels and synonyms (top 50). It uses a name catalog cached per ontology and graph version (50 ontologies; [Graph version](#graph-version)).
 4. The two rankings are fused with reciprocal rank fusion (`k = 60`). Field and metric hits are rolled up to their datasets.
 
 The `retrievalMode` says what was available:
@@ -537,7 +541,7 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 
 `JoinPathResolverService` (`apps/api/src/ontologies/join-paths/`) answers one question without an LLM: which declared relationships connect these datasets? The algorithm, its statuses, the topology cache and the direction labels are specified in [ONTOLOGY.md](ONTOLOGY.md#join-path-resolution). In short:
 
-1. The topology (dataset names and `RELATES_TO` edges, no YAML) is loaded from Neo4j in one query and cached per ontology (50 ontologies, dropped on rebuild and delete).
+1. The topology (dataset names and `RELATES_TO` edges, no YAML) is loaded from Neo4j in one query and cached per ontology and graph version (50 ontologies; [Graph version](#graph-version)).
 2. Edges are treated as undirected. Shortest paths of at most 6 hops are found between every pair of required datasets; a minimum spanning tree over them is expanded back into edges and pruned to the smallest tree.
 3. Intermediate datasets on the tree are **bridge datasets**. They get their schema in the pack and appear in the SQL's `datasetsUsed`.
 4. Several equally small trees (parallel relationships between the same pair, or two different routes) are returned as `ambiguous` alternatives, at most 5, ordered by relationship names.
@@ -1071,12 +1075,12 @@ Every Data Agent model call has a maximum number of output tokens, `dataAgent.ll
 
 ### Interrupted answers (#819)
 
-The process that writes an answer (web stream, MCP `ask_question`, benchmark trial) renews `data_chat_messages.heartbeat_at` every 20 s. Every API process sweeps at start-up and every 30 s and ends a `generating` message as `failed`:
+The process that writes an answer (web stream, MCP `ask_question`, benchmark trial) renews `data_chat_messages.heartbeat_at` every 5 s and sets `heartbeat_fast` (#1405), both in the database's time. Every API process sweeps the answers at start-up and every 5 s and ends a `generating` message as `failed`:
 
-- `interrupted`: claimed and without a heartbeat for 2 minutes. A row with no heartbeat at all (from an earlier version) ends 60 minutes after its creation.
+- `interrupted`: marked `heartbeat_fast` and without a heartbeat for 20 s, so the answer of a process that died shows as interrupted within 30 s. A living process that stalls (a busy event loop, an unreachable database) for up to about 15 s loses nothing. A row without the mark (claimed and not yet started, or written by an earlier version, which may run beside this one during an update) ends after 2 minutes; one with no heartbeat at all, 60 minutes after its creation.
 - `abandoned`: no stream request claimed it within 10 minutes (not benchmark trials).
 
-The content is the sentence for the code, and the metadata holds `error` (the code) and `mode` when the message had one. On SIGTERM or SIGINT a process ends its own answers as `interrupted` at once. A maintenance command, which has no server, sweeps nothing. An answer that has ended is not overwritten: a worker that was only slow stores nothing, and its open stream sends `message_error` with `code: 'interrupted'`. Each one is audited as `data_agent.answer_interrupted` with no actor (`messageId`, `chatId`, `ontologyId`, `code`), not for benchmark trials. The user asks again; the work is not resumed.
+The content is the sentence for the code, and the metadata holds `error` (the code) and `mode` when the message had one. On SIGTERM or SIGINT a process ends its own answers as `interrupted` at once, unless `SHUTDOWN_DRAIN_SECONDS` is above 0: then it first finishes them, web stream and MCP `ask_question`, both modes, those started while it waits included, and ends as `interrupted` only what still runs at the limit (benchmark trials are not waited for; `docs/ARCHITECTURE.md`, "Restart and shutdown"). A maintenance command, which has no server, sweeps nothing. An answer that has ended is not overwritten: a worker that was only slow stores nothing, and its open stream sends `message_error` with `code: 'interrupted'`. Each one is audited as `data_agent.answer_interrupted` with no actor (`messageId`, `chatId`, `ontologyId`, `code`), not for benchmark trials. The user asks again; the work is not resumed.
 
 ### Ending, stopping and catching up (#817)
 
@@ -1901,7 +1905,7 @@ The downloads (DIAG.6, #520) and the administrator page, now **Answers** (ANS.5,
 - **Access** is decided in `DiagnosticsExportService`, before `DiagnosticsService` is called: the switch first, then the chat must be the caller's and not a benchmark trial chat. Each failure is 404. Both routes need `data_agent:read`.
 - **Level** is `shareable` by default, or `full`.
 - **Switch.** `dataAgent.diagnostics.enabled` (default true). Off, both routes answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`. Recording `metadata.diagnostics` does not depend on it.
-- **Limit and audit.** 20 downloads per user per minute across both routes (429). Each download writes `data_agent.diagnostics_exported` with ids, level, format, message count and scope only.
+- **Limit and audit.** 20 downloads per user per minute across both routes (429), counted over all API processes. Each download writes `data_agent.diagnostics_exported` with ids, level, format, message count and scope only.
 - No MCP tool and no share view returns a bundle.
 
 #### Administrator routes (DIAG.4, #518)
@@ -1931,7 +1935,7 @@ The downloads (DIAG.6, #520) and the administrator page, now **Answers** (ANS.5,
 - **Where the list values come from.** The list reads columns and a few metadata paths only, never the content, the whole metadata or a trace body. `tier` is `metadata.routing.tier` and `durationMs` is `metadata.durationMs`. `llmCalls` is `metadata.llmCallCount`, else the count of `llm_traces` rows, else null. `costUsd` is `metadata.research.budget.costUsd` when `costKnown` is true, else null: the list prices no trace. `rating` and `reviewRequested` come from the feedback rows of the listed messages (any `down` wins). `signals` is the distinct known codes of `metadata.diagnostics.signals`; an answer with no stored diagnostics has none.
 - **Export.** At most 500 ids are selected, then `streamOntologyBundles` builds them 20 at a time while the response is read, so memory does not grow with the export. Price overrides and, for `shareable`, the ontology's sensitive values are loaded once per export. Messages, traces, feedback and reviews are loaded per batch.
 - **Count header.** `X-Diagnostics-Count` is the number of answers selected when the request started. A message deleted while the file is sent is left out, so the file can hold fewer bundles. A failure part way ends the download short; the log holds ids and counts only.
-- **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted apart from the owner routes; the export count is shared with the [Answers downloads](ANSWERS.md#the-spreadsheet). An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
+- **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted over all API processes and apart from the owner routes; the export count is shared with the [Answers downloads](ANSWERS.md#the-spreadsheet). An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
 
 ### CLI
 
