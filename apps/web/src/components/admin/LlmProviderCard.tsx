@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { Alert, AlertTitle, Box, Button, Chip, CircularProgress, IconButton, Paper, Stack, Switch, Tooltip, Typography } from '@mui/material';
+import { Alert, AlertTitle, Box, Button, ButtonBase, Chip, CircularProgress, IconButton, Paper, Stack, Switch, Tooltip, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
+import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
@@ -65,6 +66,8 @@ export interface LlmProviderCardActions {
   /** Saves another way of structured output for the provider. */
   acceptStructuredOutput: (way: LlmStructuredOutputWay) => Promise<void>;
   editModel: (model: AdminLlmModel) => void;
+  /** Opens who can use it. */
+  shareModel: (model: AdminLlmModel) => void;
   deleteModel: (model: AdminLlmModel) => Promise<void>;
   makeDefault: (model: AdminLlmModel) => Promise<void>;
 }
@@ -155,7 +158,20 @@ export function LlmProviderCard({ provider, actions }: { provider: AdminLlmProvi
   };
 
   // Everyone may use the default model, whatever its grants.
-  const audience = (model: AdminLlmModel) => <Chip size="small" variant="outlined" label={AUDIENCE[model.isDefault ? 'everyone' : model.sharedWith]} />;
+  const audience = (model: AdminLlmModel) => {
+    const words = AUDIENCE[model.isDefault ? 'everyone' : model.sharedWith];
+    return (
+      <ButtonBase
+        onClick={opening(() => actions.shareModel(model))}
+        disabled={busy !== null}
+        aria-haspopup="dialog"
+        aria-label={`${words}: who can use ${model.name}`}
+        sx={{ minHeight: 44, minWidth: 44, borderRadius: 4, '&:hover .MuiChip-root': { bgcolor: 'action.hover' } }}
+      >
+        <Chip size="small" variant="outlined" label={words} />
+      </ButtonBase>
+    );
+  };
 
   const enabledSwitch = (model: AdminLlmModel) => (
     <Tooltip title={model.isDefault ? 'The default model stays on. Choose another default first.' : model.enabled ? 'Switch off' : 'Switch on'}>
@@ -191,7 +207,9 @@ export function LlmProviderCard({ provider, actions }: { provider: AdminLlmProvi
 
   const rowActions = (model: AdminLlmModel) => (
     <>
-      {/* The Share dialog puts "Who can use it" here, before Edit. */}
+      <IconAction label={`Who can use ${model.name}`} hint="Who can use it" onClick={opening(() => actions.shareModel(model))} disabled={busy !== null}>
+        <PeopleIcon />
+      </IconAction>
       <IconAction label={`Edit ${model.name}`} hint="Edit" onClick={opening(() => actions.editModel(model))} disabled={busy !== null}>
         <EditIcon />
       </IconAction>

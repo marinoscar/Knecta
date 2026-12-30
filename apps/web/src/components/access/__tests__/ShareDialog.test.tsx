@@ -186,6 +186,29 @@ describe('ShareDialog', () => {
     }
   });
 
+  it('LLM model: who can use it, with no owner and no level to choose', async () => {
+    const user = await open('ai_model', state({ owner: null, isDefault: false }));
+    expect(getSharing).toHaveBeenCalledWith('ai_model', 'item-1');
+    expect(screen.getByRole('dialog', { name: 'Who can use Finance?' })).toBeInTheDocument();
+    expect(screen.queryByText(/owner/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Access' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Access of Finance analysts' })).not.toBeInTheDocument();
+    expect(screen.getByText('Admins can always use every model.')).toBeInTheDocument();
+    expect(screen.queryByText(/default model/)).not.toBeInTheDocument();
+    await choose(user, 'Access of everyone else', 'Can use');
+    expect(await screen.findByRole('dialog', { name: 'Share with everyone?' })).toHaveTextContent('can then use it for their questions');
+  });
+
+  it('the default LLM model: everyone can use it now, and what is set counts later', async () => {
+    vi.mocked(deleteGrant).mockResolvedValue(undefined);
+    const user = await open('ai_model', state({ owner: null, isDefault: true }));
+    const text = 'This is the default model, so everyone can use it now. What you set here counts once another model is the default.';
+    expect(screen.getByText(text)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove Finance analysts' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith('private'));
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
   it('says it when the person may not share any more, and offers no control', async () => {
     vi.mocked(getSharing).mockResolvedValue({ owner: null, myLevel: 'use', canShare: false });
     render(<ShareDialog type="ontology" id="item-1" name="Finance" onClose={onClose} />, { wrapperOptions: { user: maria } });

@@ -5,6 +5,7 @@ import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import { useLlmProvidersCrud } from '../../hooks/useLlmProvidersCrud';
 import type { AdminLlmModel, AdminLlmProvider, LlmStructuredOutputWay, CreateLlmProviderRequest, UpdateLlmProviderRequest } from '../../types';
 import { CardSkeleton, EmptyState, ErrorBanner, useConfirm } from '../../ui';
+import { ShareDialog } from '../access/ShareDialog';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
 import { LlmModelDialog } from './LlmModelDialog';
 import { LlmProviderCard, type LlmProviderCardActions } from './LlmProviderCard';
@@ -40,6 +41,7 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
   const confirm = useConfirm();
   const [editing, setEditing] = useState<AdminLlmProvider | null>(null);
   const [dialogOf, setModelDialog] = useState<{ provider: AdminLlmProvider; model: AdminLlmModel | null } | null>(null);
+  const [sharing, setSharing] = useState<AdminLlmModel | null>(null);
   const { succeed, feedback } = useSaveFeedback();
 
   const currentDefault = providers.flatMap((p) => p.models).find((m) => m.isDefault) ?? null;
@@ -80,6 +82,7 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
       },
       testModel: (model) => explained(crud.testModel(provider.id, model.id), { ...ofProvider, model: model.name }),
       editModel: (model) => setModelDialog({ provider, model }),
+      shareModel: setSharing,
       deleteModel: async (model) => {
         const yes = await confirm({
           title: `Delete ${model.name}?`,
@@ -164,6 +167,16 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
           }}
           onUseStructuredOutput={(way) => acceptStructuredOutput(modelDialog.provider, way)}
           onTestSaved={() => crud.testModel(modelDialog.provider.id, modelDialog.model!.id)}
+        />
+      )}
+
+      {sharing && (
+        <ShareDialog
+          type="ai_model"
+          id={sharing.id}
+          name={sharing.name}
+          onClose={() => setSharing(null)}
+          onChanged={(shared = 'private') => crud.showSharedWith(sharing.id, shared === 'private' ? 'administrators' : shared)}
         />
       )}
 

@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { LlmProviderSettings } from '../../../components/admin/LlmProviderSettings';
+import * as access from '../../../services/access';
 import * as api from '../../../services/api';
 import { ApiError } from '../../../services/http';
 import type { AdminLlmModel, AdminLlmProvider, LlmProviderTestChecks } from '../../../types';
 import { mockAdminUser, render } from '../../utils/test-utils';
+import { mockViewportWidth } from '../../utils/viewport';
 
 vi.mock('../../../services/api', async (load) => ({
   ...(await load<typeof api>()),
@@ -22,6 +24,14 @@ vi.mock('../../../services/api', async (load) => ({
   setDefaultLlmModel: vi.fn(),
 }));
 const mocked = vi.mocked(api);
+vi.mock('../../../services/access', async (load) => ({
+  ...(await load<typeof access>()),
+  getSharing: vi.fn(),
+  putGrant: vi.fn(),
+  deleteGrant: vi.fn(),
+  searchSubjects: vi.fn(),
+}));
+const sharing = vi.mocked(access);
 
 const PASSED: LlmProviderTestChecks = { connection: { status: 'passed' }, structuredOutput: { status: 'passed' }, toolCalling: { status: 'passed' } };
 const NO_TOOLS: LlmProviderTestChecks = { ...PASSED, toolCalling: { status: 'failed', message: 'No tool was called.' } };
@@ -269,5 +279,106 @@ describe('LlmProviderSettings (#1391)', () => {
     await user.click(screen.getByRole('button', { name: 'Test again: Everyday' }));
     expect(await screen.findByText('Everyday passed its test')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Test again/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Who can use a model (#1392)', () => {
+  const analysts = { kind: 'group' as const, id: 'g1', name: 'Finance analysts', detail: 2 };
+  const nobody: access.SharingState = { owner: null, myLevel: 'owner', canShare: true, isDefault: false, everyone: null, everyoneGrantId: null, grants: [] };
+  const withAnalysts: access.SharingState = { ...nobody, grants: [{ id: 'a1', subject: analysts, level: 'use' }] };
+
+  beforeEach(() => {
+    for (const fn of [sharing.getSharing, sharing.putGrant, sharing.deleteGrant, sharing.searchSubjects]) fn.mockReset();
+    sharing.getSharing.mockResolvedValue(nobody);
+    sharing.searchSubjects.mockResolvedValue([analysts]);
+  });
+  let restoreWidth = () => {};
+  afterEach(() => restoreWidth());
+
+  const openFor = async (user: ReturnType<typeof userEvent.setup>, button: string) => {
+    await user.click(screen.getByRole('button', { name: button }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Who can use Strong?' }));
+    await dialog.findByText('People with access');
+    return dialog;
+  };
+
+  it.each([
+    ['desktop', 1280],
+    ['phone', 360],
+  ] as const)('opens from the action and from the chip on a %s, and gives the focus back', async (_, width) => {
+    restoreWidth = mockViewportWidth(width);
+    const user = await show([provider([everyday, strong])]);
+    for (const name of ['Who can use Strong', 'Admins only: who can use Strong']) {
+      const dialog = await openFor(user, name);
+      expect(sharing.getSharing).toHaveBeenLastCalledWith('ai_model', 'm2');
+      await user.click(dialog.getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getByRole('button', { name })).toHaveFocus();
+    }
+  });
+
+  it('puts the action before Edit', async () => {
+    await show([provider([strong])]);
+    const names = within(screen.getByRole('row', { name: /Strong/ })).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(names.indexOf('Who can use Strong')).toBe(names.indexOf('Edit Strong') - 1);
+  });
+
+  it('shares with a group, then takes it away; the chip follows without a reload', async () => {
+    const user = await show([provider([everyday, strong])]);
+    const dialog = await openFor(user, 'Admins only: who can use Strong');
+    await user.type(dialog.getByRole('combobox', { name: 'Person or group' }), 'fin');
+    await user.click(await screen.findByRole('option', { name: /Finance analysts/ }));
+    sharing.putGrant.mockResolvedValue(withAnalysts);
+    await user.click(dialog.getByRole('button', { name: 'Add' }));
+    expect(await dialog.findByText('Shared with Finance analysts')).toBeInTheDocument();
+    expect(sharing.putGrant).toHaveBeenCalledWith('ai_model', 'm2', { kind: 'group', id: 'g1' }, 'use');
+    expect(screen.getByText('Some people')).toBeInTheDocument();
+
+    sharing.deleteGrant.mockResolvedValue(undefined);
+    await user.click(dialog.getByRole('button', { name: 'Remove Finance analysts' }));
+    expect(await dialog.findByText('Finance analysts no longer has access')).toBeInTheDocument();
+    expect(sharing.deleteGrant).toHaveBeenCalledWith('ai_model', 'm2', 'a1');
+    await user.click(dialog.getByRole('button', { name: 'Done' }));
+    // The chip that opened it has new words and the focus
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Admins only: who can use Strong' })).toHaveFocus());
+    expect(mocked.getAdminLlmProviders).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares with everyone after a question', async () => {
+    const user = await show([provider([strong])]);
+    const dialog = await openFor(user, 'Who can use Strong');
+    await user.click(dialog.getByRole('combobox', { name: 'Access of everyone else' }));
+    await user.click(await screen.findByRole('option', { name: 'Can use' }));
+    sharing.putGrant.mockResolvedValue({ ...nobody, everyone: 'use', everyoneGrantId: 'a2' });
+    await user.click(within(await screen.findByRole('dialog', { name: 'Share with everyone?' })).getByRole('button', { name: 'Share with everyone' }));
+    expect(await screen.findByText('Everyone')).toBeInTheDocument();
+    expect(sharing.putGrant).toHaveBeenCalledWith('ai_model', 'm2', { kind: 'everyone' }, 'use');
+  });
+
+  it('a change that fails puts the row back and leaves the chip', async () => {
+    sharing.getSharing.mockResolvedValue(withAnalysts);
+    sharing.deleteGrant.mockRejectedValue(new Error('The server did not answer. Try again.'));
+    const user = await show([provider([{ ...strong, sharedWith: 'some' }])]);
+    const dialog = await openFor(user, 'Some people: who can use Strong');
+    await user.click(dialog.getByRole('button', { name: 'Remove Finance analysts' }));
+    expect(await dialog.findByText('The server did not answer. Try again.')).toBeInTheDocument();
+    expect(dialog.getByText('Finance analysts')).toBeInTheDocument();
+    expect(screen.getByText('Some people')).toBeInTheDocument();
+  });
+
+  it('the default model keeps "Everyone", and the next question about the default knows what was set', async () => {
+    sharing.getSharing.mockResolvedValue({ ...withAnalysts, isDefault: true });
+    sharing.deleteGrant.mockResolvedValue(undefined);
+    const user = await show([provider([{ ...everyday, sharedWith: 'some' }, strong])]);
+    await user.click(screen.getByRole('button', { name: 'Everyone: who can use Everyday' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Who can use Everyday?' }));
+    expect(await dialog.findByText(/^This is the default model, so everyone can use it now\./)).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Remove Finance analysts' }));
+    await dialog.findByText('Finance analysts no longer has access');
+    await user.click(dialog.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Everyone: who can use Everyday' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Make Strong the default' }));
+    expect(await screen.findByText(/After this only admins can use "Everyday"\.$/)).toBeInTheDocument();
   });
 });
