@@ -175,7 +175,7 @@ export function OntologyGraph({
   });
 
   const counts = countElements(model);
-  const ariaLabel = `Ontology graph: ${plural(counts.datasets, 'dataset')}, ${plural(counts.metrics, 'metric')}, ${plural(counts.joins, 'join')}`;
+  const ariaLabel = `Ontology graph: ${plural(counts.datasets, 'table')}, ${plural(counts.metrics, 'metric')}, ${plural(counts.joins, 'join')}`;
 
   const options = useMemo<SearchOption[]>(
     () =>
@@ -185,7 +185,7 @@ export function OntologyGraph({
           id: String(el.data.id),
           label: String(el.data.displayLabel ?? el.data.name),
           name: String(el.data.name),
-          kind: el.data.kind === 'metric' ? 'Metric' : 'Dataset',
+          kind: el.data.kind === 'metric' ? 'Metric' : 'Table',
           node: el.data.graphNode as GraphNode,
         })),
     [model],
@@ -300,7 +300,7 @@ export function OntologyGraph({
         onNodeClick?.(option.node);
       }}
       renderInput={(params) => (
-        <TextField {...params} placeholder="Find a dataset or metric" inputProps={{ ...params.inputProps, 'aria-label': 'Find a dataset or metric' }} />
+        <TextField {...params} placeholder="Find a table or metric" inputProps={{ ...params.inputProps, 'aria-label': 'Find a table or metric' }} />
       )}
       sx={{ minWidth: { xs: 0, sm: 220 }, flex: { xs: '1 1 auto', md: '0 1 280px' } }}
     />
@@ -437,7 +437,7 @@ export function OntologyGraph({
             ) : null}
           </>
         }
-        emptyState={<EmptyState Icon={GraphIcon} title="Nothing to draw" body="This graph has no datasets to show." />}
+        emptyState={<EmptyState Icon={GraphIcon} title="Nothing to draw" body="This graph has no tables to show." />}
       />
       {png.dialog}
     </>

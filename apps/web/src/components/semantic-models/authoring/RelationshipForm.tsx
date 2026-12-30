@@ -74,7 +74,7 @@ function Picker({ label, value, options, onChange, disabled, error, helperText, 
 }
 
 function cardinalityHelp(v: RelationshipValues): string {
-  const [from, to] = [v.from || 'the first dataset', v.to || 'the second'];
+  const [from, to] = [v.from || 'the first table', v.to || 'the second'];
   if (v.cardinality === 'one_to_one') return `One row of ${from} for one row of ${to}`;
   if (v.cardinality === 'many_to_one') return `Many rows of ${from} for one row of ${to}`;
   return 'Not set yet';
@@ -94,13 +94,13 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
     return (
       <Picker
         key={side}
-        label={side === 'from' ? 'From dataset' : 'To dataset'}
+        label={side === 'from' ? 'From table' : 'To table'}
         value={v[side]}
         options={names}
         onChange={(name) => onChange((f) => withEnds(f, { [side]: name }, datasets, takenNames, proposeName))}
         disabled={joinLocked || fixed}
-        emptyText="No dataset matches"
-        {...fieldProps(`/${side}`, fixed ? 'The new dataset' : undefined)}
+        emptyText="No table matches"
+        {...fieldProps(`/${side}`, fixed ? 'The new table' : undefined)}
       />
     );
   });
@@ -120,14 +120,14 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
         disabled={readOnly}
         inputProps={{ spellCheck: false, autoCapitalize: 'none' }}
         sx={MONO}
-        {...fieldProps('/name', proposeName && isProposedName(v, takenNames) ? 'Proposed from the two datasets; you can change it' : undefined)}
+        {...fieldProps('/name', proposeName && isProposedName(v, takenNames) ? 'Proposed from the two tables; you can change it' : undefined)}
       />
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'minmax(0, 1fr) 44px minmax(0, 1fr)' }, columnGap: 1, rowGap: 1, alignItems: 'start' }}>
         {ends[0]}
-        <Tooltip title="Swap the two datasets">
+        <Tooltip title="Swap the two tables">
           <Box component="span" sx={{ justifySelf: 'center', alignSelf: 'start', mt: { xs: 0, sm: 0.75 } }}>
-            <IconButton aria-label="Swap the two datasets" onClick={() => onChange((f) => withEndsSwapped(f, takenNames, proposeName))} disabled={!canSwap} sx={{ width: 44, height: 44 }}>
+            <IconButton aria-label="Swap the two tables" onClick={() => onChange((f) => withEndsSwapped(f, takenNames, proposeName))} disabled={!canSwap} sx={{ width: 44, height: 44 }}>
               <SwapIcon sx={{ transform: { xs: 'rotate(90deg)', sm: 'none' } }} />
             </IconButton>
           </Box>
@@ -166,7 +166,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
                 options={fields(v.from)}
                 onChange={(c) => setPair(i, 'from', c)}
                 disabled={joinLocked || !v.from}
-                emptyText={v.from ? 'No field matches' : 'Choose the dataset first'}
+                emptyText={v.from ? 'No field matches' : 'Choose the table first'}
                 {...fieldProps(`/from_columns/${i}`)}
               />
             </Box>
@@ -180,7 +180,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
                 options={fields(v.to)}
                 onChange={(c) => setPair(i, 'to', c)}
                 disabled={joinLocked || !v.to}
-                emptyText={v.to ? 'No field matches' : 'Choose the dataset first'}
+                emptyText={v.to ? 'No field matches' : 'Choose the table first'}
                 {...fieldProps(`/to_columns/${i}`)}
               />
             </Box>

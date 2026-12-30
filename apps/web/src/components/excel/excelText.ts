@@ -21,7 +21,7 @@ export interface ExcelStepWords {
 }
 
 export const EXCEL_STEPS: Record<string, ExcelStepWords> = {
-  read_content: { title: 'Read the semantic model', detail: 'Datasets, fields, relationships, metrics and domains', unit: 'item' },
+  read_content: { title: 'Read the semantic model', detail: 'Tables, fields, relationships, metrics and domains', unit: 'item' },
   write_workbook: { title: 'Write the workbook', detail: 'Sheets, drop-down lists and checks' },
   store_file: { title: 'Keep it ready for you', detail: 'Kept for 24 hours' },
   read_file: { title: 'Read the workbook', detail: 'Five sheets', unit: 'row' },
@@ -84,7 +84,7 @@ export const EXCEL_CODES: Record<string, string> = {
   SEMANTIC_MODEL_NAME_TAKEN: 'A semantic model already has this name. Choose another one.',
   EXCEL_JOB_RUNNING: 'A workbook of yours is still being worked on. Wait for it to end, or stop it.',
   SOURCE_NOT_DISCOVERABLE: 'The tables of this connection cannot be listed. Choose another connection.',
-  QUERY_DATASETS_DISABLED: 'Datasets from a query are switched off.',
+  QUERY_DATASETS_DISABLED: 'Tables from a query are switched off.',
   LAYER_VERSION_STALE: 'The ontology changed after the check, so nothing was saved. Check the file again.',
   ONTOLOGY_BUILDING: 'The ontology is being built. Try again when the build has ended.',
   ONTOLOGY_DELETING: 'This ontology is being deleted.',
@@ -127,7 +127,7 @@ export const PROBLEM_CODES: Record<string, string> = {
   NAME_DUPLICATE: 'This name is used on another row.',
   CELL_REQUIRED: 'This cell must be filled in.',
   CELL_WAS_CUT: 'The text in this cell was cut because it is too long for Excel. Keep the whole text, or delete the cell.',
-  UNKNOWN_DATASET: 'There is no dataset with this name.',
+  UNKNOWN_DATASET: 'There is no table with this name.',
   UNKNOWN_DOMAIN: 'There is no domain with this name.',
   UNKNOWN_SOURCE_KEY: 'The model has no connection with this key.',
   SOURCE_SEVERAL_DATABASES: 'This source covers several databases and cannot become one. Choose its connection, and it keeps its databases.',
@@ -143,7 +143,7 @@ export const PROBLEM_CODES: Record<string, string> = {
   OTHER_DIALECTS_REMOVED: 'The other SQL dialects of this expression are removed, because the workbook holds one.',
   FROM_ANOTHER_MODEL: 'This file was exported from another model, so names are used to match its rows.',
   UNKNOWN_CONCEPT: 'There is no concept with this name.',
-  SEVERAL_DATASETS: 'A concept reads one dataset. Use fields of one dataset only.',
+  SEVERAL_DATASETS: 'A concept reads one table. Use fields of one table only.',
   ALREADY_CONNECTED: 'This concept is already connected to data. It is not changed.',
   NO_SEMANTIC_MODEL: 'This ontology has no semantic model, so data columns are not used.',
   UNKNOWN_FIELD: 'There is no field with this name.',
@@ -167,7 +167,7 @@ export interface ExcelKindWords {
 
 export const EXCEL_KINDS: Record<string, ExcelKindWords> = {
   model: { label: 'Model', one: 'model' },
-  dataset: { label: 'Dataset', one: 'dataset' },
+  dataset: { label: 'Table', one: 'table' },
   field: { label: 'Field', one: 'field' },
   relationship: { label: 'Relationship', one: 'relationship' },
   metric: { label: 'Metric', one: 'metric' },
@@ -197,8 +197,8 @@ const FIELD_WORDS: Record<string, string> = {
   is_time: 'Time field',
   isTime: 'Time field',
   timeField: 'Time field',
-  from: 'From dataset',
-  to: 'To dataset',
+  from: 'From table',
+  to: 'To table',
   from_columns: 'From columns',
   fromColumns: 'From columns',
   to_columns: 'To columns',

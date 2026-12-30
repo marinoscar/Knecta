@@ -49,7 +49,7 @@ export const STATUS_LABELS: Record<MappingStatus, string> = {
  * data yet" is about the mapping, not about whether the tables hold rows.
  */
 export const STATUS_HELP: Partial<Record<MappingStatus, string>> = {
-  none: 'No dataset is mapped to this concept',
+  none: 'No table is mapped to this concept',
 };
 
 /** Built-in value types of Ossie: a role played by one is a value, never a card. */

@@ -187,7 +187,7 @@ export async function ask({ question, script = {}, documents = PURCHASING, histo
   const search = layerSearch(documents);
   const service = new (DataAgentAgentService as any)(
     prisma, llm, trap('grounding'), trap('joinPaths'), trap('neo'), trap('discovery'), trap('sandbox'), messages,
-    { getSettings: async () => ({ dataAgent }) }, reads, trap('slices'), search, undefined, trap('doctor'),
+    { getSettings: async () => ({ dataAgent }) }, reads, trap('slices'), search, trap('doctor'),
     stop && { whileAnswering: (_id: string, work: (signal: AbortSignal) => Promise<void>) => work(stop.signal) },
   ) as DataAgentAgentService;
 

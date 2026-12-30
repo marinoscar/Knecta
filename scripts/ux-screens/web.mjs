@@ -296,7 +296,7 @@ const qdsRespond = (test = QDS_PASSED) => (method, path) => {
 const qdsQueryStep = async (p) => {
   await p.getByRole('radio', { name: /From a query/ }).check();
   await p.getByRole('button', { name: 'Continue', exact: true }).click();
-  const step = p.getByRole('heading', { name: 'New dataset from a query' });
+  const step = p.getByRole('heading', { name: 'New table from a query' });
   const asked = p.getByRole('heading', { name: 'Which connection does the query read?' });
   await step.or(asked).waitFor();
   if (await asked.isVisible()) await p.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -336,11 +336,11 @@ const qdsCrossStep = async (p) => {
 };
 /** From a passed test to the dataset step, with a name and a primary key. */
 const qdsToDataset = async (p, name) => {
-  await p.getByRole('button', { name: /Continue to the dataset|Continue/ }).last().click();
-  await p.getByRole('heading', { name: 'New dataset', exact: true }).waitFor();
+  await p.getByRole('button', { name: /Continue to the table|Continue/ }).last().click();
+  await p.getByRole('heading', { name: 'New table', exact: true }).waitFor();
   await p.getByLabel(/^Name/).first().fill(name);
   await sma6Pick(p, /Primary key/, 'customer_id');
-  await p.getByRole('heading', { name: 'New dataset', exact: true }).click();
+  await p.getByRole('heading', { name: 'New table', exact: true }).click();
   await p.waitForTimeout(500);
 };
 
@@ -385,7 +385,7 @@ const qscSourceStep = async (p) => {
 const qscTested = async (p) => {
   await qscSourceStep(p);
   await p.getByRole('button', { name: 'Continue', exact: true }).click();
-  await p.getByRole('heading', { name: 'New dataset from a query' }).waitFor();
+  await p.getByRole('heading', { name: 'New table from a query' }).waitFor();
   await qdsWrite(p, QSC_SQL);
   await qdsTest(p, 'Test passed');
   await p.waitForTimeout(500);
@@ -541,7 +541,7 @@ const sma5OpenStoredField = async (p) => {
 const sma5Editor = async (p) => {
   await p.getByRole('radio', { name: /returns/ }).check();
   await p.getByRole('button', { name: 'Use this table' }).click();
-  await p.getByRole('heading', { name: 'New dataset' }).waitFor();
+  await p.getByRole('heading', { name: 'New table' }).waitFor();
   await p.waitForTimeout(500);
 };
 const sma5Picker = async (p) => {
@@ -4144,6 +4144,8 @@ const SHOTS = [
       await p.waitForTimeout(400);
     },
   },
+  // #1508: the empty lists say what the part is for and name the next step.
+  { name: 'connections-empty', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: (method, path) => (method === 'GET' && /\/connections(\?|$)/.test(path) ? { ...page([]), canCreate: true } : undefined) },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // #650: the models list with models over two and over four connections
@@ -4389,7 +4391,7 @@ const SHOTS = [
     },
   },
   // SMQ.16: regenerate one dataset (confirm dialog), schema changes (drift), and the compare view of a regenerated version.
-  { name: 'semantic-model-regenerate', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(500); } },
+  { name: 'semantic-model-regenerate', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this table' }).click(); await p.waitForTimeout(500); } },
   {
     name: 'semantic-model-drift', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
     action: async (p, vp) => {
@@ -4438,7 +4440,7 @@ const SHOTS = [
   },
   // SMA.5 (#623): add a dataset. The choice, the tables, the editor's form, its YAML with a problem, its relationships
   ...[
-    { name: 'choice', action: (p) => p.getByRole('dialog', { name: 'Add dataset' }).waitFor() },
+    { name: 'choice', action: (p) => p.getByRole('dialog', { name: 'Add table' }).waitFor() },
     { name: 'tables', action: async (p) => { await sma5Picker(p); await p.getByRole('radio', { name: /returns/ }).check(); await p.waitForTimeout(300); } },
     { name: 'form', tall: true, action: async (p) => { await sma5Picker(p); await sma5Editor(p); } },
     {
@@ -4460,13 +4462,13 @@ const SHOTS = [
         await sma5Picker(p);
         await sma5Editor(p);
         await p.getByRole('button', { name: 'Discover with AI' }).click();
-        await p.getByRole('checkbox', { name: 'Save returns to products with the dataset' }).check();
+        await p.getByRole('checkbox', { name: 'Save returns to products with the table' }).check();
         // By hand, in the relationship editor
         await p.getByRole('button', { name: 'Add relationship' }).click();
         await sma6Pick(p, /To dataset/, 'order_items');
         await sma6Pick(p, /Column of returns/, 'order_item_id');
         await sma6Pick(p, /Column of order_items/, 'order_item_id');
-        await p.getByRole('button', { name: 'Add to the dataset' }).click();
+        await p.getByRole('button', { name: 'Add to the table' }).click();
         sma5Checked = 0;
         await p.getByRole('button', { name: 'Check', exact: true }).click();
         await p.getByText('1,204 rows without a match').waitFor();
@@ -4587,12 +4589,12 @@ const SHOTS = [
   ].map(({ name, ...shot }) => ({ name: `semantic-model-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma5Stored, ...shot })),
   // #466 (mocks 08-10 of docs/ux/mocks/semantic-model-suggestions/): Accept all, for every dataset and for one
   { name: 'semantic-model-accept-all', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ALL), action: async (p) => { await p.getByRole('button', { name: /^Accept all \(/ }).click(); await p.waitForTimeout(800); } },
-  { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this dataset/ }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this table/ }).click(); await p.waitForTimeout(800); } },
   // SMS.7 (#494): an accepted field (orders.customer_id) with Reopen next to its decision; on a phone the panel scrolls to it.
   { name: 'semantic-model-reopen', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.customer_id', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Reopen' }).last().scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // SMS.4 (#463, mocks 06a/06b): the "fields without synonyms" banner and the bulk suggestion dialog
   { name: 'semantic-model-synonyms-banner', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
-  { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms(), action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.waitForTimeout(600); } },
+  { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms(), action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Table orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Table orders' }).waitFor(); await p.waitForTimeout(600); } },
   // #827: the job behind it, running (mock 07 of docs/ux/mocks/long-running-work/), cut off, stopped half way, and what the banner says
   smSynonymShot('semantic-model-bulk-synonyms-running', SM827_RUNNING, 'See progress'),
   SM827_CONNECTION_LOST,
@@ -4703,11 +4705,11 @@ const SHOTS = [
     action: async (p) => { await cardSave(p); await p.getByRole('button', { name: 'Start the update' }).waitFor(); await p.waitForTimeout(500); },
   }),
   { name: 'semantic-model-history-context', path: '/semantic-models/m-1/history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: contextHistory },
-  { name: 'semantic-model-regenerate-context', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-regenerate-context', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this table' }).click(); await p.waitForTimeout(800); } },
   {
     name: 'semantic-model-regenerate-context-override', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
     action: async (p) => {
-      await p.getByRole('button', { name: 'Regenerate this dataset' }).click();
+      await p.getByRole('button', { name: 'Regenerate this table' }).click();
       await p.waitForTimeout(800);
       await p.getByRole('dialog', { name: /^Regenerate/ }).getByRole('button', { name: 'Context', exact: true }).click();
       await p.waitForTimeout(600);
@@ -4720,6 +4722,7 @@ const SHOTS = [
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // Deleting an ontology: the confirmation (#750), the progress and the end (#751; mocks in docs/ux/mocks/ontology-delete).
+  { name: 'ontologies-empty', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: (method, path) => (method === 'GET' && /\/ontologies(\?|$)/.test(path) ? page([]) : undefined) },
   { name: 'ontology-delete-confirm', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: deletionRespond(), action: askToDelete },
   {
     name: 'ontology-delete-confirm-no-counts', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: deletionRespond(), action: askToDelete,
@@ -4886,6 +4889,8 @@ const SHOTS = [
   } },
   { name: 'ontology-business-only-concept', path: '/ontologies/o-supply?entry=explore&concept=Contract&tab=data', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500 },
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  // #1508: the semantic model of an ontology is one the reader may not open.
+  { name: 'ontology-model-hidden', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: (method, path) => (method === 'GET' && /\/ontologies\/o-1$/.test(path.split('?')[0]) ? { ...ontologies[0], semanticModelId: undefined, semanticModel: { hidden: true } } : undefined) },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-mapping', phoneScroll: true, path: '/ontologies/o-1?view=mapping', phonePath: '/ontologies/o-1?view=mapping&entry=explore', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   // BO.12: the scale views on the 412-concept ontology, and the Glossary.
@@ -4951,12 +4956,12 @@ const SHOTS = [
   { name: 'ontology-physical-large-fields', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: largeGraphRespond, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1500); } },
   {
     name: 'ontology-physical-large-search', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: largeGraphRespond,
-    action: async (p) => { await p.getByRole('combobox', { name: 'Find a dataset, field or metric' }).fill('cost'); await p.getByRole('option').first().waitFor(); await p.waitForTimeout(500); },
+    action: async (p) => { await p.getByRole('combobox', { name: 'Find a table, field or metric' }).fill('cost'); await p.getByRole('option').first().waitFor(); await p.waitForTimeout(500); },
   },
   {
     name: 'ontology-physical-large-dataset', phoneScroll: true, path: '/ontologies/o-9?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: largeGraphRespond,
     action: async (p) => {
-      await p.getByRole('combobox', { name: 'Find a dataset, field or metric' }).fill('equipment');
+      await p.getByRole('combobox', { name: 'Find a table, field or metric' }).fill('equipment');
       await p.getByRole('option').first().click();
       await p.getByRole('list', { name: 'Fields' }).waitFor();
       await p.waitForTimeout(1200);

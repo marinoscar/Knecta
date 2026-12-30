@@ -93,6 +93,23 @@ function toIndex(semanticModel: unknown): SemanticModelIndex | null {
   return indexSemanticModel(semanticModel);
 }
 
+/**
+ * How many concepts can have data, and how many have it (OSL.1, #1504): the
+ * one count behind the ontology page and `GET /semantic-models/:id/ontologies`.
+ * Takes the status of each entity concept; null (value types and calculated
+ * concepts) is not counted, as in `BusinessSummary.status`.
+ */
+export function conceptDataCounts(statuses: Iterable<MappingStatus | null>): { total: number; withData: number } {
+  let total = 0;
+  let withData = 0;
+  for (const status of statuses) {
+    if (status === null) continue;
+    total += 1;
+    if (status === 'mapped' || status === 'partial') withData += 1;
+  }
+  return { total, withData };
+}
+
 // ---------------------------------------------------------------------------
 // Walking a concept mapping
 // ---------------------------------------------------------------------------

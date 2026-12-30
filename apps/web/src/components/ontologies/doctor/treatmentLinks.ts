@@ -117,9 +117,9 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       // Several fields read the column, and a remap refuses a column that another field already uses, so
       // the dialog cannot treat them all: the person decides on the dataset's page, field by field.
       if (paramList(option, 'fields').length > 1) {
-        return needs('semantic_models:write', { kind: 'link', label: 'Open the dataset', to: datasetPath(modelId, dataset, null) });
+        return needs('semantic_models:write', { kind: 'link', label: 'Open the table', to: datasetPath(modelId, dataset, null) });
       }
-      if (!dataset || !field) return needs('semantic_models:write', { kind: 'link', label: 'Open the datasets', to: datasetPath(modelId, dataset, null) });
+      if (!dataset || !field) return needs('semantic_models:write', { kind: 'link', label: 'Open the tables', to: datasetPath(modelId, dataset, null) });
       // A past check-up changes nothing: its button only leads to the field.
       if (ctx.runId) return needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) });
       const fieldKey = field.startsWith(`${dataset}.`) ? field : `${dataset}.${field}`;
@@ -136,7 +136,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
     // #675: the query and the key of a dataset are edited on the dataset
     case 'edit_query':
     case 'choose_key':
-      return needs('semantic_models:write', { kind: 'link', label: 'Open the dataset', to: datasetPath(modelId, dataset, null) });
+      return needs('semantic_models:write', { kind: 'link', label: 'Open the table', to: datasetPath(modelId, dataset, null) });
     case 'edit_metric': {
       const key = paramText(option, 'metric') ?? (subject.kind === 'metric' ? subject.key : finding.affects.metrics[0]?.key);
       return needs('semantic_models:write', {
@@ -152,7 +152,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       const names = datasets.length > 0 ? datasets : dataset ? [dataset] : [];
       return needs('semantic_models:generate', {
         kind: 'link',
-        label: names.length > 0 ? `Regenerate ${joinNames(names)}` : 'Open the datasets',
+        label: names.length > 0 ? `Regenerate ${joinNames(names)}` : 'Open the tables',
         to: regenerateLink(modelId, names),
       });
     }
@@ -194,7 +194,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
     case 'change_query_input': {
       // #677: the change is made in the warehouse or in the query; when the treatment names the dataset, its query is one click away
       const named = paramText(option, 'dataset');
-      return named ? needs('semantic_models:write', { kind: 'link', label: 'Open the dataset', to: datasetPath(modelId, named, null) }) : free(null);
+      return named ? needs('semantic_models:write', { kind: 'link', label: 'Open the table', to: datasetPath(modelId, named, null) }) : free(null);
     }
     case 'test_connection':
       return needs('connections:test', {

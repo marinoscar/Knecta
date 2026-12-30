@@ -37,8 +37,8 @@ beforeAll(() => {
 });
 
 const SQL = 'SELECT region, SUM(total) AS revenue FROM active_orders GROUP BY region';
-const NOTE_ONE = 'Reads the query dataset: active_orders. Its query is added by Knecta when the statement runs.';
-const NOTE_TWO = 'Reads the query datasets: active_orders, top_customers. Their queries are added by Knecta when the statement runs.';
+const NOTE_ONE = 'Reads the table from a query: active_orders. Its query is added by Knecta when the statement runs.';
+const NOTE_TWO = 'Reads the tables from a query: active_orders, top_customers. Their queries are added by Knecta when the statement runs.';
 
 function q(overrides: Partial<ExecutedQuery> = {}): ExecutedQuery {
   return {
@@ -57,23 +57,23 @@ const refusal = (missingDatasets?: string[]): DataChatMessage =>
   ({
     id: 'm-1', chatId: 'c-1', role: 'assistant', status: 'complete', createdAt: '2026-12-24T10:00:00.000Z',
     content: 'I cannot answer this question.',
-    metadata: { cannotAnswer: { reason: 'dataset_query_refused', detail: 'The query of a dataset cannot be read.', ...(missingDatasets ? { missingDatasets } : {}) } },
+    metadata: { cannotAnswer: { reason: 'dataset_query_refused', detail: 'The query of a table cannot be read.', ...(missingDatasets ? { missingDatasets } : {}) } },
   }) as DataChatMessage;
 
 describe('a query dataset that cannot be read', () => {
   it('is a refusal with its own words', () => {
-    expect(sourceRefusalOf('dataset_query_refused')?.title).toBe('A query dataset cannot be read');
+    expect(sourceRefusalOf('dataset_query_refused')?.title).toBe('A table from a query cannot be read');
     expect(unansweredReasonText('dataset_query_refused')).toMatch(/built from a query that can no longer be read/);
   });
 
   it('names the dataset and who can fix it', () => {
     expect(datasetQueryRefusalText({ reason: 'dataset_query_refused', missingDatasets: ['active_orders'] })).toBe(
-      'Cannot answer: the query behind the dataset active_orders is not read-only any more, or cannot run as written. Nothing was run. Someone with edit rights must fix it in the semantic model.',
+      'Cannot answer: the query behind the table active_orders is not read-only any more, or cannot run as written. Nothing was run. Someone with edit rights must fix it in the semantic model.',
     );
     expect(datasetQueryRefusalText({ reason: 'dataset_query_refused', missingDatasets: ['active_orders', 'top_customers', 'active_orders'] })).toMatch(
-      /the queries behind the datasets active_orders, top_customers are .* must fix them in the semantic model\.$/,
+      /the queries behind the tables active_orders, top_customers are .* must fix them in the semantic model\.$/,
     );
-    expect(datasetQueryRefusalText({ reason: 'dataset_query_refused' })).toMatch(/the query behind a dataset this question needs is/);
+    expect(datasetQueryRefusalText({ reason: 'dataset_query_refused' })).toMatch(/the query behind a table this question needs is/);
   });
 
   it('says nothing for another reason', () => {
@@ -90,15 +90,15 @@ describe('a query dataset that cannot be read', () => {
   it('shows the sentence under the answer, with the way to the dataset for someone who may edit', () => {
     render(<ChatMessage message={refusal(['active_orders'])} checkModelId="m-1" />);
     const note = within(screen.getByTestId('source-refusal'));
-    expect(note.getByText('A query dataset cannot be read')).toBeInTheDocument();
-    expect(note.getByTestId('dataset-query-refusal')).toHaveTextContent('the query behind the dataset active_orders is not read-only any more');
-    expect(note.getByRole('link', { name: 'Open the dataset' })).toHaveAttribute('href', '/semantic-models/m-1/datasets?dataset=active_orders');
+    expect(note.getByText('A table from a query cannot be read')).toBeInTheDocument();
+    expect(note.getByTestId('dataset-query-refusal')).toHaveTextContent('the query behind the table active_orders is not read-only any more');
+    expect(note.getByRole('link', { name: 'Open the table' })).toHaveAttribute('href', '/semantic-models/m-1/datasets?dataset=active_orders');
   });
 
   it('gives no link to a reader who may not edit the model', () => {
     render(<ChatMessage message={refusal(['active_orders'])} />);
     expect(screen.getByTestId('dataset-query-refusal')).toHaveTextContent('Someone with edit rights must fix it in the semantic model.');
-    expect(screen.queryByRole('link', { name: 'Open the dataset' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open the table' })).not.toBeInTheDocument();
   });
 });
 

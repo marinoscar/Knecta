@@ -440,8 +440,8 @@ describe('OntologyDetailPage - RDF Export', () => {
     expect(screen.getByText('Test Ontology')).toBeInTheDocument();
     expect(screen.getByText('A test ontology')).toBeInTheDocument();
     expect(screen.getByText(/Ready/i)).toBeInTheDocument();
-    expect(screen.getByText(/Nodes: 5/i)).toBeInTheDocument();
-    expect(screen.getByText(/Relationships: 2/i)).toBeInTheDocument();
+    expect(screen.getByTestId('ontology-counts')).toHaveTextContent('Data from the semantic model No access');
+    expect(screen.queryByText(/Nodes: 5/i)).not.toBeInTheDocument();
   });
 
   it('shows graph visualization when ontology is ready', async () => {
@@ -1474,8 +1474,7 @@ describe('OntologyDetailPage - a semantic model the reader has no access to (#13
 
   it('is an ontology with a model it does not name or link, not one without data', async () => {
     const { container } = await open();
-    expect(screen.getByText('Model: No access')).toBeInTheDocument();
-    expect(screen.getByText('Nodes: 5')).toBeInTheDocument();
+    expect(screen.getByTestId('ontology-counts')).toHaveTextContent('Data from the semantic model No access');
     expect(screen.getByRole('tab', { name: /doctor/i })).toBeInTheDocument();
     expect(container).not.toHaveTextContent('Business concepts only');
     expect(container).not.toHaveTextContent('No data connected');

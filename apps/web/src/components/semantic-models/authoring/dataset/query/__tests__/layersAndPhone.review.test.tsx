@@ -43,12 +43,12 @@ function open(props: Partial<AddDatasetFlowProps> = {}, admin = false) {
 
 const editor = () => top().getAllByTestId('code')[0] as HTMLTextAreaElement;
 const write = (sql: string) => fireEvent.change(editor(), { target: { value: sql } });
-const next = () => button('Continue to the dataset');
+const next = () => button('Continue to the table');
 
 async function toQueryStep(user: ReturnType<typeof setup>) {
   await user.click(await screen.findByRole('radio', { name: /From a query/ }));
   await user.click(button('Continue'));
-  await screen.findByRole('heading', { name: 'New dataset from a query' });
+  await screen.findByRole('heading', { name: 'New table from a query' });
 }
 
 async function testQuery(user: ReturnType<typeof setup>, sql = SQL) {
@@ -61,7 +61,7 @@ async function toDatasetStep(user: ReturnType<typeof setup>) {
   await testQuery(user);
   await waitFor(() => expect(next()).toBeEnabled());
   await user.click(next());
-  await screen.findByRole('heading', { name: 'New dataset' });
+  await screen.findByRole('heading', { name: 'New table' });
 }
 
 /** An answer held back until the test lets it go. */
@@ -141,7 +141,7 @@ describe('the query step on a phone (390 px)', () => {
     open();
     await toQueryStep(user);
     write(SQL);
-    for (const label of ['Test query', 'Continue to the dataset', 'Insert a table', 'Format']) tall(button(label));
+    for (const label of ['Test query', 'Continue to the table', 'Insert a table', 'Format']) tall(button(label));
     tall(button('Close'));
     await user.click(button('Test query'));
     expect(await screen.findByRole('list', { name: 'First rows of the result' })).toHaveTextContent('[hidden]');

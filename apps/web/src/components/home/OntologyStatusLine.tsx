@@ -12,7 +12,7 @@ function plural(n: number, one: string, many: string): string {
 export function OntologyStatusLine({ ontology }: { ontology: HomeOntology }) {
   const parts: string[] = [];
   if (ontology.conceptCount !== null) parts.push(plural(ontology.conceptCount, 'business concept', 'business concepts'));
-  parts.push(plural(ontology.datasetCount, 'dataset', 'datasets'));
+  parts.push(plural(ontology.datasetCount, 'table', 'tables'));
   if (ontology.verifiedAnswerCount > 0) {
     parts.push(plural(ontology.verifiedAnswerCount, 'verified answer', 'verified answers'));
   }

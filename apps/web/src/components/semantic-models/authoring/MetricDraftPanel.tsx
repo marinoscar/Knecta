@@ -59,7 +59,7 @@ export function MetricDraftPanel({ datasets, onDraft, loading, disabled, error, 
         />
         <TextField
           select
-          label="Dataset (optional)"
+          label="Table (optional)"
           value={dataset}
           onChange={(e) => setDataset(e.target.value)}
           SelectProps={{ displayEmpty: true }}
@@ -82,7 +82,7 @@ export function MetricDraftPanel({ datasets, onDraft, loading, disabled, error, 
       )}
       {result && (none || result.dropped.length > 0) && (
         <Alert severity={none ? 'warning' : 'info'} role="status">
-          {none ? 'No draft came out of this. Say it another way, or choose a dataset.' : 'Left out of the draft:'}
+          {none ? 'No draft came out of this. Say it another way, or choose a table.' : 'Left out of the draft:'}
           {result.dropped.length > 0 && (
             <Box component="ul" sx={{ m: 0, pl: 2 }}>
               {result.dropped.map((d, i) => (

@@ -47,7 +47,7 @@ const CASES: Record<TreatmentAction, Case> = {
   remap_field: { params: {}, expected: { kind: 'link', label: 'See impact and treatment', to: '/ontologies/onto-1?section=doctor&finding=f-9' } },
   remove_field: { params: { dataset: 'orders', field: 'amount' }, expected: { kind: 'link', label: 'Open the field', to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount' }, needs: 'edit semantic models' },
   edit_field: { params: {}, expected: { kind: 'link', label: 'Open the field', to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount' }, needs: 'edit semantic models' },
-  remove_dataset: { params: { dataset: 'orders' }, expected: { kind: 'link', label: 'Open the dataset', to: '/semantic-models/sm-1/datasets?dataset=orders' }, needs: 'edit semantic models' },
+  remove_dataset: { params: { dataset: 'orders' }, expected: { kind: 'link', label: 'Open the table', to: '/semantic-models/sm-1/datasets?dataset=orders' }, needs: 'edit semantic models' },
   edit_metric: { params: { metric: 'orders::net' }, expected: { kind: 'link', label: 'Edit net', to: '/semantic-models/sm-1/metrics?element=orders%3A%3Anet' }, needs: 'edit semantic models' },
   edit_model: { params: {}, expected: { kind: 'link', label: 'Edit the semantic model', to: '/semantic-models/sm-1/yaml' }, needs: 'edit semantic models' },
   regenerate_datasets: { params: { datasets: ['orders', 'clients'] }, expected: { kind: 'link', label: 'Regenerate orders and clients', to: '/semantic-models/sm-1/datasets?regenerate=orders&regenerate=clients' }, needs: 'generate semantic models' },
@@ -97,7 +97,7 @@ describe('treatmentTarget', () => {
   it('leads from a query input to change to the dataset that has the query, when the treatment names it (#677)', () => {
     const option = { action: 'change_query_input' as const, params: { reason: 'input_type_not_supported', dataset: 'customer_support', table: 'dbo.support_tickets', column: 'location' } };
     expect(treatmentTarget(option, column, ctx())).toEqual({
-      button: { kind: 'link', label: 'Open the dataset', to: '/semantic-models/sm-1/datasets?dataset=customer_support' },
+      button: { kind: 'link', label: 'Open the table', to: '/semantic-models/sm-1/datasets?dataset=customer_support' },
       missing: null,
     });
     expect(treatmentTarget(option, column, ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: 'edit semantic models' });
@@ -115,7 +115,7 @@ describe('treatmentTarget', () => {
     // Two fields cannot be pointed at the same column.
     expect(treatmentTarget({ action: 'remap_field', params: { dataset: 'orders', fields: ['amount', 'net'], toColumn: 'total' } }, column, on).button).toEqual({
       kind: 'link',
-      label: 'Open the dataset',
+      label: 'Open the table',
       to: '/semantic-models/sm-1/datasets?dataset=orders',
     });
     expect(treatmentTarget({ action: 'remap_field', params: {} }, column, { ...on, hasPermission: () => false }).missing).toBe('edit semantic models');

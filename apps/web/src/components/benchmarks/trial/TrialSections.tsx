@@ -101,7 +101,7 @@ export function ChecksSection({ trial }: { trial: BenchmarkTrialDetail }) {
           ))}
           {showRecall && (
             <Tile
-              title="Context pack held every needed dataset"
+              title="Context pack held every needed table"
               outcome={recall >= 1 ? 'passed' : 'partial'}
               detail={`Recall ${formatShare(recall)}`}
             />
@@ -201,16 +201,16 @@ function ContextPackAndJoins({ grounding }: { grounding: BenchmarkTrialDetail['g
         </Typography>
         {datasets.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
-            No dataset was recorded in the context pack.
+            No table was recorded in the context pack.
           </Typography>
         ) : (
           <>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
               {neededKnown
-                ? `${datasets.length} ${datasets.length === 1 ? 'dataset' : 'datasets'} in pack order · ${neededCount} needed by the reference SQL`
-                : `${datasets.length} ${datasets.length === 1 ? 'dataset' : 'datasets'} in pack order · needed datasets are unknown: the question has no reference SQL`}
+                ? `${datasets.length} ${datasets.length === 1 ? 'table' : 'tables'} in pack order · ${neededCount} needed by the reference SQL`
+                : `${datasets.length} ${datasets.length === 1 ? 'table' : 'tables'} in pack order · needed tables are unknown: the question has no reference SQL`}
             </Typography>
-            <Stack component="ol" spacing={0.5} style={PLAIN_LIST} aria-label="Context-pack datasets">
+            <Stack component="ol" spacing={0.5} style={PLAIN_LIST} aria-label="Context-pack tables">
               {datasets.map((d, i) => (
                 <Stack key={`${d.name}-${i}`} component="li" direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
                   <Typography variant="body2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere', minWidth: 0 }}>
@@ -235,7 +235,7 @@ function ContextPackAndJoins({ grounding }: { grounding: BenchmarkTrialDetail['g
           </Typography>
         ) : joinPath.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
-            Single dataset, no joins
+            Single table, no joins
           </Typography>
         ) : (
           <Stack component="ol" spacing={0.5} style={{ margin: 0, paddingLeft: 20 }} aria-label="Join path">

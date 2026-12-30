@@ -113,8 +113,8 @@ export function queryDatasetsNote(names: unknown): string | null {
   const list = queryDatasetNames(names);
   if (list.length === 0) return null;
   return list.length === 1
-    ? `Reads the query dataset: ${list[0]}. Its query is added by Knecta when the statement runs.`
-    : `Reads the query datasets: ${list.join(', ')}. Their queries are added by Knecta when the statement runs.`;
+    ? `Reads the table from a query: ${list[0]}. Its query is added by Knecta when the statement runs.`
+    : `Reads the tables from a query: ${list.join(', ')}. Their queries are added by Knecta when the statement runs.`;
 }
 
 /**

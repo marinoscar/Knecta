@@ -202,7 +202,7 @@ export function metricCheckDetail(check: MetricCheck, evidence: ModelElement['ev
       return used.length > 0 ? `Every column is a field of ${joinNames(used)}.` : 'Every column is a field of the model.';
     case 'join_path':
       if (used.length === 0) return null;
-      return used.length > 1 ? `Relationships of the model join ${joinNames(used)}.` : 'One dataset, so no join is needed.';
+      return used.length > 1 ? `Relationships of the model join ${joinNames(used)}.` : 'One table, so no join is needed.';
     case 'not_key':
       return 'No key is summed or averaged.';
     case 'not_code':
@@ -217,7 +217,7 @@ export function metricCheckDetail(check: MetricCheck, evidence: ModelElement['ev
       return `Ran read-only${time}. The result is not shown.`;
     }
     case 'fan_out':
-      if (used.length === 1) return 'One dataset, so no row is repeated.';
+      if (used.length === 1) return 'One table, so no row is repeated.';
       return used.length > 1 ? `The joins repeat no row of ${str(isObj(evidence) && isObj(evidence.fanOut) ? evidence.fanOut.dataset : null) ?? 'the data it measures'}.` : null;
     case 'filter_values': {
       const found = isObj(evidence) && isObj(evidence.filterValues) ? evidence.filterValues : null;

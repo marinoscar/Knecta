@@ -101,7 +101,7 @@ describe('server finding text', () => {
     );
     // Without the column the table is still named
     const { columns: _, ...noColumn } = evidence;
-    expect(findingText({ ...bare('query_dry_run_inconclusive'), subject: dataset, evidence: noColumn }).sentence).toContain(' The table is crm.accounts, on connection ops. The dataset and what depends on it are not reported as healthy.');
+    expect(findingText({ ...bare('query_dry_run_inconclusive'), subject: dataset, evidence: noColumn }).sentence).toContain(' The table is crm.accounts, on connection ops. The table and what depends on it are not reported as healthy.');
     // Running it again changes nothing
     for (const code of ['query_key_inconclusive', 'query_dry_run_inconclusive', 'metric_dry_run_inconclusive', 'verified_query_dry_run_inconclusive'] as const) {
       expect(treatmentText({ action: 'rerun_checkup', params: {} }, { ...bare(code), evidence })).toBe('Another examination gives the same result while the column has this type or value.');
@@ -119,19 +119,19 @@ describe('server finding text', () => {
     const text = (params: TreatmentOption['params'], f: FindingTextInput = quick) => treatmentText({ action: 'change_query_input', params }, f);
 
     expect(text({ reason: 'input_type_not_supported', ...at, column: 'billing_period' })).toBe(
-      'Leave the column billing_period of the table crm.accounts (connection ops) out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
+      'Leave the column billing_period of the table crm.accounts (connection ops) out of the query of table customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
     );
     expect(text({ reason: 'input_type_not_supported', ...at })).toBe(
-      'Leave the column of the table crm.accounts (connection ops) that cannot be carried over out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
+      'Leave the column of the table crm.accounts (connection ops) that cannot be carried over out of the query of table customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
     );
     expect(text({ reason: 'input_too_large', ...at })).toBe(
-      'Narrow the table crm.accounts (connection ops) with a view in that database and read the view in the query of dataset customers_360, or ask an administrator to raise the row limit of a query over several connections in Administration. Then run the check-up again.',
+      'Narrow the table crm.accounts (connection ops) with a view in that database and read the view in the query of table customers_360, or ask an administrator to raise the row limit of a query over several connections in Administration. Then run the check-up again.',
     );
     expect(text({ reason: 'permission_denied', ...at })).toBe('Give the login of the connection read access to the table crm.accounts (connection ops), then run the check-up again.');
     // What only the full examination tests is confirmed by one
     expect(text({ reason: 'input_too_large', ...at }, full)).toMatch(/ Then run the full examination again\.$/);
     expect(text({ reason: 'permission_denied', dataset: 'customers_360' }, full)).toBe(
-      'Give the login of the connection read access to the tables the query of dataset customers_360 reads, then run the full examination again.',
+      'Give the login of the connection read access to the tables the query of table customers_360 reads, then run the full examination again.',
     );
     expect(treatmentText({ action: 'grant_read_access', params: {} }, full)).toBe('Ask the warehouse administrator to grant read access, then run the full examination again.');
     expect(treatmentText({ action: 'grant_read_access', params: {} }, quick)).toBe('Ask the warehouse administrator to grant read access, then run the check-up again.');

@@ -8,7 +8,7 @@ import { ResponsiveList, StatusChip, type Column } from '../../../ui';
 
 const KIND_LABEL: Record<BenchmarkSuiteChangeKind, string> = {
   model: 'Model',
-  dataset: 'Dataset',
+  dataset: 'Table',
   field: 'Field',
   relationship: 'Relationship',
   metric: 'Metric',

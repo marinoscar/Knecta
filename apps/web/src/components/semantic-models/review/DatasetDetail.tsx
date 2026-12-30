@@ -87,7 +87,7 @@ function RegenerateButton({ onClick }: { onClick: () => void }) {
   return (
     <WarehouseAction>
       <Button variant="outlined" startIcon={<RegenerateIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
-        Regenerate this dataset
+        Regenerate this table
       </Button>
     </WarehouseAction>
   );
@@ -167,14 +167,14 @@ export function DatasetDetail({
             <ProviderPageLink
               text={
                 queryDatasetOf(failed) !== null
-                  ? `A generation run could not describe this dataset from its query. ${queryReasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
+                  ? `A generation run could not describe this table from its query. ${queryReasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
                   : `A generation run could not build this table. ${reasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
               }
             />
           ) : element && !element.inModel ? (
-            `This dataset was rejected, so it is not in the model. Its fields left with it.${canWrite && onReopen ? ' Reopen it to put it back.' : ''}`
+            `This table was rejected, so it is not in the model. Its fields left with it.${canWrite && onReopen ? ' Reopen it to put it back.' : ''}`
           ) : (
-            'This dataset is not in the model.'
+            'This table is not in the model.'
           )}
         </Typography>
         {connection && (
@@ -231,7 +231,7 @@ export function DatasetDetail({
               disabled={acceptAllCount === 0}
               sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
             >
-              {acceptAllCount == null ? 'Accept all in this dataset' : `Accept all in this dataset (${acceptAllCount.toLocaleString('en-US')})`}
+              {acceptAllCount == null ? 'Accept all in this table' : `Accept all in this table (${acceptAllCount.toLocaleString('en-US')})`}
             </Button>
           )}
         </Box>
@@ -256,7 +256,7 @@ export function DatasetDetail({
           <ProviderPageLink
             text={
               queryDatasetOf(failed) !== null
-                ? `The last generation run could not describe this dataset again from its query. ${queryReasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
+                ? `The last generation run could not describe this table again from its query. ${queryReasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
                 : `The last generation run could not rebuild this table. ${reasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
             }
           />

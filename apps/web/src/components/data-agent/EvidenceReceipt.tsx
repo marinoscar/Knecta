@@ -69,14 +69,14 @@ export function answerFacts(metadata: {
   if (evidence) {
     const queries = evidence.queries ?? [];
     const last = queries.length > 0 ? queries[queries.length - 1] : null;
-    const parts = [`${evidence.datasets.length} dataset(s)`];
+    const parts = [`${evidence.datasets.length} table(s)`];
     if (last) parts.push(`${last.rowCount} rows`);
     if (evidence.grain) parts.push(evidence.grain);
     return parts.join(' · ');
   }
   const lineage = metadata?.dataLineage;
   if (!lineage) return null;
-  const parts = [`${lineage.datasets.length} dataset(s)`];
+  const parts = [`${lineage.datasets.length} table(s)`];
   if (lineage.rowCount != null) parts.push(`${lineage.rowCount} rows`);
   if (lineage.grain) parts.push(lineage.grain);
   return parts.join(' · ');

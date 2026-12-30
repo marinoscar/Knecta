@@ -291,7 +291,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
     if (dirty) {
       const ok = await confirm({
         title: 'Discard your changes?',
-        body: mode === 'edit' ? 'What you changed in the query is lost when you close. The dataset keeps the query it has.' : 'The query you wrote is lost when you close. Nothing was stored.',
+        body: mode === 'edit' ? 'What you changed in the query is lost when you close. The table keeps the query it has.' : 'The query you wrote is lost when you close. Nothing was stored.',
         confirmLabel: 'Discard',
         destructive: true,
       });
@@ -330,7 +330,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
   /** Why "+ Connection" is off. */
   const addHint =
     mode === 'edit' && sources.length === 0
-      ? 'The connections of a stored dataset stay as they are. To read another one, add a new dataset from a query.'
+      ? 'The connections of a stored table stay as they are. To read another one, add a new table from a query.'
       : sources.length > 1
         ? 'The query already reads every connection of this model.'
         : 'This model has one connection. A query can read the connections of its model only.';
@@ -401,7 +401,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
       aria-describedby={hintId}
       fullWidth={isPhone}
     >
-      {mode === 'edit' ? 'Use this query' : 'Continue to the dataset'}
+      {mode === 'edit' ? 'Use this query' : 'Continue to the table'}
     </Button>
   );
   const aiButton = aiOffered ? <AiButton label="Ask AI" active={panel} onClick={() => setPanel((c) => !c)} loading={aiLoading && !panel} /> : null;
@@ -427,12 +427,12 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
               </Link>
             )}
             <Typography id={titleId} component="h2" variant="h6" sx={{ overflowWrap: 'anywhere' }}>
-              {mode === 'edit' ? `Edit the query of ${datasetName || 'the dataset'}` : 'New dataset from a query'}
+              {mode === 'edit' ? `Edit the query of ${datasetName || 'the table'}` : 'New table from a query'}
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {mode === 'edit'
-                ? 'Change the query and test it. The dataset is not changed until you save it.'
-                : 'Step 1 of 2 · write or ask for the query, test it, then describe the dataset'}
+                ? 'Change the query and test it. The table is not changed until you save it.'
+                : 'Step 1 of 2 · write or ask for the query, test it, then describe the table'}
             </Typography>
             {isPhone && (
               <Box sx={{ mt: 1 }}>
@@ -455,7 +455,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
                   <StepLabel>Query</StepLabel>
                 </Step>
                 <Step>
-                  <StepLabel>Dataset</StepLabel>
+                  <StepLabel>Table</StepLabel>
                 </Step>
               </Stepper>
             )}
@@ -544,7 +544,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
 
             {joins && (
               <Alert severity="info" role="note" sx={{ '& .MuiAlert-message': { minWidth: 0, overflowWrap: 'anywhere' } }}>
-                <strong>{connectionInModel ? `The database ${source.databaseName} of ${source.connectionName}` : source.connectionName} is not part of this model yet.</strong> The query reads only this {connectionInModel ? 'database' : 'connection'}. It joins the model when you save the dataset.
+                <strong>{connectionInModel ? `The database ${source.databaseName} of ${source.connectionName}` : source.connectionName} is not part of this model yet.</strong> The query reads only this {connectionInModel ? 'database' : 'connection'}. It joins the model when you save the table.
               </Alert>
             )}
             {several && (
@@ -553,7 +553,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
                 <Box component="code" sx={{ fontFamily: 'monospace' }}>
                   {exampleTable}
                 </Box>
-                . Knecta reads each table on its own connection, read-only, and joins the rows itself. {inputRowCapNote(inputRowCap)} This is slower than a query on one connection, because the rows are copied first. Such a dataset works only inside Knecta: the export keeps the query, but other tools cannot run it.
+                . Knecta reads each table on its own connection, read-only, and joins the rows itself. {inputRowCapNote(inputRowCap)} This is slower than a query on one connection, because the rows are copied first. Such a table works only inside Knecta: the export keeps the query, but other tools cannot run it.
               </Alert>
             )}
 
@@ -603,7 +603,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
             )}
             {byAi && (
               <Alert severity="info" role="status" icon={false} sx={{ border: 1, borderColor: 'secondary.main', bgcolor: 'transparent' }}>
-                <strong>Drafted by AI.</strong> Read it, then test it. Nothing is stored until you save the dataset.
+                <strong>Drafted by AI.</strong> Read it, then test it. Nothing is stored until you save the table.
               </Alert>
             )}
 

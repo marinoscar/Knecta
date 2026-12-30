@@ -506,8 +506,8 @@ describe('RelationshipsReviewTab: Add relationship (#624)', () => {
     await user.click(screen.getByRole('button', { name: 'Add relationship' }));
     const dialog = await screen.findByRole('dialog', { name: 'New relationship' });
     for (const [box, option] of [
-      [/From dataset/, 'customers'],
-      [/To dataset/, 'stores'],
+      [/From table/, 'customers'],
+      [/To table/, 'stores'],
       [/Column of customers/, 'region_id'],
       [/Column of stores/, 'region_id'],
     ] as const) {
@@ -540,7 +540,7 @@ describe('RelationshipsReviewTab: order and source (#1350)', () => {
     await waitFor(() => expect(page()).toBe('2'));
 
     // A letter typed and deleted at once is no search either.
-    const box = screen.getByRole('searchbox', { name: 'Search relationships by dataset or column' });
+    const box = screen.getByRole('searchbox', { name: 'Search relationships by table or column' });
     fireEvent.change(box, { target: { value: 'x' } });
     fireEvent.change(box, { target: { value: '' } });
     await new Promise((done) => setTimeout(done, 450)); // past the search delay

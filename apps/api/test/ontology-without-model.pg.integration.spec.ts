@@ -87,6 +87,9 @@ const ROUTES: Record<string, RouteCase> = {
   'GET /ontologies/:id/graph/overview': ok({ holds: (d) => expect(d).toMatchObject({ datasets: [], relationships: [], metrics: [] }) }),
   'GET /ontologies/:id/graph/datasets/:name': unknown({ code: 'DATASET_NOT_FOUND', params: () => ({ name: 'pedidos' }) }),
   'GET /ontologies/:id/graph/search': ok({ query: { q: 'pedido' } }),
+  'GET /ontologies/:id/data-link': ok({ holds: (d) => expect(d).toMatchObject({ semanticModel: null, tables: [] }) }),
+  // Listed because its path names ontologies; the id is a semantic model's, so the id of an ontology is unknown (#1504).
+  'GET /semantic-models/:id/ontologies': unknown(),
 
   'GET /ontologies/:id/verified-queries': ok({ holds: isEmptyPage }),
   'POST /ontologies/:id/verified-queries': refused({ body: { question: '¿Cuántos pedidos hay?', sql: 'SELECT 1' } }),

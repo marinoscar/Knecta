@@ -34,10 +34,10 @@ describe('source check words', () => {
   it('never reads as a pass when the check could not run', () => {
     expect(sourceCheckSentence({ status: 'skipped', checked: 0, missing: [], unchecked: [], reason: 'discovery_unavailable' })).toEqual({
       severity: 'info',
-      text: 'Dataset sources were not checked: the connection could not be reached.',
+      text: 'Table sources were not checked: the connection could not be reached.',
     });
     expect(sourceCheckSentence({ status: 'inconclusive', checked: 3, missing: [], unchecked: [{ dataset: 'a', source: 's.a', pointer: '', reason: 'limit' }] }).severity).toBe('warning');
-    expect(sourceCheckSentence({ status: 'checked', checked: 3, missing: [], unchecked: [] })).toEqual({ severity: 'success', text: 'All 3 dataset sources found on the connection.' });
+    expect(sourceCheckSentence({ status: 'checked', checked: 3, missing: [], unchecked: [] })).toEqual({ severity: 'success', text: 'All 3 table sources found on the connection.' });
   });
 });
 

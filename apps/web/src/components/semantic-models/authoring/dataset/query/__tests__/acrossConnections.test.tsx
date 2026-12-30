@@ -93,7 +93,7 @@ function open(sources: SemanticModelSource[] = [SALES, OPS]) {
 
 const editor = () => top().getAllByTestId('code')[0] as HTMLTextAreaElement;
 const write = (sql: string) => fireEvent.change(editor(), { target: { value: sql } });
-const next = () => button('Continue to the dataset');
+const next = () => button('Continue to the table');
 const select = () => screen.queryByRole('combobox', { name: 'Connection the query reads' });
 const chips = () => screen.queryByRole('list', { name: 'Connections the query reads' });
 const note = () => screen.queryByRole('note');
@@ -106,7 +106,7 @@ async function toQueryStep(user: ReturnType<typeof setup>, asked = true) {
     await screen.findByRole('dialog', { name: 'Which connection does the query read?' });
     await user.click(button('Continue'));
   }
-  await screen.findByRole('heading', { name: 'New dataset from a query' });
+  await screen.findByRole('heading', { name: 'New table from a query' });
 }
 
 async function addConnection(user: ReturnType<typeof setup>, name: RegExp) {
@@ -504,7 +504,7 @@ describe('saving a dataset whose query reads two connections', () => {
     await user.click(button('Test query'));
     await waitFor(() => expect(next()).toBeEnabled());
     await user.click(next());
-    await screen.findByRole('heading', { name: 'New dataset' });
+    await screen.findByRole('heading', { name: 'New table' });
 
     // Step 2 shows every connection, "Query", and that Knecta joins
     const source = within(screen.getByRole('region', { name: 'Source' }));

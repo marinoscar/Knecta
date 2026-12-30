@@ -85,10 +85,10 @@ describe('a column that cannot be carried into the join', () => {
     expect(queryReasonNeedsEdit('input_type_not_supported')).toBe(true);
     // A relationship or a metric over such a dataset
     expect(reasonSentence('input_type_not_supported')).toBe(
-      'A dataset it uses has a query over several connections, and a column of a table that query reads has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it.',
+      'A table it uses has a query over several connections, and a column of a table that query reads has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it.',
     );
     expect(reasonSentence('input_too_large')).toBe(
-      'A dataset it uses has a query over several connections, and a table that query reads has more rows than Knecta reads. Nothing ran, so it was not checked.',
+      'A table it uses has a query over several connections, and a table that query reads has more rows than Knecta reads. Nothing ran, so it was not checked.',
     );
   });
 });
@@ -120,9 +120,9 @@ describe('a table the login may no longer read', () => {
 describe('a name that is no table', () => {
   it('says that a dataset query cannot read the system tables', () => {
     expect(problemSentence({ code: 'unknown_table', table: 'pg_catalog.pg_authid', reason: 'system_catalog' }, SQL)).toBe(
-      "pg_catalog.pg_authid is a system table of the database. A dataset query cannot read the database's system tables: read the tables that hold your data.",
+      "pg_catalog.pg_authid is a system table of the database. A table from a query cannot read the database's system tables: read the tables that hold your data.",
     );
-    expect(problemSentence({ code: 'unknown_table', reason: 'system_catalog' }, SQL)).toMatch(/^What is named here is a system table of the database\. A dataset query cannot read the database's system tables/);
+    expect(problemSentence({ code: 'unknown_table', reason: 'system_catalog' }, SQL)).toMatch(/^What is named here is a system table of the database\. A table from a query cannot read the database's system tables/);
   });
 
   it('asks for the plain form when the tables are not read one way only', () => {

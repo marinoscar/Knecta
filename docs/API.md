@@ -3172,6 +3172,42 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | POST | `/semantic-models/import` | `semantic_models:write` and `connections:read` | A new model from an Ossie document, with `dryRun`; 200 dry run, 201 created; audited `semantic_model.created_from_file`; see below |
 | POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
 
+##### GET /semantic-models/:id/ontologies
+
+The ontologies that use a model (OSL.1), and which of their concepts read each table. `semantic_models:read` and level `use`; no access or an unknown id is 404. Read only: no warehouse statement, no model call, not audited, and never a description, expression or query text.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "id": "uuid",
+        "name": "Sales",
+        "status": "ready",
+        "graph": "current",
+        "canEdit": true,
+        "dataAgentEnabled": true,
+        "concepts": { "total": 4, "withData": 3 }
+      }
+    ],
+    "hidden": 1,
+    "tables": [
+      { "dataset": "orders", "concepts": [{ "ontologyId": "uuid", "name": "order", "displayName": "Order" }] },
+      { "dataset": "regions", "concepts": [] }
+    ]
+  }
+}
+```
+
+| Field | Content |
+|---|---|
+| `items` | The ontologies on the model that you can reach, by name, of any status. `graph` as in [`data-link`](#get-ontologiesiddata-link). `canEdit`: level `edit` on the ontology and `ontologies:write` |
+| `items[].concepts` | `total`: entity concepts that are not calculated. `withData`: those of them whose mapping status is `mapped` or `partial` |
+| `hidden` | How many other ontologies use the model: a count, never a name |
+| `tables` | Every dataset of the stored model, with the concepts of the ontologies in `items` whose stored mapping reads it (`[]` when none does) |
+
+Without `ontologies:read`, `items` and `tables` are empty and `hidden` counts every ontology on the model.
+
 ##### Deleting a semantic model (#826)
 
 Every model in the list and detail carries `deletion`: `null` unless its status is `deleting`. The list filter accepts `status=deleting`. Poll `GET /semantic-models/:id` until it answers **404**: the model is gone. It cannot be cancelled. While it is being deleted, every other write, run or AI step on the model, and `POST /ontologies` on it, answers 409 `SEMANTIC_MODEL_DELETING`; reads still answer.
@@ -4309,6 +4345,39 @@ Datasets, metrics and fields whose name or label contains `q`, ignoring case. Da
 ```
 
 `dataset` is the dataset itself, or the dataset of a field; it is `null` for a metric, which has `datasets`. `truncated: true` means there are more matches than `limit`.
+
+#### GET /ontologies/:id/data-link
+
+Where the data of an ontology lives (OSL.1): its semantic model, the connections, the tables and whether the graph is the one of the stored model. `ontologies:read` and level `use`. Read only: no warehouse statement, no model call, not audited, and never a description, expression or query text.
+
+```json
+{
+  "data": {
+    "semanticModel": { "id": "uuid", "name": "Sales", "version": 7, "canEdit": true },
+    "graph": "out_of_date",
+    "sources": [
+      { "key": "sales_db", "connectionName": "Sales warehouse", "dbType": "postgresql", "databaseName": "sales" }
+    ],
+    "tables": [
+      { "name": "orders", "kind": "table", "sourceKey": "sales_db", "fieldCount": 8, "inGraph": true },
+      { "name": "monthly_orders", "kind": "query", "sourceKey": "sales_db", "fieldCount": 3, "inGraph": false }
+    ],
+    "notInGraph": 1,
+    "truncated": false
+  }
+}
+```
+
+| Field | Content |
+|---|---|
+| `semanticModel` | `null` for an ontology with business concepts only; `{ "hidden": true }` for a model you may not use. `canEdit`: level `edit` on the model and `semantic_models:write` |
+| `graph` | `current`, `out_of_date` or `unknown` (no model, or no hash recorded). Told by the hash of the model the graph was built from, never by a version: a changed description leaves it `current` |
+| `sources` | The connections of the model. `connectionName` can be `null` |
+| `tables` | The datasets of the stored model, in its order. `kind` is `table` or `query`; `sourceKey` is a key of `sources`, `null` when it cannot be told; `inGraph` says whether the graph has a dataset of that name |
+| `notInGraph` | How many datasets of the stored model the graph does not have |
+| `truncated` | `true` when there are more than 5,000 tables; the first 5,000 are listed |
+
+With a hidden model, `sources` is empty, `tables` holds the datasets of the graph only (by name, `sourceKey: null`, `inGraph: true`) and `notInGraph` is 0; `graph` is still told. Without a model: `graph: "unknown"`, empty lists. The route answers for an ontology of any status, with what the graph holds now. When the graph database does not answer it fails as the graph routes do, never with an empty list. No access or an unknown id is 404.
 
 #### POST /ontologies
 Create an ontology, from a semantic model or [without one](#an-ontology-without-a-semantic-model). With a semantic model, the API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
@@ -5760,7 +5829,7 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 
 - **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. The pending message stores `metadata.mode`; the stream route reads it.
 - **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_investigate` (the investigation loop: tool events and `activity` kinds `retrieve_done`, `probe_done`, `submit_checked`), `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`, when one applies `scope` (`toolsUnavailable`: the concept tools could not run; `clarificationResolved`: `option`, `ordinal`, `proceed` or `repeated`, a clarification settled without asking again, #961), and with `research.investigation.mode` `tools` `subQuestions[]`: `{ subQuestionId, investigation: { mode, toolCalls, retrieves, probes, submits, rejected: [{ code }], fallback?, crossSource? } }`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`). A reply that names one of them (its text, position or label, or a reply such as "Use your assumptions.", which takes the first) starts the run without asking again ([`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md), section 2, "A reply to a clarification").
-- **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
+- **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, one no stream has claimed yet, a finished one, a benchmark trial, or an ontology without a semantic model (no research runs there). It works on any API process: the request is stored; the process that received it stops its own run at once, another one that writes the answer sees it within about 2 seconds. The run goes on to corroborate and write the report (`research_stopped`, `cap: "user"`); a request that comes before the research began is kept, and the run goes to its report at once. When both a stop and "Answer now" were asked, the stop wins. Audited `data_agent.answer_now` (ids and outcome).
 - **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true }, "feedback": { "enabled": true }, "usage": { "enabled": true }, "publicLinks": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether Answers for administrators and the diagnostics downloads are on. `feedback.enabled` is `dataAgent.feedback.enabled`: whether the chat offers feedback. Both are edited at Administration > Answers > Settings. `usage.enabled` is true when `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` are both on: whether [question usage](specs/QUESTION-USAGE.md) is shown. `publicLinks.enabled` is about the caller: whether they can make a public link now, with `data_agent:share` and `access.publicChatLinks.enabled` on.
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
 

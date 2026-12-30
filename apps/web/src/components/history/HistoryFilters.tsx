@@ -25,7 +25,7 @@ export const TYPE_LABELS: Record<HistoryType, string> = {
 const BUSINESS_TYPES: readonly HistoryType[] = ['edit', 'import', 'generation', 'restore', 'pinned'];
 
 const SEARCH_PLACEHOLDER: Record<HistoryLayer, string> = {
-  model: 'Search an element: dataset, field, metric...',
+  model: 'Search an element: table, field, metric...',
   business: 'Search a concept or relationship...',
 };
 

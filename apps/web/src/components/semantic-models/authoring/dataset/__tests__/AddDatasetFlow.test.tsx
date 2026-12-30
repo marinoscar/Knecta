@@ -66,7 +66,7 @@ const created: Route = (call: Call) => {
   });
 };
 
-const relationshipsList = () => screen.getByRole('list', { name: 'Relationships of the dataset' });
+const relationshipsList = () => screen.getByRole('list', { name: 'Relationships of the table' });
 const waitForEditor = () => screen.findByRole('button', { name: 'Draft descriptions with AI' });
 
 let restoreViewport: (() => void) | null = null;
@@ -155,7 +155,7 @@ describe('table picker', () => {
     await user.click(button('Continue'));
     await user.click(await screen.findByRole('radio', { name: /returns/ }));
     await user.click(button('Use this table'));
-    expect(await screen.findByText('This table is already a dataset of the model.')).toBeInTheDocument();
+    expect(await screen.findByText('This table of the database is already a table of the semantic model.')).toBeInTheDocument();
     expect(api.to('POST elements/from-table')[0].body).toEqual({ table: 'public.returns' });
   });
 });
@@ -180,10 +180,10 @@ describe('a dataset from a table', () => {
     expect(screen.getByText(/one per column/)).toBeInTheDocument();
     const rels = relationshipsList();
     expect(within(rels).getByText('Database key')).toBeInTheDocument();
-    expect(within(rels).getByRole('checkbox', { name: 'Save returns to orders with the dataset' })).toBeChecked();
+    expect(within(rels).getByRole('checkbox', { name: 'Save returns to orders with the table' })).toBeChecked();
     expect(api.writes()).toEqual([]);
 
-    await user.click(button('Save dataset and 1 relationship'));
+    await user.click(button('Save table and 1 relationship'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(api.writes()).toEqual(['POST elements', expect.stringMatching(/^POST elements\/id-returns_to_orders\/recheck$/)]);
     const post = api.to('POST elements')[0];
@@ -216,13 +216,13 @@ describe('a dataset from a table', () => {
     const ask = api.to('POST elements/draft')[0].body;
     expect(ask).toMatchObject({ kind: 'relationship', dataset: 'returns', datasetFragment: { name: 'returns' }, exclude: [keyFragment('returns_to_orders')] });
     expect(screen.getByText('Both hold a product code.')).toBeInTheDocument();
-    const candidate = screen.getAllByRole('checkbox', { name: 'Save returns to items with the dataset' });
+    const candidate = screen.getAllByRole('checkbox', { name: 'Save returns to items with the table' });
     expect(candidate.map((c) => (c as HTMLInputElement).checked)).toEqual([false, false]);
-    expect(button('Save dataset and 1 relationship')).toBeEnabled();
+    expect(button('Save table and 1 relationship')).toBeEnabled();
     await user.click(candidate[0]);
     expect(api.writes()).toEqual([]);
 
-    await user.click(button('Save dataset and 2 relationships'));
+    await user.click(button('Save table and 2 relationships'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(api.to('POST elements')).toHaveLength(1);
     expect(api.to('POST elements')[0].body.relationships.map((r: { name: string }) => r.name)).toEqual(['returns_to_orders', 'returns_to_items']);
@@ -274,7 +274,7 @@ describe('a dataset from a table', () => {
     expect(await screen.findByText(note)).toBeInTheDocument();
     expect(screen.getByText(hint)).toBeInTheDocument();
     expect(button('Save and accept')).toBeDisabled();
-    await user.click(button('Save dataset and 1 relationship'));
+    await user.click(button('Save table and 1 relationship'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(api.to('POST elements')[0].body.relationships).toHaveLength(1);
     expect(api.to('POST elements/bulk')).toEqual([]);
@@ -301,7 +301,7 @@ describe('a dataset from a table', () => {
     await waitForEditor();
     await user.click(button('Check'));
     expect(await screen.findByText(/The failed one can be saved, not accepted/)).toBeInTheDocument();
-    await user.click(button('Save dataset and 1 relationship'));
+    await user.click(button('Save table and 1 relationship'));
     expect(await screen.findByText('Load the latest version to save.')).toBeInTheDocument();
     expect(screen.queryByText(/The failed one can be saved/)).not.toBeInTheDocument();
   }, 20000);
@@ -314,13 +314,13 @@ describe('a dataset from a table', () => {
     expect(boxes).toHaveLength(22);
     expect(boxes.filter((b) => b.checked)).toHaveLength(20);
     expect(screen.getByText(/The database declares 22 keys/)).toBeInTheDocument();
-    expect(button('Save dataset and 20 relationships')).toBeEnabled();
+    expect(button('Save table and 20 relationships')).toBeEnabled();
     fireEvent.click(boxes[20]);
     fireEvent.click(boxes[21]);
     expect(screen.getByText(/relationships are ticked/)).toHaveTextContent('Untick 2 of them to save.');
     fireEvent.click(boxes[21]);
     expect(screen.getByText(/21 relationships are ticked and one save takes at most 20/)).toBeInTheDocument();
-    expect(button('Save dataset and 21 relationships')).toBeDisabled();
+    expect(button('Save table and 21 relationships')).toBeDisabled();
     expect(screen.getByText(/One save takes at most 20 relationships/)).toBeInTheDocument();
   }, 30000);
 
@@ -341,7 +341,7 @@ describe('a dataset from a table', () => {
     type(/^Name/, 'order_ref');
     await user.click(button('Apply'));
     await gone('Apply');
-    await user.click(button('Save dataset and 1 relationship'));
+    await user.click(button('Save table and 1 relationship'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     const body = api.to('POST elements')[0].body;
     expect(body.fragment.fields[1]).toMatchObject(field('order_ref', 'order_id'));
@@ -391,7 +391,7 @@ describe('a dataset by hand', () => {
   async function addField(user: ReturnType<typeof setup>, name: string) {
     await user.click(button('Add field'));
     type(/^Name/, name);
-    await user.click(button('Add to the dataset'));
+    await user.click(button('Add to the table'));
     await screen.findByRole('button', { name: `Edit ${name}` });
   }
 
@@ -401,10 +401,10 @@ describe('a dataset by hand', () => {
     const { onSaved } = open();
     await byHand(user);
     expect(button('Save')).toBeDisabled();
-    expect(screen.getByText('Give the dataset a name to save it.')).toBeInTheDocument();
+    expect(screen.getByText('Give the table a name to save it.')).toBeInTheDocument();
     type(/^Name/, 'returns');
     type(/^Source/, 'retail.public.returns');
-    expect(screen.getByText('Add at least one field to save the dataset.')).toBeInTheDocument();
+    expect(screen.getByText('Add at least one field to save the table.')).toBeInTheDocument();
     await addField(user, 'id');
     await addField(user, 'reason');
     expect(api.writes()).toEqual([]);
@@ -486,12 +486,12 @@ describe('a dataset by hand', () => {
     await addField(user, 'item');
     await user.click(button('Add relationship'));
     // The new dataset is one end and stays
-    expect(screen.getByRole('combobox', { name: /From dataset/ })).toBeDisabled();
-    await pick(user, /To dataset/, 'items');
+    expect(screen.getByRole('combobox', { name: /From table/ })).toBeDisabled();
+    await pick(user, /To table/, 'items');
     await pick(user, /Column of returns/, 'item');
     await pick(user, /Column of items/, 'sku');
-    await user.click(button('Add to the dataset'));
-    await gone('Add to the dataset');
+    await user.click(button('Add to the table'));
+    await gone('Add to the table');
     expect(within(relationshipsList()).getByText('By hand')).toBeInTheDocument();
     expect(api.writes()).toEqual([]);
 
@@ -504,16 +504,16 @@ describe('a dataset by hand', () => {
     await user.click(button('Remove relationship returns to items'));
     expect(screen.getByText(/No relationships yet/)).toBeInTheDocument();
     await user.click(button('Add relationship'));
-    await pick(user, /To dataset/, 'items');
+    await pick(user, /To table/, 'items');
     await pick(user, /Column of returns/, 'item');
     await pick(user, /Column of items/, 'sku');
-    await user.click(button('Add to the dataset'));
-    await gone('Add to the dataset');
+    await user.click(button('Add to the table'));
+    await gone('Add to the table');
 
     // Renaming the dataset renames that end
     await user.click(button('Show the details and fields'));
     type(/^Name/, 'refunds');
-    await user.click(button('Save dataset and 1 relationship'));
+    await user.click(button('Save table and 1 relationship'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(api.to('POST elements')[0].body.relationships).toEqual([expect.objectContaining({ from: 'refunds', to: 'items', from_columns: ['item'], to_columns: ['sku'] })]);
   }, 30000);
@@ -554,7 +554,7 @@ describe('AI draft', () => {
   it('has no AI button without a provider', async () => {
     const api = serve({ 'POST elements/from-table': fromTable() }, { providers: 0 });
     open({ table: 'public.returns' });
-    await screen.findByRole('button', { name: 'Save dataset and 1 relationship' });
+    await screen.findByRole('button', { name: 'Save table and 1 relationship' });
     await waitFor(() => expect(api.to('GET llm/providers').length).toBeGreaterThan(0));
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole('button', { name: /with AI/ })).not.toBeInTheDocument();
@@ -568,16 +568,16 @@ describe('phone', () => {
     open({ table: 'public.returns' });
     const ai = await waitForEditor();
     expect(ai).toHaveTextContent(/^AI$/);
-    const dialog = screen.getByRole('dialog', { name: 'New dataset' });
+    const dialog = screen.getByRole('dialog', { name: 'New table' });
     expect(dialog.className).toContain('MuiDialog-paperFullScreen');
     for (const name of ['Close', 'Check', 'Edit id', 'Remove id']) {
       expect(getComputedStyle(button(name))[name === 'Check' ? 'minHeight' : 'height']).toBe('44px');
     }
     // Fields are cards, not a table
-    expect(screen.queryByRole('table', { name: 'Fields of the dataset' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Fields of the table' })).not.toBeInTheDocument();
     // The main action comes first under the thumb
     const footer = dialog.querySelector('footer')!;
-    expect(within(footer).getAllByRole('button').map((b) => b.textContent)).toEqual(['Save and accept', 'Check', 'Save dataset and 1 relationship']);
+    expect(within(footer).getAllByRole('button').map((b) => b.textContent)).toEqual(['Save and accept', 'Check', 'Save table and 1 relationship']);
   });
 
   it('shows the start and the picker full screen', async () => {
@@ -585,10 +585,10 @@ describe('phone', () => {
     serve({ 'GET tables/available': () => ok({ schemas: [{ name: 'public', inModel: true }], schema: 'public', items: [{ schema: 'public', table: 'returns', type: 'BASE TABLE', rowCountEstimate: 9 }], total: 1 }) });
     const user = setup();
     open();
-    expect(screen.getByRole('dialog', { name: 'Add dataset' }).className).toContain('MuiDialog-paperFullScreen');
+    expect(screen.getByRole('dialog', { name: 'Add table' }).className).toContain('MuiDialog-paperFullScreen');
     await user.click(button('Continue'));
     expect(await screen.findByText('Table · about 9 rows')).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Add dataset from a table' }).className).toContain('MuiDialog-paperFullScreen');
+    expect(screen.getByRole('dialog', { name: 'Add a table from the database' }).className).toContain('MuiDialog-paperFullScreen');
   });
 });
 
@@ -631,8 +631,8 @@ describe('several connections', () => {
       ['dataset', { sourceKey: 'ops' }],
       ['relationship', { sourceKey: 'ops' }],
     ]);
-    await waitFor(() => expect(button('Save dataset and 1 relationship')).toBeEnabled());
-    await user.click(button('Save dataset and 1 relationship'));
+    await waitFor(() => expect(button('Save table and 1 relationship')).toBeEnabled());
+    await user.click(button('Save table and 1 relationship'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(api.to('POST elements')[0].body.datasetSource).toEqual({ sourceKey: 'ops' });
   }, 20000);
@@ -671,8 +671,8 @@ describe('several connections', () => {
     expect(api.to('POST elements/from-table')[0].body).toEqual({ table: 'public.returns' });
     await user.click(button('Check'));
     await waitFor(() => expect(api.to('POST elements/check')).toHaveLength(2));
-    await waitFor(() => expect(button('Save dataset and 1 relationship')).toBeEnabled());
-    await user.click(button('Save dataset and 1 relationship'));
+    await waitFor(() => expect(button('Save table and 1 relationship')).toBeEnabled());
+    await user.click(button('Save table and 1 relationship'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     for (const call of [...api.to('POST elements/check'), ...api.to('POST elements')]) expect(call.body).not.toHaveProperty('datasetSource');
   }, 20000);
@@ -699,7 +699,7 @@ describe('several connections', () => {
     open({ sources: [sales, ops], table: 'public.returns', tableScope: { sourceKey: 'ops' } });
     await waitForEditor();
     await user.click(button('Add relationship'));
-    await pick(user, /To dataset/, 'items');
+    await pick(user, /To table/, 'items');
     await pick(user, /Column of returns/, 'sku');
     await pick(user, /Column of items/, 'sku');
     await user.click(button('Check'));
@@ -728,7 +728,7 @@ describe('several connections', () => {
     open({ sources: [sales, ops], table: 'public.returns', tableScope: { sourceKey: 'ops' } });
     await waitForEditor();
     await user.click(button('Check'));
-    expect(await screen.findByText(/does not tell which of its connections the dataset returns is on/)).toBeInTheDocument();
+    expect(await screen.findByText(/does not tell which of its connections the table returns is on/)).toBeInTheDocument();
     expect(button('Save and accept')).toBeDisabled();
   }, 20000);
 });

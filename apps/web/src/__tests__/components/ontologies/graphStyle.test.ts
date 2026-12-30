@@ -107,7 +107,7 @@ describe('graphStyle', () => {
     it('lists the entries given, with swatches in the stylesheet colours', () => {
       const model = buildElements(graph, { showFields: false, showMetrics: true });
       const legend = buildGraphLegend(legendEntries(model), lightTheme);
-      expect(legend.map((l) => l.label)).toEqual(['Dataset', 'Metric', 'Join', 'Uses']);
+      expect(legend.map((l) => l.label)).toEqual(['Table', 'Metric', 'Join', 'Uses']);
       const p = lightTheme.palette;
       expect(legend[0].swatch).toMatchObject({ type: 'node', shape: 'round', borderColor: p.primary.main });
       expect(legend[1].swatch).toMatchObject({ type: 'node', shape: 'cut', borderColor: p.secondary.main });

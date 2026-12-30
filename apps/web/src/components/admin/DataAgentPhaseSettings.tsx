@@ -49,14 +49,14 @@ export const DATA_AGENT_PHASES: Array<{
  * effort unless set (`SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS`).
  */
 export const SEMANTIC_MODEL_PHASES: Array<{ key: SemanticModelPhase; label: string; defaultEffort: string; note?: string }> = [
-  { key: 'describe', label: 'Describe', defaultEffort: 'provider setting', note: 'Datasets and fields' },
+  { key: 'describe', label: 'Describe', defaultEffort: 'provider setting', note: 'Tables and fields' },
   { key: 'relationships', label: 'Relationships', defaultEffort: 'provider setting' },
   { key: 'metrics', label: 'Metrics', defaultEffort: 'provider setting' },
   { key: 'verifier', label: 'Verifier', defaultEffort: 'provider setting' },
   { key: 'repair', label: 'Repair', defaultEffort: 'provider setting' },
   { key: 'domains', label: 'Domains', defaultEffort: 'provider setting' },
   { key: 'suggest', label: 'Suggestions', defaultEffort: 'provider setting', note: 'Synonyms and descriptions' },
-  { key: 'queryDraft', label: 'Query draft', defaultEffort: 'provider setting', note: 'Ask AI for a dataset query' },
+  { key: 'queryDraft', label: 'Query draft', defaultEffort: 'provider setting', note: 'Ask AI for the query of a table' },
 ];
 
 type PhaseRow = { key: AgentPhase; label: string; defaultEffort: string; deepResearchOnly?: boolean; note?: string };

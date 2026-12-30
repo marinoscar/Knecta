@@ -25,6 +25,7 @@ import { useConfirm } from '../../../ui';
 import { problemsAt, refusedResult, yamlProblems } from './draftProblems';
 import { readStoredElement, renameInYaml, type StoredElement, type StoredRead } from './storedElement';
 import { runSaveSequence, type SaveOutcome, type SaveStep, type WrittenElements } from './saveSequence';
+import { kindWord } from '../../shell/flowText';
 
 /** How long a reload may take to bring a newer model version. The caller loads it, and does not say when that failed. */
 export const RELOAD_TIMEOUT_MS = 15_000;
@@ -335,7 +336,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
       .catch((err) => {
         if (!live) return;
         // Without the stored element there is no safe base: stay stale, and offer the reload again
-        setError(`The stored ${kind} could not be read, so nothing was loaded. ${err instanceof Error ? err.message : ''}`.trim());
+        setError(`The stored ${kindWord(kind)} could not be read, so nothing was loaded. ${err instanceof Error ? err.message : ''}`.trim());
         setStale(true);
         setRebase(null);
       });
@@ -529,7 +530,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
   };
   const shownYamlProblems = useMemo(() => (result ? yamlProblems(result, name) : []), [result, name]);
   const renamed = renamedElsewhere
-    ? `This ${kind} was renamed from ${renamedElsewhere.from} to ${renamedElsewhere.to} in the meantime. ${
+    ? `This ${kindWord(kind)} was renamed from ${renamedElsewhere.from} to ${renamedElsewhere.to} in the meantime. ${
         fragment.name === renamedElsewhere.to ? 'Your draft uses the new name.' : `Your draft names it ${name}, so saving renames it again.`
       }`
     : null;

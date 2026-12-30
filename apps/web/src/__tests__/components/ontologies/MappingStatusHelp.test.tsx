@@ -11,7 +11,7 @@ import { MappingStatusLabel } from '../../../components/ontologies/business/Conc
 import { BusinessGraph } from '../../../components/ontologies/business/BusinessGraph';
 import { salesNeighbourhood } from '../../fixtures/businessNeighbourhood';
 
-const HELP = 'No dataset is mapped to this concept';
+const HELP = 'No table is mapped to this concept';
 
 describe('MappingStatusLabel help (#508)', () => {
   it('explains a concept with no data yet, on hover and as its description', async () => {

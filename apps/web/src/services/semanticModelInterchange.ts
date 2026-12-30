@@ -271,13 +271,13 @@ export function sourceCheckSentence(s: SourceCheck, several = false): { severity
   if (s.status === 'skipped') {
     const why =
       s.reason === 'no_datasets'
-        ? 'the document has no datasets'
+        ? 'the document has no tables'
         : s.reason === 'discovery_unavailable'
           ? several
             ? 'the connections could not be reached'
             : 'the connection could not be reached'
           : 'the structure is not valid';
-    return { severity: 'info', text: `Dataset sources were not checked: ${why}.` };
+    return { severity: 'info', text: `Table sources were not checked: ${why}.` };
   }
   if (s.status === 'inconclusive') {
     const found = s.checked - s.missing.length;
@@ -286,6 +286,6 @@ export function sourceCheckSentence(s: SourceCheck, several = false): { severity
       text: `Source check inconclusive: ${n(s.unchecked.length, 'source')} could not be looked up${s.missing.length ? `, ${n(s.missing.length, 'source')} not found` : ''}${found > 0 ? `, ${found.toLocaleString('en-US')} found` : ''}.`,
     };
   }
-  if (s.missing.length > 0) return { severity: 'warning', text: `${n(s.missing.length, 'dataset source')} not found on ${where}.` };
-  return { severity: 'success', text: `All ${n(s.checked, 'dataset source')} found on ${where}.` };
+  if (s.missing.length > 0) return { severity: 'warning', text: `${n(s.missing.length, 'table source')} not found on ${where}.` };
+  return { severity: 'success', text: `All ${n(s.checked, 'table source')} found on ${where}.` };
 }

@@ -217,8 +217,8 @@ export function AnswerReviewDialog({ ontologyId, item, onSaved, onRemoved, onClo
 
           <ReviewNamePicker
             id={id('expectedDatasets')}
-            label="Datasets it should have used"
-            noun="dataset"
+            label="Tables it should have used"
+            noun="table"
             value={values.expectedDatasets}
             onChange={(names) => set('expectedDatasets', names)}
             options={datasets.options}
@@ -227,7 +227,7 @@ export function AnswerReviewDialog({ ontologyId, item, onSaved, onRemoved, onClo
             loadError={datasets.error}
             staleNames={datasets.stale}
             error={errors.expectedDatasets}
-            helperText="Type to search the datasets of this ontology."
+            helperText="Type to search the tables of this ontology."
             disabled={disabled}
           />
           <ReviewNamePicker

@@ -48,6 +48,7 @@ const LEVELS: Record<string, Level> = {
     'use',
     `GET
      GET /access
+     GET /data-link
      GET /graph
      GET /graph/overview
      GET /graph/datasets/:name
@@ -168,8 +169,12 @@ const LEVELS: Record<string, Level> = {
   ),
 };
 
-/** Routes with no ontology in the path, or many ontologies: `access-ontologies.pg.integration.spec.ts`. */
-const IN_SERVICE = ['GET /ontologies', 'POST /ontologies'];
+/**
+ * Routes with no ontology in the path, or many ontologies: `access-ontologies.pg.integration.spec.ts`,
+ * and `data-link.pg.integration.spec.ts` for the ontologies of a semantic model (its level on the
+ * model is in `access-semantic-model-routes.pg.integration.spec.ts`).
+ */
+const IN_SERVICE = ['GET /ontologies', 'POST /ontologies', 'GET /semantic-models/:id/ontologies'];
 
 /** Only so that the route gets as far as it can; the access check comes before any of it is read. */
 const QUERY: Record<string, Record<string, string>> = {

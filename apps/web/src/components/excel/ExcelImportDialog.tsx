@@ -356,7 +356,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             {asks && report.severalDatabases?.length ? <ProblemList problems={errorsOf(job!).filter(isSeveral)} total={errorsOf(job!).filter(isSeveral).length} label="Sources over several databases" /> : null}
             {asks && newSubject?.sources}
             {(report.databasesChanged ?? []).map(({ from, to, datasets }) => (
-              <Alert key={`${from}>${to}`} severity="info">{`${plural(datasets, 'dataset')} will read the database ${to} in place of ${from}.`}</Alert>
+              <Alert key={`${from}>${to}`} severity="info">{`${plural(datasets, 'table')} will read the database ${to} in place of ${from}.`}</Alert>
             ))}
             {invalid ? (
               rowErrors.length > 0 || !asks ? (

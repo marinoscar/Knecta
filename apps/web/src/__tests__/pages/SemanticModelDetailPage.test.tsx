@@ -233,7 +233,7 @@ describe('SemanticModelDetailPage', () => {
       renderPage();
       expect(await screen.findByRole('heading', { name: 'Deleting this semantic model' })).toBeInTheDocument();
       expect(screen.getByRole('heading', { level: 1, name: 'Upstream operations' })).toBeInTheDocument();
-      expect(screen.getByText('120 datasets · 1,842 fields')).toBeInTheDocument();
+      expect(screen.getByText('120 tables · 1,842 fields')).toBeInTheDocument();
       expect(screen.getByText('Deleting')).toBeInTheDocument();
       expect(screen.getByText(/^Started by María López at /)).toBeInTheDocument();
       expect(screen.queryByRole('tab')).not.toBeInTheDocument();
@@ -541,7 +541,7 @@ describe('SemanticModelDetailPage', () => {
       renderPage();
       const tabs = await screen.findAllByRole('tab');
       const names = tabs.map((t) => (t.textContent ?? '').replace(/\d+$/, ''));
-      expect(names.indexOf('Domains')).toBe(names.indexOf('Datasets') + 1);
+      expect(names.indexOf('Domains')).toBe(names.indexOf('Tables') + 1);
       expect(names.indexOf('Relationships')).toBe(names.indexOf('Domains') + 1);
       const domains = screen.getByRole('tab', { name: /domains/i });
       expect(domains).toHaveAttribute('href', '/semantic-models/model-1/domains');
@@ -590,10 +590,10 @@ describe('SemanticModelDetailPage', () => {
       serveModel({});
       mockParams = { id: 'model-1', tab: 'datasets' };
       renderPage();
-      expect(await screen.findByRole('tab', { name: /datasets/i })).toHaveAttribute('aria-selected', 'true');
-      expect(await screen.findByRole('searchbox', { name: 'Search datasets and fields' })).toBeInTheDocument();
+      expect(await screen.findByRole('tab', { name: /tables/i })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('searchbox', { name: 'Search tables and fields' })).toBeInTheDocument();
       // The table the last run could not build is listed, failed
-      const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+      const list = await screen.findByRole('list', { name: 'Tables of the model' });
       expect(within(list).getByRole('button', { name: /returns/ })).toHaveTextContent('Failed');
     });
 
@@ -722,8 +722,8 @@ describe('SemanticModelDetailPage', () => {
       expect(dialog).toHaveTextContent('1 schema problem');
       expect(dialog).toHaveTextContent('/semantic_model/0/metrics/0/name');
       expect(within(dialog).getByRole('link', { name: 'Go to metric revenue' })).toHaveAttribute('href', '/semantic-models/model-1/metrics?element=revenue');
-      expect(within(dialog).getByTestId('source-check')).toHaveTextContent('1 dataset source not found on the connection.');
-      expect(within(dialog).getByRole('link', { name: 'Go to dataset notes' })).toBeInTheDocument();
+      expect(within(dialog).getByTestId('source-check')).toHaveTextContent('1 table source not found on the connection.');
+      expect(within(dialog).getByRole('link', { name: 'Go to table notes' })).toBeInTheDocument();
       expect(dialog).toHaveTextContent('its Ossie result was saved');
     });
 

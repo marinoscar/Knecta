@@ -16,7 +16,6 @@ import { DataAgentAgentService } from './agent/agent.service';
 import { AnswerFeedbackService } from './feedback/answer-feedback.service';
 import { AnswerReviewService } from './feedback/answer-review.service';
 import { AnswerReviewController } from './feedback/answer-review.controller';
-import { ResearchRunRegistry } from './agent/research/run-registry';
 import { DiagnosticsService } from './diagnostics/diagnostics.service';
 import { DiagnosticsExportService } from './diagnostics/diagnostics-export.service';
 import { DiagnosticsController } from './diagnostics/diagnostics.controller';
@@ -79,7 +78,6 @@ import {
     DataGapsController,
     AnswersController,
   ],
-  // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
   // DiagnosticsService (DIAG.2, #516): builds diagnostic bundles; its callers check access
   // DiagnosticsExportService (DIAG.3, #517): the owner's downloads (switch, ownership, audit)
   // TraceRetentionService and its daily task (DIAG.5, #519): delete message traces after the retention period
@@ -99,7 +97,6 @@ import {
     DataAgentAgentService,
     AnswerFeedbackService,
     AnswerReviewService,
-    ResearchRunRegistry,
     DiagnosticsService,
     DiagnosticsExportService,
     TraceRetentionService,

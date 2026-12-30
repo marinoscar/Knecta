@@ -277,7 +277,7 @@ describe('what is used', () => {
 
   it.each([
     ['&kind=relationship', elements([]), 'No answer of this period used a join.'],
-    ['&kind=dataset&used=no', elements([], { usedInModel: 12 }), 'Every dataset was used in this period.'],
+    ['&kind=dataset&used=no', elements([], { usedInModel: 12 }), 'Every table was used in this period.'],
     ['&kind=concept&used=no', elements([], { modelTotal: null, usedInModel: null }), 'The business ontology could not be read, so it is not known which concepts were never used.'],
   ])('says why the list is empty (%s)', async (search, answer, text) => {
     vi.mocked(listUsageElements).mockResolvedValue(answer);
@@ -345,7 +345,7 @@ it('downloads the period and says when the file is cut', async () => {
 it('gives every code its sentence, and an unknown one its own words', () => {
   expect(patternStatusText('partial')).toBe('Only part of what this answer computed is described.');
   expect(gapText('grain_untyped')).toBe('The time step (day, month, year) could not be read');
-  expect(gapText('repeated_dataset')).toBe('It reads the same dataset more than once');
+  expect(gapText('repeated_dataset')).toBe('It reads the same table more than once');
   expect(gapText('brand_new_code')).toBe('Brand new code');
   expect(roleText('group_by')).toBe('Used to group results');
   expect(suggestionReasonText('asked_often')).toBe('Asked often');

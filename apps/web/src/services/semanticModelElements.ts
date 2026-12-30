@@ -266,7 +266,7 @@ export function sourceErrorMessage(err: unknown): string | null {
         ? 'This connection has not passed a test, so its tables cannot be read. Test it on the Connections page, then try again.'
         : 'Knecta cannot list the tables of this type of connection yet. Choose another connection.';
     case 'SOURCE_REQUIRED':
-      return `The model does not tell which of its connections ${details.dataset ? `the dataset ${details.dataset}` : 'this dataset'} is on. Close this and add the dataset again, starting with its connection.`;
+      return `The model does not tell which of its connections ${details.dataset ? `the table ${details.dataset}` : 'this table'} is on. Close this and add the table again, starting with its connection.`;
     default:
       return null;
   }
@@ -293,8 +293,8 @@ export function writeErrorMessage(err: unknown): string {
   }
   if (err instanceof ApiError && err.status === 409 && err.code === 'METRIC_DOES_NOT_RUN') {
     const keys = (err.details as { keys?: string[] } | undefined)?.keys ?? [];
-    if (keys.length > 1) return `The formulas of ${keys.join(', ')} do not run on the data source, so they cannot be used. Check them again, or regenerate their datasets.`;
-    return `The formula of ${keys[0] ?? 'this metric'} does not run on the data source, so it cannot be used. Check it again, or regenerate its dataset.`;
+    if (keys.length > 1) return `The formulas of ${keys.join(', ')} do not run on the data source, so they cannot be used. Check them again, or regenerate their tables.`;
+    return `The formula of ${keys[0] ?? 'this metric'} does not run on the data source, so it cannot be used. Check it again, or regenerate its table.`;
   }
   if (err instanceof ApiError && err.code === 'RELATIONSHIP_NOT_PROVEN') {
     const keys = (err.details as { keys?: string[] } | undefined)?.keys ?? [];
@@ -302,7 +302,7 @@ export function writeErrorMessage(err: unknown): string {
     return `The data does not support ${keys[0] ?? 'this relationship'}, so it cannot be accepted. Change its columns and check it again.`;
   }
   if (err instanceof ApiError && err.code === 'ELEMENT_EXISTS') {
-    return 'The model already has an element with this name, or a dataset of this table. Choose another name or table.';
+    return 'The model already has an element with this name, or a table for this table of the database. Choose another name or table.';
   }
   if (err instanceof ApiError && err.code === 'FIELDS_REMOVED') {
     const fields = (err.details as { fields?: string[] } | undefined)?.fields ?? [];

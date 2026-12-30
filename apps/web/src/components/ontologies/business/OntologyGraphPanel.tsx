@@ -144,6 +144,8 @@ export interface OntologyGraphPanelProps {
   onStartFromExcel?: () => void;
   /** Told after a write here that can change the concepts or their links. */
   onConceptsChanged?: () => void;
+  /** Size of the data graph, shown in the Physical view (#1508). */
+  graphCounts?: { nodes: number; relationships: number };
   /** Shown first in the full-screen toolbar. */
   ontologyName?: string;
   /** Told the overview of the dataset graph when a view has loaded it. */
@@ -182,6 +184,7 @@ function GraphPanelBody({
   semanticModelId,
   onStartFromExcel,
   onConceptsChanged,
+  graphCounts,
   onDatasetOverview,
   onNoticeHeightChange,
 }: Omit<OntologyGraphPanelProps, 'ontologyName' | 'onFullscreenChange'>) {
@@ -640,6 +643,7 @@ function GraphPanelBody({
           showMetrics={showMetrics}
           onShowMetricsChange={setShowMetrics}
           toolbarProps={{ view, onViewChange: handleViewChange, views: VIEWS }}
+          graphCounts={graphCounts}
         />
       </Suspense>
     );
@@ -706,8 +710,8 @@ function GraphPanelBody({
             title="No business model yet"
             body={
               canWrite
-                ? 'Create a draft from the semantic model: one concept per dataset, its fields as attributes and its joins as relationships. You can then rename and describe them.'
-                : 'Nobody has described the business concepts of this ontology yet. The datasets are in the Physical view.'
+                ? 'Create a draft from the semantic model: one concept per table, its fields as attributes and its joins as relationships. You can then rename and describe them.'
+                : 'Nobody has described the business concepts of this ontology yet. The tables are in the Physical view.'
             }
             action={{
               key: 'seed',

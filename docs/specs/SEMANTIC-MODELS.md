@@ -1151,6 +1151,18 @@ GET /api/semantic-models/:id/runs
 
 ---
 
+### Ontologies on a model (OSL.1)
+
+```http
+GET /api/semantic-models/:id/ontologies
+```
+
+**Permission:** `semantic_models:read`, level `use` on the model (no access is the 404 of an unknown id).
+
+**Response (200):** `{ items: [{ id, name, status, graph, canEdit, dataAgentEnabled, concepts: { total, withData } }], hidden, tables: [{ dataset, concepts: [{ ontologyId, name, displayName }] }] }`. `items` are the ontologies on the model that you can reach and `hidden` counts the others; `tables` has every dataset of the stored model. Without `ontologies:read`, `items` and `tables` are empty. The route is served by the ontologies code: [`ONTOLOGY.md`](ONTOLOGY.md#5b-data-link-and-the-ontologies-of-a-model-osl1) and [`docs/API.md`](../API.md), "GET /semantic-models/:id/ontologies".
+
+---
+
 ### Ossie 0.3 export (SMQ.17)
 
 Issue [#325](https://github.com/marinoscar/knecta/issues/325), epic #308. Knecta stores Ossie **0.1.1**. Ossie `main` is **0.3.0.dev0**: unreleased, declared mutable upstream, and it rejects the 0.1.1 shape. Storage does not move; Knecta **exports** the 0.3 shape and [**imports**](#ossie-03-import) it, both through pure adapters, so the day a 0.3 release is tagged the migration is a known quantity.

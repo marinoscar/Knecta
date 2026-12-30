@@ -113,7 +113,7 @@ describe('RunReportTab (SMQ.14)', () => {
 
     const tiles = within(screen.getByRole('list', { name: 'Run summary' })).getAllByRole('listitem');
     expect(tiles.map((t) => t.textContent)).toEqual([
-      'Datasets12 of 131 table failed',
+      'Tables12 of 131 table failed',
       'Relationships14 kept13 proven, 1 not proven, 3 rejected',
       'Metrics5 kept5 rejected by checks',
       'Ossie schemaValidVersion 0.1.1, 0 errors, 2 warnings',
@@ -138,7 +138,7 @@ describe('RunReportTab (SMQ.14)', () => {
     const steps = within(screen.getByRole('region', { name: 'Steps of the run' })).getAllByRole('listitem');
     expect(steps.map((s) => s.textContent)).toEqual([
       'Profile the tables12 of 13',
-      'Describe datasets and fieldsDone',
+      'Describe tables and fieldsDone',
       'Find and prove relationshipsDone',
       'Propose and check metricsDone',
       'Assemble the modelDone',
@@ -268,7 +268,7 @@ describe('RunReportTab (SMQ.14)', () => {
     serve([run()]);
     renderTab();
     await screen.findByText('Finished with warnings');
-    expect(screen.queryByRole('region', { name: /Retried failed tables|Regenerated datasets|Added new tables/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Retried failed tables|Regenerated tables|Added new tables/ })).not.toBeInTheDocument();
   });
 
   it('opens the traces of the run', async () => {
@@ -432,7 +432,7 @@ describe('RunReportTab domains section (SMQ.21)', () => {
     expect(text).toContain('Suggested5');
     expect(text).toContain('From the database schema3');
     expect(text).toContain('Suggested by AI2');
-    expect(text).toContain('Datasets left unassigned1');
+    expect(text).toContain('Tables left unassigned1');
     expect(within(section).getByRole('link', { name: 'Open domains' })).toHaveAttribute('href', '/semantic-models/model-1/domains');
     expect(screen.queryByText(/could not suggest domains/)).not.toBeInTheDocument();
   });

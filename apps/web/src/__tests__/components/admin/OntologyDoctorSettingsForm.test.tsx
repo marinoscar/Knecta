@@ -152,7 +152,7 @@ describe('OntologyDoctorSettingsForm', () => {
     await user.click(day());
     await user.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Saturday' }));
     change(field(DOCTOR_LIMITS.find((l) => l.key === 'orphanWarnPercent')!), '2.5');
-    change(screen.getByRole('spinbutton', { name: 'Most datasets from a query checked' }), '75');
+    change(screen.getByRole('spinbutton', { name: 'Most tables from a query checked' }), '75');
     await user.click(save());
     expect(onSave).toHaveBeenCalledExactlyOnceWith({
       enabled: false,
@@ -175,14 +175,14 @@ describe('OntologyDoctorSettingsForm', () => {
   it('has the limit of datasets from a query with the quick check-up limits, and says what happens to the rest', () => {
     setup({ ...DOCTOR_DEFAULTS, quick: { timeoutSeconds: 120, maxQueryDatasets: 12 } });
     const section = screen.getByRole('region', { name: 'Limits and history' });
-    const input = within(section).getByRole('spinbutton', { name: 'Most datasets from a query checked' });
+    const input = within(section).getByRole('spinbutton', { name: 'Most tables from a query checked' });
     expect(input).toHaveValue(12);
     expect(input).toHaveAccessibleDescription('In one check-up; the rest is reported as not checked (1 to 500)');
   });
 
   it('shows the default for datasets from a query when the stored block has no such key', () => {
     setup({ ...DOCTOR_DEFAULTS, quick: { timeoutSeconds: 300 } } as unknown as OntologyDoctorSystemSettings);
-    expect(screen.getByRole('spinbutton', { name: 'Most datasets from a query checked' })).toHaveValue(50);
+    expect(screen.getByRole('spinbutton', { name: 'Most tables from a query checked' })).toHaveValue(50);
     expect(save()).toBeDisabled();
   });
 

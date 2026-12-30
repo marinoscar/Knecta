@@ -23,11 +23,11 @@ export const MERGE_OUTCOMES: { key: Outcome; count: keyof RegenerationReport['me
   { key: 'keptRejected', count: 'keptRejected', label: 'Kept rejected', help: 'Elements you rejected stay out of the model.' },
   { key: 'noLongerGenerated', count: 'noLongerGenerated', label: 'No longer generated', help: 'Kept, but the run did not produce them again.', attention: true },
   { key: 'columnMissing', count: 'columnMissing', label: 'Column missing', help: 'Fields whose column is gone from the table. Kept and flagged, never deleted.', attention: true },
-  { key: 'notRegenerated', count: 'notRegenerated', label: 'Not regenerated', help: 'Datasets in scope whose table failed again; left as they were.', attention: true },
+  { key: 'notRegenerated', count: 'notRegenerated', label: 'Not regenerated', help: 'Tables in scope whose table of the database failed again; left as they were.', attention: true },
 ];
 
 const SCOPE_WORDS: Record<RegenerationReport['scope'], string> = {
-  datasets: 'Regenerated datasets',
+  datasets: 'Regenerated tables',
   failed_tables: 'Retried failed tables',
   new_tables: 'Added new tables',
   context_change: 'Updated what the changed context affects',

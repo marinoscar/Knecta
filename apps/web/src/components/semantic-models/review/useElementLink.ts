@@ -8,6 +8,7 @@
 import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { listElements, type ModelElement } from '../../../services/semanticModelElements';
+import { kindWord } from '../../shell/flowText';
 
 export interface ElementLinkOptions {
   modelId: string;
@@ -32,9 +33,9 @@ export function useElementLink({ modelId, kind, onFound, onMissing }: ElementLin
         if (!live) return;
         const found = page.items.find((e) => e.key === key);
         if (found) handlers.current.onFound(found);
-        else handlers.current.onMissing(`The ${kind} ${name} is not in this model any more`);
+        else handlers.current.onMissing(`The ${kindWord(kind)} ${name} is not in this model any more`);
       })
-      .catch(() => live && handlers.current.onMissing(`The ${kind} ${name} could not be opened`))
+      .catch(() => live && handlers.current.onMissing(`The ${kindWord(kind)} ${name} could not be opened`))
       .finally(() => {
         if (!live) return;
         setParams(

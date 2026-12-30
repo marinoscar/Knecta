@@ -25,7 +25,7 @@ interface Row {
   reason: string;
 }
 
-const KIND_WORD: Record<string, string> = { dataset: 'Dataset', field: 'Field', relationship: 'Relationship', metric: 'Metric' };
+const KIND_WORD: Record<string, string> = { dataset: 'Table', field: 'Field', relationship: 'Relationship', metric: 'Metric' };
 
 function elementName(e: ModelElement): string {
   if (e.kind === 'relationship' && e.summary.from && e.summary.to) {

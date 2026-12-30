@@ -127,7 +127,7 @@ describe('ProposalNotice and compare', () => {
     const dialog = await screen.findByRole('dialog');
     await user.click(await within(dialog).findByRole('button', { name: 'Apply new version' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'The formula of paid_orders does not run on the data source, so it cannot be used. Check it again, or regenerate its dataset.',
+      'The formula of paid_orders does not run on the data source, so it cannot be used. Check it again, or regenerate its table.',
     );
     expect(onResolved).not.toHaveBeenCalled();
   });
