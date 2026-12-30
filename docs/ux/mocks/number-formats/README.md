@@ -1,6 +1,6 @@
 # Number format editor design mocks
 
-Design mocks for issue [#1489](https://github.com/marinoscar/knecta/issues/1489) (epic [#1484](https://github.com/marinoscar/knecta/issues/1484)): a **Number format** section in the field and metric editors. They are step 0 of the issue: nothing is built until the owner approves them. These are mocks, not product screenshots. The blue border around the section only marks what is new. All names and figures are invented sample data.
+Design mocks for issue [#1489](https://github.com/marinoscar/knecta/issues/1489) (epic [#1484](https://github.com/marinoscar/knecta/issues/1484)): a **Number format** section in the field and metric editors. They are step 0 of the issue; the owner approved them on 2026-12-30. These are mocks, not product screenshots. The blue border around the section only marks what is new. All names and figures are invented sample data.
 
 | Mock | Shows |
 |---|---|
@@ -19,10 +19,6 @@ Design mocks for issue [#1489](https://github.com/marinoscar/knecta/issues/1489)
 - **Currency** is optional and reads "No currency" when empty. A currency changes the example to the symbol.
 - The examples use fixed sample numbers, not values from the data.
 - On a phone the inputs stack in one column; the radio rows and buttons are at least 44 px high.
-
-## Open for the owner
-
-- Are the label **Kind**, the radio buttons and the position of the section right?
 
 ## Not mocked
 
