@@ -93,6 +93,7 @@ export function createPersistNode(prisma: PrismaService) {
             relationshipCount: stats.relationshipCount,
             metricCount: stats.metricCount,
             createdByUserId: state.userId,
+            ownerUserId: state.userId,
             ...(generationContext
               ? {
                   generationContext,

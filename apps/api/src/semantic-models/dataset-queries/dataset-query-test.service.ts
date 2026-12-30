@@ -4,10 +4,10 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { supportsDiscovery } from '../../connections/drivers';
 import type { QueryColumn, QueryResult, WarehouseSession } from '../../connections/drivers/driver.interface';
@@ -295,7 +295,7 @@ export class DatasetQueryTestService {
     }
 
     const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, status: true, model: true } });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     const modelSources: RunSource[] = scope ? [] : await this.sources.sourcesOf(model.id);
     const chosen = scope ?? (body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null);

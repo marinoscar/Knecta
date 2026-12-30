@@ -58,6 +58,7 @@ describe('ModelFromFileService', () => {
     const result = await t.service.create({ name: 'Tienda', document: shop(), ...at('db') }, 'user-1');
     expect(result.semanticModel).toEqual({ id: 'model-1', name: 'Tienda', modelVersion: 1 });
     const { data } = t.create.mock.calls[0][0];
+    expect(data).toMatchObject({ createdByUserId: 'user-1', ownerUserId: 'user-1' });
     expect(data).toMatchObject({ name: 'Tienda', description: 'Shop', status: 'ready', connectionId: A, databaseName: 'db', specValid: true, tableCount: 3, createdByUserId: 'user-1' });
     expect(data.sources.create).toEqual([{ connection: { connect: { id: A } }, databaseName: 'db', key: 'ventas', position: 0 }]);
     expect(data.model).toEqual(shop());

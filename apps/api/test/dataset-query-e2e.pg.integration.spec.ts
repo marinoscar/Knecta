@@ -672,8 +672,10 @@ describeIf('Datasets from a query, from the query to an answer and a Doctor find
       data: { name: `e2e-dataset-query-${randomUUID()}`, rolePermissions: { create: permissions.map((p) => ({ permissionId: p.id })) } },
     });
     roleId = role.id;
+    // As in the product: only an administrator does this, and is owner of everything
+    const administrator = await prisma.role.upsert({ where: { name: 'admin' }, update: {}, create: { name: 'admin' } });
     const user = await prisma.user.create({
-      data: { email: `dataset-query-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: { roleId } } },
+      data: { email: `dataset-query-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: [{ roleId }, { roleId: administrator.id }] } },
     });
     userId = user.id;
     token = app.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: [role.name] });

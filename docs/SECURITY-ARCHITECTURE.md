@@ -587,7 +587,8 @@ erDiagram
 | `storage:write` | Upload, update metadata | ✅ | ✅ | ❌ |
 | `storage:delete_any` | Delete any object | ✅ | ❌ | ❌ |
 | `connections:read`, `semantic_models:read`, `ontologies:read`, `data_agent:read`, `data_imports:read`, `llm_providers:read` | View these resources | ✅ | ✅ | ✅ |
-| `connections:write/delete/test`, `semantic_models:write/delete/generate`, `ontologies:write/delete`, `data_agent:write/delete`, `data_imports:write/delete` | Change these resources | ✅ | ✅ | ❌ |
+| `connections:write/delete/test`, `semantic_models:write/delete/generate`, `ontologies:write/delete`, `data_imports:write/delete` | Change these resources | ✅ | ✅ | ❌ |
+| `data_agent:write/delete` | Ask questions; delete own chats (with access to the ontology) | ✅ | ✅ | ✅ |
 | `llm_providers:write/delete` | Manage LLM providers | ✅ | ❌ | ❌ |
 | `oauth_clients:read/write` | OAuth clients for AI apps (MCP) | ✅ | ❌ | ❌ |
 | `benchmarks:read/run` | View and run benchmarks | ✅ | ❌ | ❌ |
@@ -597,7 +598,7 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 **Role Descriptions:**
 - **Admin**: Full system access - manage users, roles, and all settings
 - **Contributor**: Standard user capabilities - own settings and the data features (connections, semantic models, ontologies, Data Agent, imports); default role for new users
-- **Viewer**: Read-only access to the data features - manage own settings
+- **Viewer**: Reads the data features, asks questions on the ontologies shared with them and manages own chats and settings; changes no shared item
 
 **Default Role Assignment:**
 - New users are assigned the `contributor` role automatically
@@ -607,6 +608,15 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 ### Shared resources
 
 Data imports are system-level by design, like connections and semantic models: the `data_imports` permissions decide what a user may do, and every holder of a permission sees and can act on every import and import run, whoever created it. `created_by_user_id` records the creator; it does not restrict access. Storage objects are different: they belong to their uploader ([File Storage Security](#7-file-storage-security)).
+
+### Access per item (epic #1372, partly in force)
+
+The design of access to single connections, semantic models and ontologies is in [ACCESS-CONTROL](specs/ACCESS-CONTROL.md): the role permission and a grant (or ownership, or the role Admin) are both needed; no access answers 404 like an unknown id; access is given to a person, a group or everyone. It is not row-level security.
+
+- **In force:** the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)) every route under `/api/ontologies` (reads `use`, writes `edit`, deletion and sharing `owner`; [rules](specs/ACCESS-CONTROL.md#8-ontologies)), and every way to ask: the Data Agent and MCP need `use` on the ontology, and home and work in progress show only what the person reaches ([rules](specs/ACCESS-CONTROL.md#9-data-agent)). One service decides (`AccessService`), with no cache between requests. A route declares what it needs in `@Auth({ access })`, and `AccessGuard` checks it after the permissions and the feature switches.
+- **Not in force:** connections, the catalog, data imports and semantic models. **Permissions alone decide there**, as the section above says. A person who lost access to an ontology can still make a public link to an old chat, until ACC.8. There is no row-level security. The areas still open are listed in `apps/api/test/architecture/access-control.spec.ts`.
+- **Work without a person** (scheduled and triggered check-ups, retention, projections) passes no access check.
+- **Changing access** needs level `owner`, the write permission and a web session (never a personal access token or MCP). Each change is audited with ids and levels only; the right to share is read again under a lock on the item.
 
 ### Guard Execution Flow
 

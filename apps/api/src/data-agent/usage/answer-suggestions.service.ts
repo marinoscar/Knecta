@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { errorKind } from '../../common/utils/error-kind';
 import { totalPagesOf } from '../../common/utils/paging';
@@ -161,7 +162,7 @@ export class AnswerSuggestionsService {
   /** 404 for an unknown ontology. */
   private async requireOntology(ontologyId: string): Promise<{ status: string }> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     return ontology;
   }
 

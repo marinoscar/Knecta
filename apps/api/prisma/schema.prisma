@@ -96,6 +96,15 @@ model User {
   dismissedQuerySuggestions   DataAgentQuerySuggestionDismissal[] @relation("UserQuerySuggestionDismissals")
   changeVersions              ChangeVersion[]               @relation("UserChangeVersions")
   pinnedChangeVersions        ChangeVersion[]               @relation("UserPinnedChangeVersions")
+  // Access control (#1375)
+  ownedDataConnections        DataConnection[]              @relation("OwnedDataConnections")
+  ownedSemanticModels         SemanticModel[]               @relation("OwnedSemanticModels")
+  ownedOntologies             Ontology[]                    @relation("OwnedOntologies")
+  createdUserGroups           UserGroup[]                   @relation("UserGroupsCreated")
+  groupMemberships            UserGroupMember[]             @relation("UserGroupMemberships")
+  groupMembersAdded           UserGroupMember[]             @relation("UserGroupMembersAdded")
+  accessGrants                AccessGrant[]                 @relation("UserAccessGrants")
+  accessGrantsCreated         AccessGrant[]                 @relation("UserAccessGrantsCreated")
 
   @@map("users")
 }
@@ -630,6 +639,8 @@ model DataConnection {
   useSsl              Boolean      @default(false) @map("use_ssl")
   options             Json?
   createdByUserId     String?      @map("created_by_user_id") @db.Uuid
+  /// Who manages the connection (#1375); null: only administrators
+  ownerUserId         String?      @map("owner_user_id") @db.Uuid
   lastTestedAt        DateTime?    @map("last_tested_at") @db.Timestamptz
   lastTestResult      Boolean?     @map("last_test_result")
   lastTestMessage     String?      @map("last_test_message")
@@ -644,8 +655,11 @@ model DataConnection {
   dataImports       DataImport[]       @relation("ImportConnection")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallConnection")
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataConnection")
+  owner             User?              @relation("OwnedDataConnections", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  grants            AccessGrant[]
 
   @@index([createdByUserId])
+  @@index([ownerUserId])
   @@index([dbType])
   @@map("data_connections")
 }
@@ -683,6 +697,8 @@ model SemanticModel {
   generationContextUpdatedById String?   @map("generation_context_updated_by_id") @db.Uuid
   generationContextUpdatedAt   DateTime? @map("generation_context_updated_at") @db.Timestamptz
   createdByUserId   String?             @map("created_by_user_id") @db.Uuid
+  /// Who manages the model (#1375); null: only administrators
+  ownerUserId       String?             @map("owner_user_id") @db.Uuid
   createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -705,8 +721,11 @@ model SemanticModel {
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataSemanticModel")
   changeVersions ChangeVersion[] @relation("SemanticModelChangeVersions")
   changeBlobs    ChangeBlob[]    @relation("SemanticModelChangeBlobs")
+  owner          User?           @relation("OwnedSemanticModels", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  grants         AccessGrant[]
 
   @@index([createdByUserId])
+  @@index([ownerUserId])
   @@index([connectionId])
   @@index([status])
   @@index([generationContextCreatedById])
@@ -1009,6 +1028,8 @@ model Ontology {
   // Null = business only (BF.1): concepts without data, no graph and no build
   semanticModelId   String?        @map("semantic_model_id") @db.Uuid
   createdByUserId   String?        @map("created_by_user_id") @db.Uuid
+  /// Who manages the ontology (#1375); null: only administrators
+  ownerUserId       String?        @map("owner_user_id") @db.Uuid
   status            OntologyStatus @default(creating)
   nodeCount         Int            @default(0) @map("node_count")
   relationshipCount Int            @default(0) @map("relationship_count")
@@ -1055,8 +1076,11 @@ model Ontology {
   deletion               OntologyDeletion?               @relation("OntologyDeletion")
   valueRefresh           OntologyValueRefresh?           @relation("OntologyValueRefresh")
   changeVersions         ChangeVersion[]                 @relation("OntologyChangeVersions")
+  owner                  User?                           @relation("OwnedOntologies", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  grants                 AccessGrant[]
 
   @@index([createdByUserId])
+  @@index([ownerUserId])
   @@index([semanticModelId])
   @@index([status])
   @@map("ontologies")
@@ -2531,4 +2555,83 @@ model ChangeBlob {
 
   @@unique([semanticModelId, sha256])
   @@map("change_blobs")
+}
+
+// =============================================================================
+// Access control (epic #1372, docs/specs/ACCESS-CONTROL.md)
+// =============================================================================
+
+enum AccessSubject {
+  everyone
+  user
+  group
+}
+
+enum AccessGrantLevel {
+  use
+  edit
+}
+
+/// A named set of users. The name is unique without case, by an index on
+/// lower(name) added by hand in the migration.
+model UserGroup {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @db.VarChar(80)
+  description     String?  @db.VarChar(300)
+  createdByUserId String?  @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  createdByUser User?             @relation("UserGroupsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  members       UserGroupMember[]
+  grants        AccessGrant[]
+
+  @@map("user_groups")
+}
+
+model UserGroupMember {
+  groupId       String   @map("group_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  addedByUserId String?  @map("added_by_user_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  group       UserGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user        User      @relation("UserGroupMemberships", fields: [userId], references: [id], onDelete: Cascade)
+  addedByUser User?     @relation("UserGroupMembersAdded", fields: [addedByUserId], references: [id], onDelete: SetNull)
+
+  @@id([groupId, userId])
+  @@index([userId])
+  @@map("user_group_members")
+}
+
+/// One level on one item for one subject. Exactly one of the item columns is
+/// set; userId only for `user`, groupId only for `group`; a connection only has
+/// `use`; one grant per item and subject. All of these are checks and partial
+/// unique indexes added by hand in the migration.
+model AccessGrant {
+  id              String           @id @default(uuid()) @db.Uuid
+  subject         AccessSubject
+  userId          String?          @map("user_id") @db.Uuid
+  groupId         String?          @map("group_id") @db.Uuid
+  connectionId    String?          @map("connection_id") @db.Uuid
+  semanticModelId String?          @map("semantic_model_id") @db.Uuid
+  ontologyId      String?          @map("ontology_id") @db.Uuid
+  level           AccessGrantLevel
+  createdByUserId String?          @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  user          User?           @relation("UserAccessGrants", fields: [userId], references: [id], onDelete: Cascade)
+  group         UserGroup?      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  connection    DataConnection? @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  semanticModel SemanticModel?  @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  ontology      Ontology?       @relation(fields: [ontologyId], references: [id], onDelete: Cascade)
+  createdByUser User?           @relation("UserAccessGrantsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([groupId])
+  @@index([connectionId])
+  @@index([semanticModelId])
+  @@index([ontologyId])
+  @@map("access_grants")
 }

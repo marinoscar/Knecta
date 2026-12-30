@@ -376,6 +376,31 @@ describe('BenchmarksService advance loop', () => {
     expect(executor.calls).toHaveLength(TOTAL);
   });
 
+  it.each([
+    ['demoted', { isActive: true, userRoles: [{ role: { name: 'contributor' } }] }],
+    ['deactivated', { isActive: false, userRoles: [{ role: { name: 'admin' } }] }],
+    ['deleted', null],
+  ])('ends failed when the person who started it is %s during the run (ACC.7, #1381)', async (_case, after) => {
+    const prisma = new FakePrisma();
+    const executor = new FakeExecutor(prisma, (n) => ({
+      after: () => {
+        if (n === 2) prisma.user = { findUnique: async ({ where }) => after && { id: where.id, ...after } };
+      },
+    }));
+    const service = makeService(prisma, executor);
+    const b = await service.start(input(), USER);
+    await service.waitForIdle(b.id);
+
+    expect(prisma.benchmark.rows[0].status).toBe('failed');
+    expect(prisma.benchmark.rows[0].errorMessage).toBe('The person who started this benchmark is no longer an active administrator');
+    // The two that ran keep their result; no trial starts after that
+    expect(executor.calls).toHaveLength(2);
+    expect(trials(prisma).slice(0, 2).map((t) => t.status)).toEqual(['completed', 'completed']);
+    const rest = trials(prisma).slice(2);
+    expect(rest).toHaveLength(TOTAL - 2);
+    expect(rest.every((t) => t.status === 'skipped' && t.verdict === 'skipped' && t.failureReason === 'starter_not_administrator')).toBe(true);
+  });
+
   it('cancel mid-run: cancelled, the running trial stopped, pending ones skipped, audited', async () => {
     const prisma = new FakePrisma();
     const gate = deferred();

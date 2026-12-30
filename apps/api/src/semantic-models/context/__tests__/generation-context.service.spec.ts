@@ -327,6 +327,8 @@ describe('the wizard stores the run instructions as the model context', () => {
       data: [{ kind: 'text', title: '', text: `  ${SECRET_TEXT} `, semanticModelId: 'model-1', position: 0, addedById: USER }],
     });
     expect(create.mock.calls[0][0].data).toMatchObject({
+      createdByUserId: USER,
+      ownerUserId: USER,
       generationContext: `  ${SECRET_TEXT} `,
       generationContextCreatedById: USER,
       generationContextUpdatedById: USER,

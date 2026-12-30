@@ -1,3 +1,4 @@
+import { AccessGuard } from '../../../access/access.guard';
 import { HttpException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { ZodValidationException } from 'nestjs-zod';
@@ -18,8 +19,8 @@ describe('AnswerSuggestionsController', () => {
     const write = (WRITES as readonly string[]).includes(route);
     expect(Reflect.getMetadata(PERMISSIONS_KEY, handler)).toEqual([PERMISSIONS.DATA_AGENT_DIAGNOSTICS, ...(write ? [PERMISSIONS.ONTOLOGIES_WRITE] : [])]);
     const guards = Reflect.getMetadata(GUARDS_METADATA, handler);
-    expect(guards.slice(-2)).toEqual([DiagnosticsEnabledGuard, UsageEnabledGuard]);
-    expect(guards.length).toBeGreaterThan(2);
+    expect(guards.slice(-3)).toEqual([DiagnosticsEnabledGuard, UsageEnabledGuard, AccessGuard]);
+    expect(guards.length).toBeGreaterThan(3);
   });
 
   it.each(ROUTES)('%s has its own limit per user', async (route) => {

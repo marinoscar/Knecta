@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../../access/access-items';
 import { ensureBusinessHistory } from '../../../change-history/business-history';
 import { lineageOfItem, readLatestState, readTimeline } from '../../../change-history/change-reads';
 import type { ChangeItemData } from '../../../change-history/change-types';
@@ -24,7 +25,7 @@ export class BusinessHistoryService extends HistoryReadService {
       where: { id },
       select: { status: true, businessModel: { select: { version: true } } },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    if (!ontology) throw itemNotFound('ontology', id);
     return { subject: { ontologyId: id }, currentVersion: ontology.businessModel?.version ?? 0, deleting: ontology.status === 'deleting' };
   }
 

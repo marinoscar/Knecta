@@ -6,6 +6,7 @@ import { createMockSystemSettings } from './fixtures/test-data.factory';
 import {
   createMockContributorUser,
   createMockViewerUser,
+  createMockReaderUser,
   authHeader,
 } from './helpers/auth-mock.helper';
 
@@ -212,10 +213,10 @@ describe('Answer feedback (Integration)', () => {
       await request(server()).put(feedbackUrl).set(authHeader(owner.accessToken)).send(body).expect(409);
     });
 
-    it('refuses a viewer (no data_agent:write) with 403', async () => {
-      const viewer = await createMockViewerUser(context);
-      mockChatOwnedBy(viewer.id);
-      await request(server()).put(feedbackUrl).set(authHeader(viewer.accessToken)).send(body).expect(403);
+    it('refuses a user without data_agent:write with 403', async () => {
+      const reader = await createMockReaderUser(context);
+      mockChatOwnedBy(reader.id);
+      await request(server()).put(feedbackUrl).set(authHeader(reader.accessToken)).send(body).expect(403);
     });
   });
 

@@ -6,6 +6,7 @@
  * WRITE THESE SNAPSHOTS AGAIN are in the header of
  * `business-first-unchanged.spec.ts`.
  */
+import { openAccess } from '../../../../test/helpers/open-access';
 import { McpToolsService } from '../../../mcp/mcp-tools.service';
 import { makeMcpAuth } from '../../../../test/helpers/mcp-test-utils';
 import { FIXTURE_MODEL, ONTOLOGY_ID, settingsOf, shop, silenceAndFix, wire, type Case } from './business-first-unchanged.fixture';
@@ -81,6 +82,7 @@ async function askThroughMcp(spec: Case, coverage: boolean) {
     { toolCalled: () => undefined } as any,
     { get: () => 'https://knecta.example.com' } as any,
     { getConceptOverview: async () => ({ conceptCount: 0, domains: [] }) } as any,
+    openAccess(w.prisma),
   );
   const handlers: Record<string, (args: any, extra?: any) => Promise<any>> = {};
   tools.register({ registerTool: (name: string, _c: unknown, cb: any) => void (handlers[name] = cb) } as any, makeMcpAuth());

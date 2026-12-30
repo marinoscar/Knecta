@@ -805,6 +805,16 @@ The diagram covers the core tables only (columns are a selection). The other tab
 
 Optional blocks: `agentConfigs`, `notifications`, `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`. Keys and defaults are in [SETTINGS](specs/SETTINGS.md).
 
+### Access control tables
+
+Who may use which connection, semantic model or ontology. So far the Share API, the `/api/ontologies` routes, the Data Agent, MCP, home and work in progress check access to an item; connections, the catalog, data imports and semantic models do not yet (epic #1372). Design: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md).
+
+| Table | Holds |
+|---|---|
+| `user_groups`, `user_group_members` | Groups of users |
+| `access_grants` | `use` or `edit` for everyone, a user or a group, on one connection, semantic model or ontology |
+| `owner_user_id` on `data_connections`, `semantic_models`, `ontologies` | The owner of the item |
+
 ### 6.3 Database Design Principles
 
 | Principle | Implementation |
@@ -887,7 +897,8 @@ Users get roles (many to many) and roles hold permissions. The seed (`apps/api/p
 | Permission group | Admin | Contributor | Viewer |
 |---|---|---|---|
 | `user_settings:read/write` | yes | yes | yes |
-| `connections`, `semantic_models`, `ontologies`, `data_agent`, `data_imports` | all | read, write, delete (connections also test; semantic models also generate) | read |
+| `connections`, `semantic_models`, `ontologies`, `data_imports` | all | read, write, delete (connections also test; semantic models also generate) | read |
+| `data_agent` | read, write, delete | read, write, delete | read, write, delete |
 | `storage` | read, write, delete_any | read, write | read |
 | `llm_providers` | read, write, delete | read | read |
 | `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics`, `ai_usage:read` | all | none | none |

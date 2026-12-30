@@ -9,6 +9,7 @@
  */
 import { ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { WorkbookProcess } from '../../common/excel/workbook-process';
 import type { ReadWorkbook } from '../../common/excel/workbook.types';
 import { ExcelJobError, type ExcelJob, type ExcelJobFile, type ExcelJobMode } from '../../excel-jobs/excel-job';
@@ -131,7 +132,7 @@ export class SemanticModelExcelImportService {
 
   private async requireModel(id: string) {
     const model = await this.prisma.semanticModel.findUnique({ where: { id }, select: { status: true, modelVersion: true } });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!model) throw itemNotFound('semantic_model', id);
     assertModelNotDeleting(model);
     return model;
   }

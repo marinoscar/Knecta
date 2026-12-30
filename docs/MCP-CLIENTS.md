@@ -8,7 +8,7 @@ The technical details (endpoints, token claims, tool schemas) are in [specs/MCP.
 
 ## What the AI app can do
 
-Once connected, the AI app can use six tools. All of them act as you, with your permissions.
+Once connected, the AI app can use six tools. All of them act as you, with your permissions. They reach only the ontologies shared with you. Any other ontology is not listed and answers `not_found`. If access is taken away, the app loses it at its next call.
 
 | Tool | What it does, in plain words | Needs this permission |
 |---|---|---|
@@ -45,7 +45,7 @@ An ontology can also exist before there is any data for it (marked **Business on
    | `/oauth/consent` and `/oauth/error` | The pages you see |
 
    The bundled nginx already maps `/.well-known/*` to the API. If you use another proxy, keep that mapping. Answer the token endpoint directly: never redirect it with a 307.
-5. **A Knecta account with the right role.** The app gets at most what your role allows. A Viewer cannot ask questions.
+5. **A Knecta account.** The app gets at most what your role allows and reaches only what is shared with you. All three roles, Viewer included, can ask questions.
 
 ### Preflight
 
@@ -275,8 +275,9 @@ Every connect, step-up, deny, disconnect, client change and tool call is recorde
 | Knecta shows "This connection can't continue" (`invalid_redirect_uri`) | The redirect address the app sent is not registered for that client. Vendors sometimes change theirs. | For a client you created, add the address under **Edit redirect URIs**. For Copilot Studio, copy the callback URL shown after you create the connector. Do not add addresses you do not trust. |
 | Knecta shows "This app isn't recognised" (`invalid_client`) | The client ID is unknown or the client is disabled. | Check the client under **AI clients (MCP)**. Enable it, or connect again so the app registers anew. |
 | Knecta shows "AI app connections are off" (`mcp_disabled`), or the endpoint answers 503 `mcp_disabled` | An admin turned MCP off. | **Administration** → **AI clients (MCP)** → **Access** → switch **MCP enabled** on. |
+| A tool answers `not_found` for an ontology you know | It is not shared with you, it is switched off for the Data Agent, or the id is wrong. | Ask the owner of the ontology to share it with you. |
 | A tool answers `insufficient_scope: needs data_agent:write` or the app says it needs more permission | The token lacks the permission for that tool. | Approve the new permission when the app asks. In Claude Code run `/mcp` → `knecta` → **Authenticate**. Or disconnect and connect again with the box ticked. |
-| A tool fails with `forbidden` (HTTP 403, or a tool error) | The app has the permission, but your Knecta role does not (a Viewer cannot ask questions). Approving again does not help: there is no step-up for this. | Ask an admin to change your role. The app never gets more than your role. |
+| A tool fails with `forbidden` (HTTP 403, or a tool error) | The app has the permission, but your Knecta role does not. Approving again does not help: there is no step-up for this. | Ask an admin to change your role. The app never gets more than your role. |
 | The app gets 404 "Session not found" | The MCP session expired (idle timeout, default 30 minutes), was closed, or belongs to another user. | The app starts a new session on its own. If it does not, remove the connector and add it again. |
 | The app gets 401 "Invalid or expired token" | The access token expired (15 minutes) and the app did not refresh it, or you disconnected the app. | Most apps refresh by themselves. If not, reconnect. A refresh token lasts 30 days by default. |
 | The app says "The connection was revoked" after working before | You disconnected the app, an admin disabled the client, or Knecta saw a refresh token used twice and revoked the grant. | Connect again. See the audit log for `oauth.grant_revoked` or `oauth.refresh_reuse_detected`. |

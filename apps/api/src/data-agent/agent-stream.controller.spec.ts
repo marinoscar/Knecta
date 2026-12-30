@@ -3,6 +3,7 @@
  * event (including message_chunk and step_result) is written as it happens.
  */
 import { setAiBudgetGate } from '../ai-usage/ai-usage-context';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { capReached } from '../../test/helpers/budget-gate';
 import { Logger, NotFoundException } from '@nestjs/common';
 import { ProviderNotAvailableException } from '../llm/provider-ref';
@@ -25,6 +26,8 @@ function fakeReply() {
   const reply = { hijack: jest.fn(), raw } as any;
   return { reply, raw, writes };
 }
+
+const USER = { id: 'user-1', roles: ['viewer'] } as unknown as RequestUser;
 
 describe('AgentStreamController', () => {
   const chatId = '00000000-0000-0000-0000-000000000001';
@@ -52,7 +55,7 @@ describe('AgentStreamController', () => {
     const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
     const { reply, raw, writes } = fakeReply();
 
-    await controller.streamResponse(chatId, messageId, 'user-1', reply);
+    await controller.streamResponse(chatId, messageId, USER, reply);
 
     expect(raw.writeHead).toHaveBeenCalledWith(
       200,
@@ -86,7 +89,7 @@ describe('AgentStreamController', () => {
     const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
     const { reply, writes } = fakeReply();
 
-    await controller.streamResponse(chatId, messageId, 'user-1', reply);
+    await controller.streamResponse(chatId, messageId, USER, reply);
 
     const call = agentService.executeAgent.mock.calls[0] as unknown[];
     expect(call[call.length - 1]).toEqual({ mode: 'deep_research' });
@@ -110,7 +113,7 @@ describe('AgentStreamController', () => {
       const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation();
       const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
       const { reply, raw, writes } = fakeReply();
-      await controller.streamResponse(chatId, messageId, 'user-1', reply);
+      await controller.streamResponse(chatId, messageId, USER, reply);
       const calls = { log: logged.mock.calls.slice(), error: errors.mock.calls.slice() };
       logged.mockRestore();
       errors.mockRestore();
@@ -152,7 +155,7 @@ describe('AgentStreamController', () => {
       };
       const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: { dataAgent } }) };
       const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
-      await controller.streamResponse(chatId, messageId, 'user-1', fakeReply().reply);
+      await controller.streamResponse(chatId, messageId, USER, fakeReply().reply);
       expect(dataAgentService.failAnswer).not.toHaveBeenCalled();
       expect(agentService.executeAgent).toHaveBeenCalledTimes(1);
       return { args: agentService.executeAgent.mock.calls[0] as unknown[], agentService };
@@ -187,7 +190,7 @@ describe('AgentStreamController', () => {
       const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: {} }) };
       const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
       const reply = fakeReply();
-      return { dataAgentService, agentService, ...reply, stream: () => controller.streamResponse(chatId, messageId, 'user-1', reply.reply) };
+      return { dataAgentService, agentService, ...reply, stream: () => controller.streamResponse(chatId, messageId, USER, reply.reply) };
     }
 
     it('refuses before the stream opens and ends the answer as budget_exceeded', async () => {
@@ -279,10 +282,10 @@ describe('AgentStreamController', () => {
     const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any, {} as any);
     const { reply, raw } = fakeReply();
 
-    await expect(controller.streamResponse(chatId, messageId, 'user-1', reply)).rejects.toBeInstanceOf(
+    await expect(controller.streamResponse(chatId, messageId, USER, reply)).rejects.toBeInstanceOf(
       OntologyNotAvailableException,
     );
-    expect(dataAgentService.assertOntologyAvailableForAgent).toHaveBeenCalledWith('ont-1');
+    expect(dataAgentService.assertOntologyAvailableForAgent).toHaveBeenCalledWith(USER, 'ont-1', { ownChat: true });
     expect(reply.hijack).not.toHaveBeenCalled();
     expect(raw.writeHead).not.toHaveBeenCalled();
     // #817: claimed only to end it, so it does not stay `generating`
@@ -312,7 +315,7 @@ describe('AgentStreamController', () => {
 
     it('no question in the chat: no_user_message', async () => {
       const t = setup({ getLastUserMessage: jest.fn().mockResolvedValue(null) });
-      await t.controller.streamResponse(chatId, messageId, 'user-1', t.reply);
+      await t.controller.streamResponse(chatId, messageId, USER, t.reply);
       expect(t.dataAgentService.failAnswer).toHaveBeenCalledWith(messageId, 'no_user_message');
       expect(t.writes.join('')).toContain('message_error');
       expect(t.agentService.executeAgent).not.toHaveBeenCalled();
@@ -322,7 +325,7 @@ describe('AgentStreamController', () => {
     it('the settings cannot be read: setup_failed', async () => {
       const t = setup();
       t.settings.getSettings.mockRejectedValue(new Error('down'));
-      await t.controller.streamResponse(chatId, messageId, 'user-1', t.reply);
+      await t.controller.streamResponse(chatId, messageId, USER, t.reply);
       expect(t.dataAgentService.failAnswer).toHaveBeenCalledWith(messageId, 'setup_failed');
       expect(t.writes.join('')).toContain('message_error');
     });
@@ -340,7 +343,7 @@ describe('AgentStreamController', () => {
 
     it('a claimed message or one of another chat: 409 ANSWER_IN_PROGRESS before the stream opens, and left as it is', async () => {
       const t = setup({ claimMessage: jest.fn().mockResolvedValue(false) });
-      await expect(t.controller.streamResponse(chatId, messageId, 'user-1', t.reply)).rejects.toMatchObject({
+      await expect(t.controller.streamResponse(chatId, messageId, USER, t.reply)).rejects.toMatchObject({
         status: 409,
         response: { code: 'ANSWER_IN_PROGRESS' },
       });
@@ -352,7 +355,7 @@ describe('AgentStreamController', () => {
 
     it('an unknown chat is 404 before the stream opens, and claims nothing', async () => {
       const t = setup({ findChatById: jest.fn().mockRejectedValue(new NotFoundException()) });
-      await expect(t.controller.streamResponse(chatId, messageId, 'user-1', t.reply)).rejects.toMatchObject({ status: 404 });
+      await expect(t.controller.streamResponse(chatId, messageId, USER, t.reply)).rejects.toMatchObject({ status: 404 });
       expect(t.dataAgentService.claimMessage).not.toHaveBeenCalled();
       expect(t.raw.writeHead).not.toHaveBeenCalled();
     });
@@ -362,7 +365,7 @@ describe('AgentStreamController', () => {
         assertOntologyAvailableForAgent: jest.fn().mockRejectedValue(new OntologyNotAvailableException()),
         claimMessage: jest.fn().mockResolvedValue(false),
       });
-      await expect(t.controller.streamResponse(chatId, messageId, 'user-1', t.reply)).rejects.toBeInstanceOf(
+      await expect(t.controller.streamResponse(chatId, messageId, USER, t.reply)).rejects.toBeInstanceOf(
         OntologyNotAvailableException,
       );
       expect(t.dataAgentService.claimMessage).toHaveBeenCalledWith(messageId, chatId);

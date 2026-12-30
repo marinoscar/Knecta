@@ -582,8 +582,8 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
     async function ask(ontologyId: string, owner: string, question: string, meta: Record<string, unknown>, chat: { title?: string; benchmarkId?: string } = {}) {
       const service = provider('../src/data-agent/data-agent.service', 'DataAgentService');
       const options = chat.benchmarkId ? { benchmarkId: chat.benchmarkId } : {};
-      const { id: chatId } = await service.createChat({ name: chat.title ?? 'Sales questions', ontologyId }, owner, options);
-      const { assistantMessage } = await service.createMessagePair(chatId, question, owner, {});
+      const { id: chatId } = await service.createChat({ name: chat.title ?? 'Sales questions', ontologyId }, { id: owner, roles: ['admin'] }, options);
+      const { assistantMessage } = await service.createMessagePair(chatId, question, { id: owner, roles: ['admin'] }, {});
       await service.updateAssistantMessage(assistantMessage.id, 'The answer.', meta, 'complete');
       return { chatId: chatId as string, messageId: assistantMessage.id as string };
     }

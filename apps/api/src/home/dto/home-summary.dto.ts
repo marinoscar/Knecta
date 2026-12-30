@@ -2,7 +2,8 @@ import type { LastAnswer } from '../../data-agent/utils/derive-last-answer';
 
 /** Response of `GET /api/home/summary` (HOME.2, #399). */
 
-export type HomeState = 'new' | 'setup' | 'ready';
+/** `nothing_shared`: the person has access to no ontology and may not create one (ACC.7, #1381). */
+export type HomeState = 'new' | 'setup' | 'ready' | 'nothing_shared';
 
 export type HomeSectionName = 'state' | 'ontologies' | 'recentChats' | 'attention' | 'counts' | 'setup';
 

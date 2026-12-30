@@ -35,9 +35,9 @@ describe('DiagnosticsController', () => {
   };
 
   const message = (userId: string, res = reply()) =>
-    controller.messageDiagnostics(CHAT, MESSAGE, { format: 'json', level: 'shareable' } as any, userId, res).then(() => res);
+    controller.messageDiagnostics(CHAT, MESSAGE, { format: 'json', level: 'shareable' } as any, { id: userId, roles: ['viewer'] } as any, res).then(() => res);
   const chat = (userId: string, res = reply()) =>
-    controller.chatDiagnostics(CHAT, { format: 'jsonl', level: 'full' } as any, userId, res).then(() => res);
+    controller.chatDiagnostics(CHAT, { format: 'jsonl', level: 'full' } as any, { id: userId, roles: ['viewer'] } as any, res).then(() => res);
 
   beforeEach(() => {
     exportService = {
@@ -61,7 +61,7 @@ describe('DiagnosticsController', () => {
   it('sends a message download as an uncached attachment', async () => {
     const res = await message('u1');
 
-    expect(exportService.exportMessage).toHaveBeenCalledWith(CHAT, MESSAGE, 'u1', 'json', 'shareable');
+    expect(exportService.exportMessage).toHaveBeenCalledWith(CHAT, MESSAGE, { id: 'u1', roles: ['viewer'] }, 'json', 'shareable');
     expect(res.statusCode).toBe(200);
     expect(res.headers).toEqual({
       'Content-Type': 'application/json; charset=utf-8',
@@ -74,7 +74,7 @@ describe('DiagnosticsController', () => {
   it('sends a chat download with its own content type and file name', async () => {
     const res = await chat('u1');
 
-    expect(exportService.exportChat).toHaveBeenCalledWith(CHAT, 'u1', 'jsonl', 'full');
+    expect(exportService.exportChat).toHaveBeenCalledWith(CHAT, { id: 'u1', roles: ['viewer'] }, 'jsonl', 'full');
     expect(res.headers['Content-Type']).toBe('application/x-ndjson; charset=utf-8');
     expect(res.headers['Content-Disposition']).toBe(`attachment; filename="diagnostics-chat-${CHAT}-full.jsonl"`);
     expect(res.headers['Cache-Control']).toBe('no-store');

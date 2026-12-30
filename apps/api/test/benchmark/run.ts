@@ -160,6 +160,8 @@ async function main(): Promise<number> {
     const needsRun = (qid: string, run: number): boolean =>
       !done.has(`${qid}:${run}`) || selected.some((c) => c.followUpOf === qid && needsRun(c.id, run));
     const chatByKey = new Map<string, string>();
+    // The bootstrap made this user and the ontology; the runner asks as an administrator
+    const asker = { id: setup.userId, roles: ['admin'] };
 
     for (let run = 1; run <= opts.runs; run++) {
       for (const q of selected) {
@@ -169,10 +171,10 @@ async function main(): Promise<number> {
         }
         const chatId =
           (q.followUpOf && chatByKey.get(`${q.followUpOf}:${run}`)) ||
-          (await dataAgent.createChat({ name: `benchmark ${q.id} #${run}`, ontologyId: setup.ontologyId } as any, setup.userId)).id;
+          (await dataAgent.createChat({ name: `benchmark ${q.id} #${run}`, ontologyId: setup.ontologyId } as any, asker)).id;
         chatByKey.set(`${q.id}:${run}`, chatId);
 
-        const { assistantMessage } = await dataAgent.createMessagePair(chatId, q.question, setup.userId);
+        const { assistantMessage } = await dataAgent.createMessagePair(chatId, q.question, asker);
         const events: TimedEvent[] = [];
         const startedAt = Date.now();
         try {

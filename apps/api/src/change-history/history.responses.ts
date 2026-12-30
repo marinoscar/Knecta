@@ -1,5 +1,6 @@
 /** Response schemas of the change history routes (CH.5, #1166; pins CH.9, #1170), the same for a semantic model and a business layer. */
 import { z } from 'zod';
+import { HiddenSemanticModelSchema } from '../access/access.responses';
 import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 import { BUSINESS_ITEM_KINDS, CHANGE_ACTIONS, CHANGED_FIELDS, MODEL_ITEM_KINDS } from './change-types';
 import { HISTORY_MARKS } from './history-view';
@@ -27,7 +28,7 @@ const version = {
   fileName: z.string().nullable(),
   restoredFromVersion: z.number().nullable(),
   semanticModel: z
-    .object({ id: z.string(), name: z.string() })
+    .union([z.object({ id: z.string(), name: z.string() }), HiddenSemanticModelSchema])
     .nullable()
     .describe('Of `data_connected`: the semantic model that was connected, with the name it had then. Else null.'),
   renamedDomains: z

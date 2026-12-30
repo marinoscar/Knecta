@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, SemanticModelElement } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
@@ -237,7 +238,7 @@ export class SemanticModelElementsService {
       where: { id: semanticModelId },
       select: ROWS_MODEL_SELECT,
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     // Of a model that is being deleted, the rows that are left are listed and none comes back
     if (!model.model || model.status === 'deleting') return model;
     const count = await this.prisma.semanticModelElement.count({ where: { semanticModelId } });
@@ -413,7 +414,7 @@ export class SemanticModelElementsService {
       where: { id: semanticModelId },
       select: { id: true, status: true, model: true, modelVersion: true },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, version);
     const proposal = regenerationProposalOf(row);
@@ -606,7 +607,7 @@ export class SemanticModelElementsService {
       where: { id: semanticModelId },
       select: { id: true, status: true, model: true, modelVersion: true },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, version);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
@@ -776,7 +777,7 @@ export class SemanticModelElementsService {
       where: { id: semanticModelId },
       select: { status: true, modelVersion: true },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, version);
 
@@ -855,7 +856,7 @@ export class SemanticModelElementsService {
       where: { id: semanticModelId },
       select: { id: true, status: true, model: true, modelVersion: true },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     assertModelNotDeleting(model);
     this.checkVersion(model.modelVersion, version);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });

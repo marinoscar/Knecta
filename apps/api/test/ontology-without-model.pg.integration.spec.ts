@@ -16,6 +16,8 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { ModulesContainer } from '@nestjs/core';
 import type { PrismaClient } from '@prisma/client';
 import request from 'supertest';
+import { toRequestUser } from '../src/auth/interfaces/authenticated-user.interface';
+import { storedMcpAuth } from './helpers/mcp-test-utils';
 import { ResponseSchemas } from './helpers/response-schema.helper';
 import { bootRealApp, seedDatabase, useEnvironment, type BootOptions, type RealApp } from './helpers/auth-pg.helper';
 
@@ -25,6 +27,8 @@ const describeIfDb = database ? describe : describe.skip;
 const NO_MODEL = 'ONTOLOGY_NO_SEMANTIC_MODEL';
 const FINGERPRINT = 'a'.repeat(64);
 const VERSION = '0.3.0.dev0';
+/** A second person, who may change ontologies: the one an ontology is given to. */
+const COLLEAGUE = randomUUID();
 
 interface Fixture {
   id: string;
@@ -34,8 +38,8 @@ interface Fixture {
 interface RouteCase {
   status: number;
   code?: string;
-  /** Values of the path parameters that are not an id nobody has. */
-  params?: (f: Fixture) => Record<string, string>;
+  /** Values of the path parameters that are not an id nobody has; may first store what the route needs. */
+  params?: (f: Fixture, db: PrismaClient) => Record<string, string> | Promise<Record<string, string>>;
   query?: Record<string, string>;
   body?: object;
   ifMatch?: string;
@@ -60,6 +64,14 @@ const ROUTES: Record<string, RouteCase> = {
   'GET /ontologies/:id': ok({ holds: (d) => expect(d).toMatchObject({ status: 'ready', semanticModelId: null, semanticModel: null, build: null, deletion: null }) }),
   'PATCH /ontologies/:id': ok({ body: { dataAgentEnabled: true }, holds: (d) => expect(d.dataAgentEnabled).toBe(true) }),
   'DELETE /ontologies/:id': { status: 202, holds: (d) => expect(d.status).toBe('deleting') },
+  // Shared like any other ontology (#1377)
+  'GET /ontologies/:id/access': ok({ holds: (d) => expect(d).toMatchObject({ owner: { displayName: 'Lucía Herrera' }, myLevel: 'owner', canShare: true, everyone: null, grants: [] }) }),
+  'PUT /ontologies/:id/access': ok({ body: { subject: { kind: 'everyone' }, level: 'use' }, holds: (d) => expect(d.everyone).toBe('use') }),
+  'PUT /ontologies/:id/access/owner': ok({ body: { userId: COLLEAGUE }, holds: (d) => expect(d.owner).toEqual({ id: COLLEAGUE, displayName: 'Mateo Rojas' }) }),
+  'DELETE /ontologies/:id/access/:grantId': {
+    status: 204,
+    params: async (f, db) => ({ grantId: (await db.accessGrant.create({ data: { ontologyId: f.id, subject: 'everyone', level: 'use' } })).id }),
+  },
   'POST /ontologies/:id/deletion/continue': unknown(),
   'GET /ontologies/:id/deletion/preview': ok({
     holds: (d) => expect(d).toMatchObject({ semanticModel: null, graph: null, blockedBy: null, verifiedQueries: 0, checkups: 0, concepts: { count: 2, byPeople: 2 }, chats: { count: 0 } }),
@@ -292,6 +304,10 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       include: { userRoles: { include: { role: true } } },
     });
     userId = user.id;
+    const contributor = await db.role.findUniqueOrThrow({ where: { name: 'contributor' } });
+    await db.user.create({
+      data: { id: COLLEAGUE, email: `bf1228-${COLLEAGUE}@example.test`, displayName: 'Mateo Rojas', userRoles: { create: { roleId: contributor.id } } },
+    });
     token = (await provider('../src/auth/auth.service', 'AuthService').generateTokens(user)).accessToken;
   });
 
@@ -301,7 +317,7 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
     await db.ontology.deleteMany({ where: { OR: [{ id: { in: created } }, { createdByUserId: userId }] } });
     await db.semanticModel.deleteMany({ where: { id: { in: models } } });
     await db.auditEvent.deleteMany({ where: { actorUserId: userId } });
-    await db.user.delete({ where: { id: userId } });
+    await db.user.deleteMany({ where: { id: { in: [userId, COLLEAGUE] } } });
     await real.close();
   });
 
@@ -313,7 +329,7 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
     it.each(Object.entries(ROUTES))('%s', async (route, { params, holds, ...expected }) => {
       const [method] = route.split(' ');
       const f = await fixture();
-      const res = await send(method, pathOf(route, f, params?.(f)), expected);
+      const res = await send(method, pathOf(route, f, await params?.(f, db)), expected);
       expect({ status: res.status, code: expected.code && res.body.code, body: res.status === expected.status ? '' : res.text }).toEqual({ status: expected.status, code: expected.code, body: '' });
       if (method === 'POST' && route === 'POST /ontologies') created.push(res.body.data.id);
       const path = `/api${route.split(' ')[1].replace(/:(\w+)/g, '{$1}')}`;
@@ -328,7 +344,7 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       const failed: string[] = [];
       for (const [route, { params, query }] of Object.entries(ROUTES)) {
         if (!route.startsWith('GET ')) continue;
-        const res = await send('GET', pathOf(route, f, params?.(f)), { query });
+        const res = await send('GET', pathOf(route, f, await params?.(f, db)), { query });
         if (res.status >= 500) failed.push(`${route}: ${res.status} ${res.text}`);
       }
       expect(failed).toEqual([]);
@@ -424,7 +440,8 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       expect(summary.state).toBe('ready');
       expect(summary.ontologies.find((o: any) => o.id === id)).toMatchObject({ datasetCount: 0, conceptCount: 2, verifiedAnswerCount: 0, outOfDate: false });
       expect(summary.ontologies.map((o: any) => o.id)).toContain(summary.defaultOntologyId);
-      const kinds = await provider('../src/home/home.service', 'HomeService').computeAttention(() => true);
+      const { user } = await storedMcpAuth(provider('../src/auth/auth.service', 'AuthService'), userId);
+      const kinds = await provider('../src/home/home.service', 'HomeService').computeAttention(toRequestUser(user), () => true);
       expect(kinds.filter((i: any) => i.entityId === id && i.kind !== 'draft_concepts')).toEqual([]);
     });
 
@@ -436,15 +453,16 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
     it('MCP: unknown while it is switched off; its lists, counts and concepts can be read when it is on', async () => {
       const mcp = provider('../src/mcp/mcp-tools.service', 'McpToolsService');
       const id = await closed((await fixture()).id);
-      const listed = async () => (await mcp.listOntologies({ includeAll: true })).result.structuredContent.ontologies.find((o: any) => o.id === id);
+      const auth = await storedMcpAuth(provider('../src/auth/auth.service', 'AuthService'), userId);
+      const listed = async () => (await mcp.listOntologies({ includeAll: true }, auth)).result.structuredContent.ontologies.find((o: any) => o.id === id);
       expect(await listed()).toBeUndefined();
-      await expect(mcp.getOntology({ ontologyId: id })).rejects.toMatchObject({ code: 'not_found' });
+      await expect(mcp.getOntology({ ontologyId: id }, auth)).rejects.toMatchObject({ code: 'not_found' });
 
       await db.ontology.update({ where: { id }, data: { dataAgentEnabled: true } });
       expect(await listed()).toMatchObject({ datasetCount: 0, relationshipCount: 0 });
-      expect((await mcp.getOntology({ ontologyId: id })).result.structuredContent).toMatchObject({ datasets: [], relationships: [], conceptCount: 2, domains: [] });
-      expect((await mcp.listConcepts({ ontologyId: id })).result.structuredContent).toMatchObject({ total: 2 });
-      expect((await mcp.getConcept({ ontologyId: id, name: 'Pedido' })).result.structuredContent).toMatchObject({ name: 'Pedido' });
+      expect((await mcp.getOntology({ ontologyId: id }, auth)).result.structuredContent).toMatchObject({ datasets: [], relationships: [], conceptCount: 2, domains: [] });
+      expect((await mcp.listConcepts({ ontologyId: id }, auth)).result.structuredContent).toMatchObject({ total: 2 });
+      expect((await mcp.getConcept({ ontologyId: id, name: 'Pedido' }, auth)).result.structuredContent).toMatchObject({ name: 'Pedido' });
     });
 
     it('benchmarks: not listed, and a benchmark on it is refused', async () => {

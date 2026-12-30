@@ -39,6 +39,7 @@ import {
 import { randomInt } from 'crypto';
 import { metrics, type Counter } from '@opentelemetry/api';
 import { Prisma, type Benchmark, type BenchmarkTrial } from '@prisma/client';
+import { isAdministrator, type PersonActor } from '../../access/access-actor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { LlmService } from '../../llm/llm.service';
@@ -84,6 +85,7 @@ export const RUNNER_REASONS = {
   budget: 'budget_reached',
   errorLimit: 'error_limit',
   gaveUp: 'runner_gave_up',
+  starterLost: 'starter_not_administrator',
 } as const;
 
 const DEFAULT_HEALTH_MAX_ERROR_RATE = 0.05;
@@ -584,18 +586,36 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       await this.finish(id, 'completed', null, RUNNER_REASONS.budget);
       return false;
     }
+    // The trials read data with the access of the person who started them (ACC.7, #1381)
+    const startedBy = await this.starterOf(benchmark);
+    if (!startedBy) {
+      await this.finish(id, 'failed', 'The person who started this benchmark is no longer an active administrator', RUNNER_REASONS.starterLost);
+      return false;
+    }
     const claimed = await this.prisma.benchmarkTrial.updateMany({
       where: { id: next.id, status: 'pending' },
       data: { status: 'running', startedAt: new Date() },
     });
     if (claimed.count === 0) return true; // someone else moved it: look again
 
-    await this.runTrial(benchmark, config, next);
+    await this.runTrial(benchmark, config, next, startedBy);
     await this.refreshSpent(id);
     return true;
   }
 
-  private async runTrial(benchmark: Benchmark, config: BenchmarkConfig, trial: BenchmarkTrial): Promise<void> {
+  /** Who started the benchmark, with the roles they have now; null when deleted, deactivated or no longer an administrator. */
+  private async starterOf({ userId }: Benchmark): Promise<PersonActor | null> {
+    if (!userId) return null;
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, isActive: true, userRoles: { select: { role: { select: { name: true } } } } },
+    });
+    if (!user?.isActive) return null;
+    const person = { id: user.id, roles: user.userRoles.map(({ role }) => role.name) };
+    return isAdministrator(person) ? person : null;
+  }
+
+  private async runTrial(benchmark: Benchmark, config: BenchmarkConfig, trial: BenchmarkTrial, startedBy: PersonActor): Promise<void> {
     const arm = config.arms.find((a) => a.ref === trial.armRef);
     let question: BenchmarkQuestion | undefined;
     let ownTarget: TrialSuiteTarget | undefined;
@@ -636,6 +656,7 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     });
     const exec = this.executor
       .run(trial, {
+        startedBy,
         benchmark: { id: benchmark.id, suiteKey: benchmark.suiteKey, userId: benchmark.userId, settingsSnapshot: benchmark.settingsSnapshot },
         arm,
         question,

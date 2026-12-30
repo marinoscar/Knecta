@@ -26,6 +26,7 @@ import { BusinessSeedService } from '../src/ontologies/business/business-seed.se
 import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { fakeGraphFence } from './helpers/graph-fence';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.BUSINESS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -78,6 +79,7 @@ describeIfDb('Description refresh of seeded concepts on PostgreSQL (integration)
     writer = new BusinessOntologyService(db, reader, graph);
     seeder = new BusinessSeedService(db, writer, reader, graph);
     ontologies = new OntologiesService(db, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder, graph, undefined, new OntologyBuildService(db));
+    Object.assign(ontologies, { access: openAccess(db) });
     await prisma.user.create({ data: { id: userId, email: `descriptions-it-${userId}@example.test` } as any });
     await prisma.dataConnection.create({ data: { id: connectionId, name: 'descriptions-it', dbType: 'postgresql', host: 'localhost', port: 5432 } as any });
     await prisma.semanticModel.create({
@@ -97,7 +99,7 @@ describeIfDb('Description refresh of seeded concepts on PostgreSQL (integration)
     await prisma.$disconnect();
   });
 
-  const create = (name: string) => ontologies.create({ name, description: 'Retail benchmark', semanticModelId } as any, userId) as Promise<any>;
+  const create = (name: string) => ontologies.create({ name, description: 'Retail benchmark', semanticModelId } as any, { id: userId, roles: [] }) as Promise<any>;
   const concepts = (ontologyId: string) => prisma.ontologyConcept.findMany({ where: { ontologyId }, orderBy: { name: 'asc' } });
   const conceptRow = async (ontologyId: string, name: string) =>
     (await prisma.ontologyConcept.findFirstOrThrow({ where: { ontologyId, name } }));

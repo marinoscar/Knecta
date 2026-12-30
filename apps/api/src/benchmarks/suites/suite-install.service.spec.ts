@@ -398,6 +398,7 @@ describe('SuiteInstallService', () => {
         ['Benchmark: Knecta two sources (ERP)', MAIN, `${MAIN}_ro`],
         ['Benchmark: Knecta two sources (Support)', EXTRA, `${EXTRA}_ro`],
       ]);
+      expect(w.prisma.semanticModel.create.mock.calls[0][0].data).toMatchObject({ createdByUserId: 'bench-user', ownerUserId: 'bench-user' });
       // Each database gets its own schema and tables only
       const [erp, erpSql] = w.databases.get(MAIN).loadData.mock.calls[0];
       const [support, supportSql] = w.databases.get(EXTRA).loadData.mock.calls[0];
@@ -410,6 +411,17 @@ describe('SuiteInstallService', () => {
         ['support', 'conn-2', EXTRA],
       ]);
       expect(w.calls.slice(-3)).toEqual(['prove el-tickets_to_customers', 'prove el-tickets_to_products', 'ontology']);
+    });
+
+    it('builds the ontology as the person who asked, so that their access to the model is checked (#1380)', async () => {
+      const w = world();
+      (w.service as any).ensureOntology.mockRestore();
+      const ontologies = { create: jest.fn(async () => ({ id: 'onto', status: 'ready' })) };
+      Object.assign(w.service, { ontologies });
+      Object.assign(w.prisma, { ontology: { ...w.prisma.ontology, update: jest.fn() } });
+      await w.service.install(KEY, admin);
+      await w.service.waitForIdle(KEY);
+      expect(ontologies.create).toHaveBeenCalledWith(expect.objectContaining({ semanticModelId: 'model' }), admin);
     });
 
     it('fails when a crossing relationship is not confirmed, and a retry uses the same connections', async () => {

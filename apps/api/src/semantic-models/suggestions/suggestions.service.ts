@@ -11,6 +11,7 @@ import {
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
 import type { ZodTypeAny } from 'zod';
+import { itemNotFound } from '../../access/access-items';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, PhaseModelInfo } from '../../llm/llm.service';
@@ -683,7 +684,7 @@ export class SuggestionsService {
       where: { id: modelId },
       select: { id: true, status: true, model: true, generationContext: true },
     })) as LoadedModel | null;
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     return model;

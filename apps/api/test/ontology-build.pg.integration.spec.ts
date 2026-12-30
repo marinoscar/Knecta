@@ -10,6 +10,7 @@
  *   BUSINESS_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=postgres \
  *     npx jest --config ./test/jest.config.js ontology-build.pg
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
@@ -26,6 +27,7 @@ import { OntologyDeletionStore } from '../src/ontologies/deletion/ontology-delet
 import { CLAIM_STALE_MS } from '../src/ontologies/worker-claim';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { fakeGraphFence } from './helpers/graph-fence';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.BUSINESS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -74,6 +76,7 @@ function apiProcess(url: string) {
   const service = new OntologiesService(
     db, neo as any, joinPaths, undefined, undefined, undefined, seeder, projection, undefined, builds, deletions,
   );
+  Object.assign(service, { access: openAccess(db) });
   const idle = async () => {
     while ((service as any).runningBuilds.size > 0) await new Promise((resolve) => setTimeout(resolve, 5));
   };
@@ -187,15 +190,15 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
 
   it('a chat can be started while a retry runs, and not while a rebuild does', async () => {
     const id = await ontology('ready', { status: 'partial', steps: GRAPH_FAILED });
-    const chats = new DataAgentService(one.prisma as any, {} as any);
+    const chats = new DataAgentService(one.prisma as any, {} as any, new AccessService(one.prisma as any));
     const release = one.hold();
     await retry(one, id);
-    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, userId)).resolves.toMatchObject({ ontologyId: id });
+    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, { id: userId, roles: ['admin'] })).resolves.toMatchObject({ ontologyId: id });
     release();
     await one.idle();
     const releaseRebuild = one.hold();
     await rebuild(one, id);
-    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, userId)).rejects.toMatchObject({ status: 409 });
+    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, { id: userId, roles: ['admin'] })).rejects.toMatchObject({ status: 409 });
     releaseRebuild();
     await one.idle();
   });
@@ -238,14 +241,14 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
 
   it('a creation that failed in step 1, then a retry: ready with the concepts of a creation', async () => {
     one.neo.loadGraph.mockRejectedValueOnce(new Error('down'));
-    const created = (await one.service.create({ name: 'ob6-it', semanticModelId } as any, userId)) as any;
+    const created = (await one.service.create({ name: 'ob6-it', semanticModelId } as any, { id: userId, roles: [] })) as any;
     expect(created).toMatchObject({ status: 'failed', build: { status: 'failed' } });
     expect(await one.prisma.ontologyConcept.count({ where: { ontologyId: created.id } })).toBe(0);
 
     await expect(retry(one, created.id)).resolves.toMatchObject({ status: 'creating', build: { kind: 'retry', percent: 0 } });
     await one.idle();
 
-    const healthy = (await one.service.create({ name: 'ob6-it', semanticModelId } as any, userId)) as any;
+    const healthy = (await one.service.create({ name: 'ob6-it', semanticModelId } as any, { id: userId, roles: [] })) as any;
     const names = async (ontologyId: string) =>
       (await one.prisma.ontologyConcept.findMany({ where: { ontologyId }, orderBy: { name: 'asc' } })).map((c) => c.name);
     const concepts = await names(created.id);

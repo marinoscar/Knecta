@@ -178,7 +178,8 @@ describeDoctorPg('Ontology Doctor export on PostgreSQL (OD.12, #580)', () => {
     const { hashSemanticModel } = require('../src/semantic-models/utils/semantic-model-hash');
     ontologyId = (
       await prisma.ontology.create({
-        data: { name: NAME, semanticModelId: semantic.id, status: 'ready', sourceModelHash: hashSemanticModel(model), createdByUserId: adminId },
+        // Not only for its administrator
+        data: { name: NAME, semanticModelId: semantic.id, status: 'ready', sourceModelHash: hashSemanticModel(model), createdByUserId: adminId, grants: { create: { subject: 'everyone', level: 'use' } } },
       })
     ).id;
     await provider('../src/ontologies/business/business-seed.service', 'BusinessSeedService').seedAtCreation(ontologyId, adminId);

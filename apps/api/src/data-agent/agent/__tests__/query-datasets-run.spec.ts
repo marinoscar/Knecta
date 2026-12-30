@@ -6,6 +6,7 @@
  * are fakes. A marker stands inside the dataset's query: it may reach the
  * warehouse and nothing else.
  */
+import { openAccess } from '../../../../test/helpers/open-access';
 import { Logger } from '@nestjs/common';
 import { AIMessage } from '@langchain/core/messages';
 import { mockDeep } from 'jest-mock-extended';
@@ -415,6 +416,7 @@ describe('the MCP tools over a query dataset', () => {
       { toolCalled: jest.fn() } as any,
       { get: () => 'https://knecta.example.com' } as any,
       readerOverLayer(makeBusinessLayer(ONTOLOGY_ID)),
+      openAccess(prisma),
     );
     const handlers: Record<string, (args: any, extra?: any) => Promise<any>> = {};
     service.register({ registerTool: (name: string, _c: unknown, cb: any) => void (handlers[name] = cb) } as any, makeMcpAuth());

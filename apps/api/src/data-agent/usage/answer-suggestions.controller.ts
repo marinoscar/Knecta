@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, HttpCode, HttpStatus, Param, Put, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, HttpStatus, Param, Put, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
@@ -54,8 +54,7 @@ export class AnswerSuggestionsController {
   constructor(private readonly service: AnswerSuggestionsService) {}
 
   @Get()
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the questions worth saving as verified queries',
     description:
@@ -89,8 +88,7 @@ export class AnswerSuggestionsController {
   }
 
   @Get('dismissed')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the dismissed suggestions',
     description:
@@ -118,8 +116,7 @@ export class AnswerSuggestionsController {
 
   @Put(':patternKey/dismissal')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: DISMISSAL_PERMISSIONS })
+  @Auth({ permissions: DISMISSAL_PERMISSIONS, guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Remove a question from the suggestions',
     description:
@@ -149,8 +146,7 @@ export class AnswerSuggestionsController {
 
   @Delete(':patternKey/dismissal')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: DISMISSAL_PERMISSIONS })
+  @Auth({ permissions: DISMISSAL_PERMISSIONS, guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Restore a dismissed suggestion',
     description:

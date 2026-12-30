@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -451,7 +452,7 @@ export class AnswersService {
 
   private async assertOntology(ontologyId: string): Promise<void> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
   }
 
   private forbidden(): ForbiddenException {

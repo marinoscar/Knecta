@@ -20,6 +20,7 @@ import type { PrismaService } from '../src/prisma/prisma.service';
 import { lockModelUnlessDeleting } from '../src/semantic-models/deletion/model-deletion-guard';
 import { stableJson } from '../src/semantic-models/elements/element-document';
 import { fakeGraphFence } from './helpers/graph-fence';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.CHANGE_HISTORY_PINS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -229,10 +230,11 @@ describeIfDb('Pins and built versions of change history (PostgreSQL integration,
       const service = new OntologiesService(
         prisma, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, undefined, undefined, undefined, new OntologyBuildService(prisma),
       );
+      Object.assign(service, { access: openAccess(prisma) });
       const idle = async () => {
         while ((service as any).runningBuilds.size > 0) await new Promise((resolve) => setTimeout(resolve, 5));
       };
-      const create = (semanticModelId: string) => service.create({ name: `ch1170-${randomUUID()}`, semanticModelId } as any, lucia) as Promise<any>;
+      const create = (semanticModelId: string) => service.create({ name: `ch1170-${randomUUID()}`, semanticModelId } as any, { id: lucia, roles: [] }) as Promise<any>;
       return { neo, service, idle, create };
     }
     const built = async (subject: HistorySubject) =>
@@ -255,7 +257,7 @@ describeIfDb('Pins and built versions of change history (PostgreSQL integration,
       expect(await service.getById(id)).toMatchObject({ sourceModelVersion: 5 });
 
       expect(await service.rebuild(id, lucia)).toMatchObject({ sourceModelVersion: 6 });
-      expect((await service.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as any)).items.find((o) => o.id === id)).toMatchObject({ sourceModelVersion: 6 });
+      expect((await service.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as any, {})).items.find((o) => o.id === id)).toMatchObject({ sourceModelVersion: 6 });
       expect(await built(subject)).toEqual([[5, true], [6, true]]);
     });
 

@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { answered, elementNotFound, HistoryReadService, type OpenedSubject } from '../../change-history/history-read.service';
 import { lineageOfItem, newestItems, readLatestState, readTimeline } from '../../change-history/change-reads';
 import type { ChangeItemData } from '../../change-history/change-types';
@@ -19,7 +20,7 @@ export class SemanticModelHistoryService extends HistoryReadService {
 
   protected async find(id: string): Promise<OpenedSubject> {
     const model = await this.prisma.semanticModel.findUnique({ where: { id }, select: { modelVersion: true, status: true } });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!model) throw itemNotFound('semantic_model', id);
     return { subject: { semanticModelId: id }, currentVersion: model.modelVersion, deleting: model.status === 'deleting' };
   }
 

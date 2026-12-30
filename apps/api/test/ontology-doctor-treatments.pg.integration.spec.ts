@@ -224,7 +224,7 @@ describeDoctorPg("The Doctor's treatments over HTTP on PostgreSQL (OD.7, #575)",
     });
     ontologyId = (
       await prisma.ontology.create({
-        data: { name: 'o', semanticModelId: model.id, status: 'ready', sourceModelHash: hashSemanticModel(MODEL), createdByUserId: owner.id },
+        data: { name: 'o', semanticModelId: model.id, status: 'ready', sourceModelHash: hashSemanticModel(MODEL), createdByUserId: owner.id, grants: { create: { subject: 'everyone', level: 'edit' } } },
       })
     ).id;
     // A stored check that a removed column explains: its finding is folded

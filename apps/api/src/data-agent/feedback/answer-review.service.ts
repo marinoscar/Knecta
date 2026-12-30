@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
@@ -276,7 +277,7 @@ export class AnswerReviewService {
         semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } },
       },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     if (!ontology.semanticModel) throw noSemanticModel();
     const sources = toModelSources(ontology.semanticModel.sources);
     if (sources.length === 0) {

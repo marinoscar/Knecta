@@ -52,7 +52,7 @@ export class VerifiedQueriesController {
   constructor(private readonly service: VerifiedQueriesService) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'List verified queries' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'status', required: false, enum: ['active', 'disabled'] })
@@ -64,7 +64,7 @@ export class VerifiedQueriesController {
 
   @Post()
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Create a verified query',
     description:
@@ -91,7 +91,7 @@ export class VerifiedQueriesController {
 
   @Patch(':queryId')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Update a verified query',
     description:
@@ -119,7 +119,7 @@ export class VerifiedQueriesController {
   }
 
   @Delete(':queryId')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete a verified query', description: 'Audited as verified_query.deleted.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -138,7 +138,7 @@ export class VerifiedQueriesController {
 
   @Post(':queryId/validate')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Validate a verified query again',

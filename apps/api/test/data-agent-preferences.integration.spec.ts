@@ -10,6 +10,7 @@ import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import {
   createMockContributorUser,
   createMockViewerUser,
+  createMockReaderUser,
   authHeader,
 } from './helpers/auth-mock.helper';
 import { createMockDataAgentPreference } from './fixtures/test-data.factory';
@@ -371,12 +372,12 @@ describe('Data Agent Preferences (Integration)', () => {
         .expect(400);
     });
 
-    it('should return 403 for viewer without write permission', async () => {
-      const viewer = await createMockViewerUser(context);
+    it('should return 403 without the write permission', async () => {
+      const reader = await createMockReaderUser(context);
 
       await request(context.app.getHttpServer())
         .post('/api/data-agent/preferences')
-        .set(authHeader(viewer.accessToken))
+        .set(authHeader(reader.accessToken))
         .send({ key: 'output_format', value: 'table' })
         .expect(403);
     });
@@ -540,13 +541,13 @@ describe('Data Agent Preferences (Integration)', () => {
         .expect(404);
     });
 
-    it('should return 403 for viewer without write permission', async () => {
-      const viewer = await createMockViewerUser(context);
+    it('should return 403 without the write permission', async () => {
+      const reader = await createMockReaderUser(context);
       const prefId = randomUUID();
 
       await request(context.app.getHttpServer())
         .delete(`/api/data-agent/preferences/${prefId}`)
-        .set(authHeader(viewer.accessToken))
+        .set(authHeader(reader.accessToken))
         .expect(403);
     });
   });
@@ -601,12 +602,12 @@ describe('Data Agent Preferences (Integration)', () => {
       });
     });
 
-    it('should return 403 for viewer without write permission', async () => {
-      const viewer = await createMockViewerUser(context);
+    it('should return 403 without the write permission', async () => {
+      const reader = await createMockReaderUser(context);
 
       await request(context.app.getHttpServer())
         .delete('/api/data-agent/preferences')
-        .set(authHeader(viewer.accessToken))
+        .set(authHeader(reader.accessToken))
         .expect(403);
     });
 

@@ -927,6 +927,16 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # Access control (epic #1372): the upgrade of an existing database and what the
+      # database refuses (#1375). Later specs of the epic use the same switch and
+      # file name pattern. Each creates and drops a database of its own.
+      - name: Run the access control specs
+        if: matrix.part == 2
+        run: npx jest --config ./test/jest.config.js -w 1 'test/access-.*\.pg'
+        working-directory: apps/api
+        env:
+          ACCESS_CONTROL_IT: '1'
+
   # Password sign-in, proved end to end (epic #381, AUTH.11): the lifecycle,
   # the security properties, the first administrator both ways, mixed mode and
   # the upgrade from a database before the epic, through the real HTTP API on a

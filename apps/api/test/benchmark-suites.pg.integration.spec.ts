@@ -138,7 +138,7 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
     user = {
       id: u.id,
       email: u.email,
-      roles: ['Admin'],
+      roles: ['admin'],
       permissions: ['benchmarks:read', 'benchmarks:run', 'ontologies:write', 'ontologies:read'],
       isActive: true,
     };
@@ -170,7 +170,7 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
       },
     });
     unrelated.modelId = model.id;
-    const ontology = await ontologies.create({ name: 'unrelated ontology', semanticModelId: model.id }, user.id);
+    const ontology = await ontologies.create({ name: 'unrelated ontology', semanticModelId: model.id }, user);
     unrelated.ontologyId = ontology.id;
     await waitValueIndexIdle(ontology.id);
     unrelatedSnapshot = await snapshotUnrelated();

@@ -75,6 +75,16 @@ export async function createMockViewerUser(
 }
 
 /**
+ * Creates a mock test user who may read the Data Agent but not write or delete
+ */
+export async function createMockReaderUser(
+  context: TestContext,
+  email?: string,
+): Promise<TestUser> {
+  return createMockTestUser(context, { email, roleName: 'reader' });
+}
+
+/**
  * Creates a mock inactive test user
  */
 export async function createMockInactiveUser(

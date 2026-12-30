@@ -11,6 +11,7 @@ import {
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
 import type { ZodTypeAny } from 'zod';
+import { itemNotFound } from '../../access/access-items';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
 import type { RegisteredModelFacts } from '../../llm/registered-model-facts';
@@ -397,7 +398,7 @@ export class DraftsService {
       where: { id: modelId },
       select: { id: true, name: true, status: true, model: true, generationContext: true },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     if (!definitionOf(model.model)) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     return { ...model, sources: requireSources(await this.sources.sourcesOf(modelId)) };

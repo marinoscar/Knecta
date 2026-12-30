@@ -259,6 +259,7 @@ describe('Connections (Integration)', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             createdByUserId: contributor.id,
+            ownerUserId: contributor.id,
           }),
         }),
       );

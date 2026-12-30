@@ -3,7 +3,8 @@
  * (OD.13, #581), and the schedule itself for administrators (TZ.8, #1158). The
  * times are system settings, the same for every ontology; the switches are one row per ontology, and a missing row means the defaults.
  */
-import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import {
   doctorClockSchedule,
   isDefaultDoctorSchedule,
@@ -181,7 +182,7 @@ export class DoctorScheduleService {
       where: { id: ontologyId },
       select: { doctorSchedule: { select: SWITCH_COLUMNS } },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     return ontology.doctorSchedule ?? DEFAULT_DOCTOR_SWITCHES;
   }
 

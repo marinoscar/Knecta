@@ -225,4 +225,17 @@ describe('impactOf', () => {
   it('has no row for a finding that affects nothing', () => {
     expect(impactOf(detail({ subject: { kind: 'ontology', key: 'ontology' } }), ctx)).toEqual({ rows: [], others: [] });
   });
+
+  it('links no model element when the reader has no access to the model, and keeps the ontology links', () => {
+    const d = detail({ affects: everything, resolved: { verifiedQueries: [{ id: 'q-1', question: 'How much was sold?' }], concepts: [{ name: 'Order', domain: 'Sales' }] } });
+    const { rows } = impactOf(d, { ontologyId: 'onto-1', hasPermission: () => true });
+    expect(rows.map((r) => [r.items[0].text, r.items[0].to])).toEqual([
+      ['orders.amount', null],
+      ['o_to_c', null],
+      ['net', null],
+      ['Order (Sales)', '/ontologies/onto-1?concept=Order&tab=data'],
+      ['How much was sold?', '/ontologies/onto-1?section=verified&query=q-1'],
+      ['orders.status', null],
+    ]);
+  });
 });

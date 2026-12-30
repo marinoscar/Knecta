@@ -8,6 +8,9 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
+import type { PersonActor } from '../access/access-actor';
+import { itemNotFound } from '../access/access-items';
+import { AccessService } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { UpdateChatDto } from './dto/update-chat.dto';
@@ -33,20 +36,28 @@ import {
 import { CollectedTrace } from './agent/types';
 import { auditAnswerCompleted } from './answer-completed-audit';
 import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
+import { type OntologyAccess } from './data-agent.responses';
 import {
+  OntologyAccessRemovedException,
   OntologyAvailabilityOptions,
   OntologyNotAvailableException,
   isOntologyAvailableForAgent,
 } from './ontology-availability';
 import { shareExecutedQueries } from './agent/executed-queries/recorder';
+import { withoutModelId } from './diagnostics/without-model-id';
 import { withoutJobColumns, type WithoutJobColumns } from '../common/jobs/job-columns';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { type AgentMode } from './agent/research/types';
 import { totalPagesOf } from '../common/utils/paging';
 
+/** The owner of the chat, when it is not the person whose access counts: a benchmark trial chat belongs to the benchmark system user (ACC.7, #1381). */
+interface ChatOwnerOption {
+  ownerId?: string;
+}
+
 /** Options of `createMessagePair`: the availability bypass (benchmarks only) and the mode (DA4.15). */
-export interface CreateMessageOptions extends OntologyAvailabilityOptions {
+export interface CreateMessageOptions extends OntologyAvailabilityOptions, ChatOwnerOption {
   /** Default `standard`. */
   mode?: AgentMode;
 }
@@ -55,7 +66,7 @@ export interface CreateMessageOptions extends OntologyAvailabilityOptions {
  * Options of `createChat`. `benchmarkId` marks a chat the benchmark runner
  * creates (BM.8): such a chat never appears in a chat list or its counts.
  */
-export interface CreateChatOptions extends OntologyAvailabilityOptions {
+export interface CreateChatOptions extends OntologyAvailabilityOptions, ChatOwnerOption {
   benchmarkId?: string;
 }
 
@@ -66,6 +77,7 @@ export class DataAgentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
+    private readonly access: AccessService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
     @Optional() private readonly usageRecorder?: AnswerUsageRecorder,
     @Optional() private readonly dataGaps?: DataGapsService,
@@ -111,23 +123,30 @@ export class DataAgentService {
   }
 
   /**
-   * The Data Agent's availability guard ("Available in the Data Agent",
-   * BM.2). Loads the ontology and throws 404 when it does not exist and 409
-   * `ONTOLOGY_NOT_AVAILABLE` when it is switched off. Every Data Agent entry
-   * point (chat creation, message creation, the stream endpoint) calls it.
-   * The options are passed through untouched: only the benchmark runner may
+   * Whether the Data Agent may answer this person on an ontology. Every Data
+   * Agent entry point (chat creation, message creation, the stream endpoint)
+   * calls it, before any model or warehouse call. In this order:
+   * - no access (ACC.7, #1381): 404, as for an unknown id, or 403
+   *   `ONTOLOGY_ACCESS_REMOVED` with `ownChat`, where the person has the chat;
+   * - switched off ("Available in the Data Agent", BM.2): 409 `ONTOLOGY_NOT_AVAILABLE`.
+   * The other options are passed through untouched: only the benchmark runner may
    * set the bypass (see `ontology-availability.ts`).
    */
   async assertOntologyAvailableForAgent(
+    person: PersonActor,
     ontologyId: string,
-    options: OntologyAvailabilityOptions = {},
+    { ownChat, ...options }: OntologyAvailabilityOptions & { ownChat?: boolean } = {},
   ): Promise<Ontology> {
+    if (!(await this.access.levelOf(person, 'ontology', ontologyId))) {
+      throw ownChat ? new OntologyAccessRemovedException() : itemNotFound('ontology', ontologyId);
+    }
+
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
     });
 
     if (!ontology) {
-      throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+      throw itemNotFound('ontology', ontologyId);
     }
 
     if (!isOntologyAvailableForAgent(ontology, options)) {
@@ -138,18 +157,19 @@ export class DataAgentService {
   }
 
   /**
-   * Create a new chat (validates the ontology exists, is available in the
-   * Data Agent and is ready)
+   * Create a new chat (validates that the person has the ontology, and that it
+   * is available in the Data Agent and ready)
    */
   async createChat(
     data: CreateChatDto,
-    userId: string,
+    person: PersonActor,
     options: CreateChatOptions = {},
   ): Promise<DataChat> {
-    // System-level ontology, no ownership check
+    const { ownerId = person.id, benchmarkId, ...availability } = options;
     const ontology = await this.assertOntologyAvailableForAgent(
+      person,
       data.ontologyId,
-      options,
+      availability,
     );
 
     if (ontology.status !== 'ready') {
@@ -161,14 +181,14 @@ export class DataAgentService {
       data: {
         name: data.name,
         ontologyId: data.ontologyId,
-        ownerId: userId,
+        ownerId,
         llmProvider: data.llmProvider || null,
         ...(data.webSearchEnabled !== undefined && { webSearchEnabled: data.webSearchEnabled }),
-        ...(options.benchmarkId ? { benchmarkId: options.benchmarkId } : {}),
+        ...(benchmarkId ? { benchmarkId } : {}),
       },
     });
 
-    this.logger.log(`Chat ${chat.id} created by user ${userId}`);
+    this.logger.log(`Chat ${chat.id} created by user ${person.id}`);
     return chat;
   }
 
@@ -299,6 +319,22 @@ export class DataAgentService {
   }
 
   /**
+   * A chat as its owner sees it, with whether they can still ask on its
+   * ontology (ACC.7, #1381): `none` without access to it, `off` when it is
+   * switched off or being deleted.
+   */
+  async getOwnChat(id: string, person: PersonActor) {
+    const chat = await this.findChatById(id, person.id);
+    const level = await this.access.levelOf(person, 'ontology', chat.ontologyId);
+    const ontologyAccess: OntologyAccess = !level ? 'none' : isOntologyAvailableForAgent(chat.ontology) ? 'ok' : 'off';
+    return {
+      ...chat,
+      ontologyAccess,
+      messages: chat.messages.map((m) => ({ ...m, metadata: withoutModelId(m.metadata) })),
+    };
+  }
+
+  /**
    * Rename a chat (ownership check)
    */
   async updateChat(
@@ -375,14 +411,16 @@ export class DataAgentService {
   async createMessagePair(
     chatId: string,
     content: string,
-    userId: string,
+    person: PersonActor,
     options: CreateMessageOptions = {},
   ): Promise<Record<'userMessage' | 'assistantMessage', WithoutJobColumns<DataChatMessage>>> {
+    const { mode, ownerId = person.id, ...availability } = options;
+
     // Verify chat ownership
     const chat = await this.prisma.dataChat.findFirst({
       where: {
         id: chatId,
-        ownerId: userId,
+        ownerId,
       },
     });
 
@@ -390,9 +428,8 @@ export class DataAgentService {
       throw new NotFoundException(`Chat with ID ${chatId} not found`);
     }
 
-    // A chat on a switched-off ontology stays readable but takes no messages
-    const { mode, ...availability } = options;
-    await this.assertOntologyAvailableForAgent(chat.ontologyId, availability);
+    // A chat on an ontology the person lost, or that is switched off, stays readable but takes no messages
+    await this.assertOntologyAvailableForAgent(person, chat.ontologyId, { ...availability, ownChat: true });
     const deepResearch = mode === 'deep_research';
 
     // Create both messages in a transaction. The chat can go in between: its ontology is being deleted (#747)
@@ -751,6 +788,13 @@ export class DataAgentService {
     return [...map.values()];
   }
 
+  /** What a person saves for themselves. A preference of one ontology needs access to it (ACC.7, #1381). */
+  async savePreference(person: PersonActor, dto: CreatePreferenceDto) {
+    if (dto.ontologyId) await this.access.assert(person, 'ontology', dto.ontologyId, 'use');
+    return this.createPreference(person.id, dto);
+  }
+
+  /** Stores a preference. Also for the agent, which learns one from an answer it has just given. */
   async createPreference(userId: string, dto: CreatePreferenceDto) {
     if (dto.ontologyId) {
       // When ontologyId is provided, use upsert with composite unique
@@ -802,13 +846,14 @@ export class DataAgentService {
     });
   }
 
-  async updatePreference(id: string, userId: string, dto: UpdatePreferenceDto) {
+  async updatePreference(id: string, person: PersonActor, dto: UpdatePreferenceDto) {
     const pref = await this.prisma.dataAgentPreference.findFirst({
-      where: { id, userId },
+      where: { id, userId: person.id },
     });
     if (!pref) {
       throw new NotFoundException('Preference not found');
     }
+    if (pref.ontologyId) await this.access.assert(person, 'ontology', pref.ontologyId, 'use');
 
     return this.prisma.dataAgentPreference.update({
       where: { id },

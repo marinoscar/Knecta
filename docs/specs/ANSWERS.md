@@ -17,9 +17,10 @@ It replaced the Administration → Diagnostics page, renamed and extended. The d
 | Who | Can |
 |---|---|
 | Admin, with `data_agent:diagnostics` | Open the Answers page: list, any answer, Insights, downloads |
-| Contributor, with `ontologies:write` | Open one answer from the ontology's **Review** tab, only when the answer has feedback or a review |
+| Contributor, with `ontologies:write` and "Can edit" on the ontology | Open one answer from the ontology's **Review** tab, only when the answer has feedback or a review |
 | Viewer | Nothing |
 
+- Every route on one ontology also needs a [level on it](ACCESS-CONTROL.md#8-ontologies): `use` for the administrator routes, `edit` for one answer and for the reviewer routes. Administrators are owner of everything, so this narrows the reviewer only: no access is 404, `use` alone is 403 `ACCESS_LEVEL_REQUIRED`.
 - Saving a verified query always needs `ontologies:write`, whoever opens the answer.
 - The Settings tab is shown with `system_settings:read`. Saving needs `system_settings:write`.
 - The download card on the Settings tab also needs `data_agent:diagnostics`.
@@ -220,6 +221,8 @@ All are tagged `Answers`. While Answers is off they answer 404, with one excepti
 | `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Built (ANS.3) |
 | `GET /api/ontologies/:id/answers/insights?from=&to=&allTime=&timeZone=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
 
+The routes under `/api/ontologies/:id` need `use`, and `.../answers/:messageId` needs `edit`. `GET /api/data-agent/answers/export` names no ontology and checks no access: only administrators hold its permission. While a switch is off, a route answers 404 before the access check.
+
 The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`; the shared download counter is `data-agent/diagnostics/export-limiter.ts`.
 
 **List** (`.../answers`)
@@ -254,7 +257,7 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 - `canSaveVerified` is `{ allowed, reason, sql }`, with `reason` `already_verified`, `not_finished`, `verification_failed`, `cross_connection` or `no_sql`. `already_verified` comes first: an active verified query was saved from this answer ([#1062](https://github.com/marinoscar/knecta/issues/1062)). A disabled one does not count, nor does an answer that only used a verified query (`verified: matched`). It is the server form of the web's `savableSqlOf`; the two are kept in step. The items of the review queue (`GET /api/ontologies/:id/answer-feedback`) carry it too. A Deep research report is `no_sql`: no single query gives its result.
 - 404 for an unknown answer, another ontology, a benchmark chat or an answer still being written.
 - 404 `ANSWER_OUTSIDE_HISTORY` for an answer older than the [history window](#history-window) that no review keeps; such answers are also left out of `conversation`.
-- Order of checks: permissions, switch, ontology, message, reviewer access, then window. So a reviewer without access gets 403 for an old answer too.
+- Order of checks: access to the ontology (`edit`: 404 without, 403 `ACCESS_LEVEL_REQUIRED` with `use`), permissions, switch, ontology, message, reviewer access, then window. So a reviewer without access gets 403 for an old answer too.
 
 **Also**
 
