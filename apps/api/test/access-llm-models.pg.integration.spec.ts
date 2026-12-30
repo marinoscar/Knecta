@@ -62,8 +62,8 @@ describeAccessPg('Who can use an LLM model, on PostgreSQL (#1392)', () => {
     provider = { on: randomUUID(), off: randomUUID() };
     model = { standard: randomUUID(), large: randomUUID(), small: randomUUID(), off: randomUUID(), ofOff: randomUUID() };
     const row = { type: 'openai', encryptedConfig: 'x' };
-    await prisma.llmProvider.create({ data: { ...row, id: provider.on, name: 'On', enabled: true, isDefault: true } });
-    await prisma.llmProvider.create({ data: { ...row, id: provider.off, name: 'Off', enabled: false } });
+    await prisma.llmProvider.create({ data: { ...row, id: provider.on, name: 'On', enabled: true, isDefault: true, createdAt: new Date(1000) } });
+    await prisma.llmProvider.create({ data: { ...row, id: provider.off, name: 'Off', enabled: false, createdAt: new Date(2000) } });
     const names = Object.keys(model) as (keyof typeof model)[];
     await prisma.llmModel.createMany({
       data: names.map((name, position) => ({
