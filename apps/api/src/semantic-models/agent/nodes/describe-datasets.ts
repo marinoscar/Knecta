@@ -30,7 +30,7 @@ import { describeUsageBlock } from '../prompts/observed-usage-block';
 import { givenCall, type GivenCall } from '../../context/given-context';
 import { tableId } from '../../evidence/claims';
 import { usageByTable } from '../../evidence/observed-usage';
-import { countFieldsWithoutSynonyms } from '../describe/describe-output';
+import { countFieldsWithInstructions, countFieldsWithoutSynonyms } from '../describe/describe-output';
 import { tableConcurrency } from '../utils/source-reads';
 import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
 import type { TableProfile } from '../profile/table-profile';
@@ -78,7 +78,7 @@ export function createDescribeDatasetsNode(
     const stored: unknown[] = definitionOf(state.regeneration?.base)?.datasets ?? [];
     const results: (OSIDataset | null)[] = new Array(profiles.length).fill(null);
     const tokensUsed = { ...state.tokensUsed };
-    const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [], fieldsWithoutSynonyms: 0, numberFormats: { accepted: 0, dropped: 0 } };
+    const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [], fieldsWithoutSynonyms: 0, fieldsWithInstructions: 0, numberFormats: { accepted: 0, dropped: 0 } };
     let completed = failedTables.length;
 
     // A table that could not be profiled counts as done here
@@ -174,6 +174,7 @@ export function createDescribeDatasetsNode(
             report.numberFormats!.accepted += result.numberFormats.accepted;
             report.numberFormats!.dropped += result.numberFormats.dropped;
             report.fieldsWithoutSynonyms = (report.fieldsWithoutSynonyms ?? 0) + countFieldsWithoutSynonyms(result.dataset);
+            report.fieldsWithInstructions = (report.fieldsWithInstructions ?? 0) + countFieldsWithInstructions(result.dataset);
             emitProgress({
               type: 'table_complete',
               tableName: profile.table,

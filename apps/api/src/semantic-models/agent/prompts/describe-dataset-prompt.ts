@@ -5,14 +5,16 @@
  * synonyms. It is told not to guess: an unknown meaning is null. Synonyms
  * are the 0-5 words a business user would type for a column (alternate
  * terms, the expanded abbreviation, domain words; SMS.5, #464), never a
- * meaning the evidence does not support. No metrics (SMQ.8 owns them) and no
+ * meaning the evidence does not support. A column that stores one meaning in
+ * several forms gets a short instruction that says so (#1556), never a list of
+ * equivalent values. No metrics (SMQ.8 owns them) and no
  * spec text.
  *
  * Sample values reach this prompt only for low-cardinality text columns
  * outside the deny patterns (see `profile/table-profile.ts`). The prompt is
  * stored in the run's LLM traces and never logged.
  */
-import type { ColumnProfile, TableProfile } from '../profile/table-profile';
+import { describedValues, type ColumnProfile, type TableProfile } from '../profile/table-profile';
 import { contextBlock, type PromptContext } from '../../context/context-block';
 
 export interface DescribeBatch {
@@ -71,7 +73,8 @@ export function describeColumnLine(col: ColumnProfile, profile: TableProfile): s
     if (col.allEmpty) evidence.all_empty = true;
     if (col.min !== null || col.max !== null) evidence.range = [col.min, col.max];
     if (col.dateFormat) evidence.date_format = col.dateFormat;
-    if (col.sampleValues.length > 0) evidence.values = col.sampleValues;
+    const values = describedValues(col);
+    if (values.length > 0) evidence.values = values;
   } else {
     evidence.profile = 'unavailable';
   }
@@ -82,13 +85,17 @@ const EXAMPLES = `Example 1 (columns with evidence):
 {"name":"ord_dt","type":"date","distinct":812,"empty":"0%","range":["2021-01-03","2024-06-30"]}
 {"name":"sts_cd","type":"character varying","distinct":3,"empty":"0%","values":["A","C","P"]}
 {"name":"net_amt","type":"numeric","distinct":9310,"empty":"0%","range":["0.50","18250.00"]}
-→ {"name":"ord_dt","label":"Order Date","description":"Date the order was placed.","is_time":true,"synonyms":["order date","purchase date","date ordered"],"number_format":null}
-→ {"name":"sts_cd","label":"Status Code","description":"Order status code (A, C or P); the meaning of each code is not documented.","is_time":false,"synonyms":["status","order status"],"number_format":null}
-→ {"name":"net_amt","label":"Net Amount","description":"Net amount of the order.","is_time":false,"synonyms":["net amount","net revenue","net sales"],"number_format":{"kind":"amount","decimals":2,"currency":null,"percent_scale":null,"unit":null}}
+→ {"name":"ord_dt","label":"Order Date","description":"Date the order was placed.","is_time":true,"synonyms":["order date","purchase date","date ordered"],"number_format":null,"instructions":null}
+→ {"name":"sts_cd","label":"Status Code","description":"Order status code (A, C or P); the meaning of each code is not documented.","is_time":false,"synonyms":["status","order status"],"number_format":null,"instructions":null}
+→ {"name":"net_amt","label":"Net Amount","description":"Net amount of the order.","is_time":false,"synonyms":["net amount","net revenue","net sales"],"number_format":{"kind":"amount","decimals":2,"currency":null,"percent_scale":null,"unit":null},"instructions":null}
 
 Example 2 (opaque name, no evidence of meaning):
 {"name":"x7_flag","type":"integer","distinct":2,"empty":"40%","range":["0","1"]}
-→ {"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[],"number_format":null}`;
+→ {"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[],"number_format":null,"instructions":null}
+
+Example 3 (one meaning stored in several forms):
+{"name":"country","type":"text","distinct":5,"empty":"0%","values":["United States","Costa Rica","US","Italy","USA"]}
+→ {"name":"country","label":"Country","description":"Country of the supplier; the same country is written in more than one way.","is_time":false,"synonyms":["supplier country"],"number_format":null,"instructions":"The same country is stored in several forms, for example United States, US and USA. Check the stored values and include every form of the country asked for."}`;
 
 /**
  * How a prompt names the source of a query dataset: the tables it reads, never
@@ -126,7 +133,7 @@ export function buildDescribeDatasetPrompt(params: DescribePromptParams): string
 ${header}${summary}
 
 ## Column evidence (one JSON object per line)
-"distinct" and "empty" are measured on the sample. "unique" means almost every non-empty value is different. "all_empty" means no sampled row has a value. "values" are the most frequent values (cut to 25 characters). "profile": "unavailable" means no evidence could be read.
+"distinct" and "empty" are measured on the sample. "unique" means almost every non-empty value is different. "all_empty" means no sampled row has a value. "values" are the most frequent values (cut to 25 characters); they are all of them when there are as many as "distinct". "profile": "unavailable" means no evidence could be read.
 ${batch.columns.map((c) => describeColumnLine(c, profile)).join('\n')}
 ${params.instructions ? `\n## Instructions from the user\n${params.instructions}\n` : ''}
 ## Rules
@@ -136,13 +143,15 @@ ${params.instructions ? `\n## Instructions from the user\n${params.instructions}
 - Abbreviated or opaque names: describe them from their values and comments, or say that the meaning is unknown.
 - "is_time" is true only for date or time columns, or text columns with a "date_format".
 - "number_format" says how a number is written: "year", "code" (an identifier or a code), "count", "amount" (money), "percent", "unit" (a measure in "unit") or "number". It is null unless the evidence is clear, and always null for text, dates and booleans. Give "currency" only when the context, a comment or the column name states it, never because the values look like money. Use "percent" only when "range" or the context shows whether 0.5 or 50 means 50% ("percent_scale"), else null.
+- Look in "values" for one meaning stored in several forms: codes mixed with names, upper and lower case, abbreviations, spelling variants. Only then write the column's "instructions": say that the issue exists, give one example from "values" and say what to do, in at most two sentences. It is a note about the issue, not a list of the values or of what each one means. Different meanings are not several forms, and when you are not sure, it is null.
+- A description must not claim one format ("two-letter code") when "values" show several.
 - A column with "all_empty" gets a label only; its description is written by the system.
 - Return exactly one entry in "fields" for each column listed above, with "name" exactly as given. Do not add columns.
 - "dataset.name" is ${query ? 'the name of the dataset' : 'the table name without the schema'}: ${profile.name}.
 - Labels are short and readable ("Customer ID" for customer_id). Descriptions are one or two plain sentences.
 
 ## Output
-A JSON object: {"dataset": {"name", "label", "description" (string or null), "synonyms" (list), "instructions" (string or null)}, "fields": [{"name", "label", "description" (string or null), "is_time" (boolean), "synonyms" (list), "number_format" (null or {"kind", "decimals", "currency", "percent_scale", "unit"})}]}
+A JSON object: {"dataset": {"name", "label", "description" (string or null), "synonyms" (list), "instructions" (string or null)}, "fields": [{"name", "label", "description" (string or null), "is_time" (boolean), "synonyms" (list), "number_format" (null or {"kind", "decimals", "currency", "percent_scale", "unit"}), "instructions" (string or null)}]}
 
 ${EXAMPLES}
 ${params.previousError ? `\n## Your previous answer was rejected\n${params.previousError}\nAnswer again, correcting this.\n` : ''}`;

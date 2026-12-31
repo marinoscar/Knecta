@@ -17,13 +17,14 @@ import { acceptProposedFormat } from '../osi/number-format-proposal';
 import type { StoredNumberFormat } from '../osi/number-format-value';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import type { OSIDataset } from '../osi/types';
-import type { TableProfile } from '../profile/table-profile';
+import { describedValues, type TableProfile } from '../profile/table-profile';
 import { batchColumns, buildDescribeDatasetPrompt } from '../prompts/describe-dataset-prompt';
 import {
   DescribeField,
   DescribeOutput,
   DescribeOutputSchema,
   NeedsReview,
+  acceptFieldInstructions,
   buildDataset,
   validateDescribeAnswer,
 } from './describe-output';
@@ -195,8 +196,22 @@ export async function describeTable(
     opts.databaseName,
     { dataset: datasetPart ?? { name: profile.name, label: '', description: null, synonyms: [], instructions: null }, fields },
     formats,
+    acceptedInstructions(profile, fields),
   );
   return { ok: true, dataset, needsReview, numberFormats: tally, ...stats };
+}
+
+/** The field instructions to store, by lower-case column name (#1556). */
+function acceptedInstructions(profile: TableProfile, fields: DescribeField[]): Map<string, string> {
+  const columns = new Map(profile.columns.map((c) => [c.name.toLowerCase(), c]));
+  const accepted = new Map<string, string>();
+  for (const field of fields) {
+    const key = field.name.toLowerCase();
+    const column = columns.get(key);
+    const instructions = column && acceptFieldInstructions(field.instructions, describedValues(column));
+    if (instructions) accepted.set(key, instructions);
+  }
+  return accepted;
 }
 
 /** NF.6: what of the proposed number formats the column's evidence and the context bear out. */

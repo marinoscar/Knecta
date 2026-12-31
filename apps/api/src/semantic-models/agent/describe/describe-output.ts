@@ -16,8 +16,19 @@ import { resolveTimeFlag } from '../utils/time-flag';
 export const MAX_SYNONYMS = 10;
 export const MAX_SYNONYM_LENGTH = 100;
 
+/** Longest instruction of a field, in characters; a longer one is dropped. */
+export const MAX_FIELD_INSTRUCTIONS_LENGTH = 500;
+
 /** The description code writes for a column that is empty in every sampled row. */
 export const ALL_EMPTY_DESCRIPTION = 'No description: the column is empty in every row';
+
+/** As `NumberFormatAnswerSchema`: a missing or wrong instruction never fails the reading of an answer. */
+const FieldInstructionsAnswerSchema = z
+  .string()
+  .nullable()
+  .describe('At most two sentences, only when the values show one meaning stored in several forms: the issue, one example, what to do; else null')
+  .catch(({ input }) => input as never);
+FieldInstructionsAnswerSchema.isOptional = () => false;
 
 export const DescribeFieldSchema = z.object({
   name: z.string().min(1).describe('The column name, exactly as given'),
@@ -33,6 +44,7 @@ export const DescribeFieldSchema = z.object({
     .max(MAX_SYNONYMS)
     .describe('0-5 words a business user would type for this column (alternate terms, expanded abbreviation, domain words); empty when the meaning is unknown'),
   number_format: NumberFormatAnswerSchema,
+  instructions: FieldInstructionsAnswerSchema,
 });
 
 export const DescribeOutputSchema = z.object({
@@ -51,11 +63,12 @@ export const DescribeOutputSchema = z.object({
 });
 
 /**
- * How an answer is read: a proposed number format that is absent or wrong
- * never rejects the answer (`acceptProposedFormat` decides on it).
+ * How an answer is read: a proposed number format or field instruction that is
+ * absent or wrong never rejects the answer (`acceptProposedFormat` and
+ * `acceptFieldInstructions` decide on them).
  */
 const ReadDescribeOutputSchema = DescribeOutputSchema.extend({
-  fields: z.array(DescribeFieldSchema.extend({ number_format: z.unknown() })),
+  fields: z.array(DescribeFieldSchema.extend({ number_format: z.unknown(), instructions: z.unknown() })),
 });
 
 export type DescribeOutput = z.infer<typeof ReadDescribeOutputSchema>;
@@ -150,6 +163,17 @@ function cleanText(text: string | null | undefined): string | undefined {
   return t === '' ? undefined : t;
 }
 
+/** The instruction to store for a field, or undefined. One about values the model was not shown rests on nothing. Pure. */
+export function acceptFieldInstructions(proposed: unknown, shownValues: readonly string[]): string | undefined {
+  const text = typeof proposed === 'string' ? cleanText(proposed) : undefined;
+  return text && text.length <= MAX_FIELD_INSTRUCTIONS_LENGTH && shownValues.length > 0 ? text : undefined;
+}
+
+/** Fields of a dataset with an instruction, for the run report (#1556). Pure. */
+export function countFieldsWithInstructions(dataset: OSIDataset): number {
+  return (dataset.fields ?? []).filter((f) => !!(f.ai_context as OSIAIContext | undefined)?.instructions).length;
+}
+
 /** "order_date" → "Order Date". Pure. */
 export function humanizeName(name: string): string {
   return name
@@ -192,6 +216,8 @@ export function buildDataset(
   answer?: { dataset: DescribeOutput['dataset']; fields: DescribeField[] },
   /** Accepted number formats by lower-case column name (NF.6). */
   numberFormats?: ReadonlyMap<string, StoredNumberFormat>,
+  /** Accepted instructions by lower-case column name (#1556). */
+  fieldInstructions?: ReadonlyMap<string, string>,
 ): { dataset: OSIDataset; needsReview: NeedsReview[] } {
   const byName = new Map((answer?.fields ?? []).map((f) => [f.name.toLowerCase(), f]));
   const needsReview: NeedsReview[] = [];
@@ -206,13 +232,14 @@ export function buildDataset(
     } else if (answer && !a) {
       needsReview.push({ elementKey: `${profile.name}.${col.name}`, reasonCode: 'not_described' });
     }
+    const note = fieldInstructions?.get(col.name.toLowerCase());
     const field: OSIField = {
       name: col.name,
       expression: { dialects: [{ dialect: 'ANSI_SQL', expression: col.name }] },
       ...(isTime ? { dimension: { is_time: true } } : {}),
       label: cleanText(a?.label) ?? humanizeName(col.name),
       ...(description ? { description } : {}),
-      ai_context: { synonyms: sanitizeSynonyms(a?.synonyms, col.name) } as OSIAIContext,
+      ai_context: { synonyms: sanitizeSynonyms(a?.synonyms, col.name), ...(note ? { instructions: note } : {}) } as OSIAIContext,
     };
     const format = numberFormats?.get(col.name.toLowerCase());
     if (format) setKnectaValues(field as unknown as Record<string, unknown>, { [NUMBER_FORMAT_VALUE]: format });

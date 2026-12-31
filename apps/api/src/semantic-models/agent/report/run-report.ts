@@ -156,6 +156,8 @@ export interface RunDescribeReport {
   needsReview: { elementKey: string; reasonCode: string }[];
   /** Fields of the described datasets with an empty synonym list after sanitizing (SMS.5, #464). Absent in older reports. */
   fieldsWithoutSynonyms?: number;
+  /** Fields with an instruction: one meaning stored in several forms (#1556). A number only. Absent in older reports. */
+  fieldsWithInstructions?: number;
   /** NF.6: proposed number formats, for the report's `numberFormats`; not part of this section. */
   numberFormats?: { accepted: number; dropped: number };
 }
