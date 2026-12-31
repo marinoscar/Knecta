@@ -105,16 +105,13 @@ export interface OpenAiChatModelInput {
 export type ToolCallingMode = 'reasoning' | 'no_reasoning';
 
 /**
- * The Responses API without server-side state. It stores every response by
- * default (Chat Completions does not) and a next turn then refers to the
- * stored reasoning items, which fails for an organisation without storage.
- * `zdrEnabled` sends `store: false` and drops item ids from the history;
- * `include` returns the reasoning encrypted, and the client sends it back with
- * the tool results.
+ * Function tools on the Responses API. Nothing is stored there (`zdrEnabled`
+ * below), so `include` returns the reasoning encrypted and the client sends it
+ * back with the tool results. Only here: `modelKwargs` also goes into Chat
+ * Completions bodies.
  */
-const STATELESS_RESPONSES_FIELDS = {
+const TOOL_RESPONSES_FIELDS = {
   useResponsesApi: true,
-  zdrEnabled: true,
   modelKwargs: { include: ['reasoning.encrypted_content'] },
 };
 
@@ -164,11 +161,15 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
 
   const fields: Record<string, any> = {
     ...input.fields,
+    // #1560: the Responses API stores every response by default, and the library
+    // also chooses that API by itself. This sends `store: false` there and drops
+    // stored item ids from the history; Chat Completions does not read it.
+    zdrEnabled: true,
     ...(settings.temperature !== undefined ? { temperature: settings.temperature } : {}),
     ...(settings.effort
       ? { reasoning: { effort: settings.effort, ...(input.reasoningSummary && !withoutReasoning ? { summary: 'auto' } : {}) } }
       : {}),
-    ...(responsesForTools ? { ...STATELESS_RESPONSES_FIELDS, ...(input.responsesFields ?? {}) } : {}),
+    ...(responsesForTools ? { ...TOOL_RESPONSES_FIELDS, ...(input.responsesFields ?? {}) } : {}),
   };
 
   if (settings.effort) {

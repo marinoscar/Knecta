@@ -64,6 +64,7 @@ describe('LlmService', () => {
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0,
+          zdrEnabled: true,
         });
       });
     });
@@ -101,6 +102,7 @@ describe('LlmService', () => {
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0,
+          zdrEnabled: true,
         });
       });
 
@@ -126,6 +128,7 @@ describe('LlmService', () => {
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
           temperature: 0,
+          zdrEnabled: true,
         });
       });
     });
@@ -145,6 +148,7 @@ describe('LlmService', () => {
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0.5,
+          zdrEnabled: true,
         });
       });
 
@@ -182,6 +186,7 @@ describe('LlmService', () => {
           modelName: 'gpt-4o-mini',
           maxRetries: 3,
           temperature: 0,
+          zdrEnabled: true,
         });
       });
 
@@ -225,6 +230,7 @@ describe('LlmService', () => {
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
           temperature: 0,
+          zdrEnabled: true,
         });
       });
     });
