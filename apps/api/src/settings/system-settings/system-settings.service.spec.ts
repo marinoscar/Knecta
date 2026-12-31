@@ -367,7 +367,8 @@ describe('SystemSettingsService', () => {
       expect(await service.getAccessSettings()).toEqual(both(false, false));
     });
 
-    it('keeps the API OpenAI is called through on by default, changes it, keeps it on a replace and audits from and to (#1562)', async () => {
+    it.each(['openaiResponsesApi', 'azureOpenaiResponsesApi'] as const)('keeps the switch %s on by default, changes it alone, keeps it on a replace and audits from and to (#1562, #1563)', async (key) => {
+      const other = key === 'openaiResponsesApi' ? 'azureOpenaiResponsesApi' : 'openaiResponsesApi';
       let value: any = { ...DEFAULT_SYSTEM_SETTINGS };
       mockPrisma.systemSettings.findUnique.mockImplementation((async () => ({ ...mockSystemSettings, value })) as any);
       const write = async (next: any) => ({ ...mockSystemSettings, value: (value = next), version: 2 });
@@ -375,7 +376,7 @@ describe('SystemSettingsService', () => {
       (mockPrisma.systemSettings.upsert as jest.Mock).mockImplementation(async ({ update }: any) => write(update.value));
       mockPrisma.auditEvent.create.mockResolvedValue({} as any);
       const lastMeta = () => (mockPrisma.auditEvent.create.mock.calls.at(-1)![0] as any).data.meta;
-      const api = (enabled: boolean) => ({ openaiResponsesApi: { enabled } });
+      const api = (enabled: boolean) => ({ [key]: { enabled }, [other]: { enabled: true } });
       const rest = { ui: value.ui, features: value.features };
 
       expect((await service.getSettings()).llm).toEqual(api(true));
@@ -384,49 +385,53 @@ describe('SystemSettingsService', () => {
       // Nothing stored and nothing sent: a replace writes no block
       expect((await service.replaceSettings(rest, mockUserId)).llm).toEqual(api(true));
       expect(value).not.toHaveProperty('llm');
-      expect(lastMeta()).not.toHaveProperty('openaiResponsesApi');
+      expect(lastMeta()).not.toHaveProperty(key);
 
       // Saying what is already so is no change
       await service.patchSettings({ llm: api(true) }, mockUserId);
-      expect(lastMeta()).not.toHaveProperty('openaiResponsesApi');
+      expect(lastMeta()).not.toHaveProperty(key);
 
-      expect((await service.patchSettings({ llm: api(false) }, mockUserId)).llm).toEqual(api(false));
+      expect((await service.patchSettings({ llm: { [key]: { enabled: false } } }, mockUserId)).llm).toEqual(api(false));
       expect(value.llm).toEqual(api(false));
-      expect(lastMeta().openaiResponsesApi).toEqual({ from: true, to: false });
+      expect(lastMeta()[key]).toEqual({ from: true, to: false });
+      expect(lastMeta()).not.toHaveProperty(other);
       expect(await service.getLlmSettings()).toEqual(api(false));
 
       // An empty block or a patch of another block keeps it
-      for (const llm of [{}, { openaiResponsesApi: {} }]) {
+      for (const llm of [{}, { [key]: {} }, { [other]: { enabled: true } }]) {
         expect((await service.patchSettings({ llm }, mockUserId)).llm).toEqual(api(false));
-        expect(lastMeta()).not.toHaveProperty('openaiResponsesApi');
+        expect(lastMeta()).not.toHaveProperty(key);
       }
       expect((await service.patchSettings({ features: { webSearchEnabled: true } }, mockUserId)).llm).toEqual(api(false));
 
       // A replace without the block keeps the way back
-      for (const llm of [undefined, {}, { openaiResponsesApi: {} }]) {
+      for (const llm of [undefined, {}, { [key]: {} }, { [other]: { enabled: true } }]) {
         expect((await service.replaceSettings({ ...rest, llm }, mockUserId)).llm).toEqual(api(false));
         expect(value.llm).toEqual(api(false));
-        expect(lastMeta()).not.toHaveProperty('openaiResponsesApi');
+        expect(lastMeta()).not.toHaveProperty(key);
       }
 
       expect((await service.replaceSettings({ ...rest, llm: api(true) }, mockUserId)).llm).toEqual(api(true));
-      expect(lastMeta().openaiResponsesApi).toEqual({ from: false, to: true });
+      expect(lastMeta()[key]).toEqual({ from: false, to: true });
     });
 
     it.each([
       ['is not an object', 'off'],
       ['has a switch that is no boolean', { openaiResponsesApi: { enabled: 'no' } }],
+      ['has an Azure OpenAI switch that is no boolean', { azureOpenaiResponsesApi: { enabled: 'no' } }],
     ])('a stored llm block that %s reads as the default (#1562)', async (_name, llm) => {
       mockPrisma.systemSettings.findUnique.mockResolvedValue({ ...mockSystemSettings, value: { ...DEFAULT_SYSTEM_SETTINGS, llm } } as any);
-      expect(await service.getLlmSettings()).toEqual({ openaiResponsesApi: { enabled: true } });
-      expect((await service.getSettings()).llm).toEqual({ openaiResponsesApi: { enabled: true } });
+      expect(await service.getLlmSettings()).toEqual({ openaiResponsesApi: { enabled: true }, azureOpenaiResponsesApi: { enabled: true } });
+      expect((await service.getSettings()).llm).toEqual({ openaiResponsesApi: { enabled: true }, azureOpenaiResponsesApi: { enabled: true } });
     });
 
     it('the request bodies take the llm block and refuse a switch that is no boolean (#1562)', () => {
-      const off = { llm: { openaiResponsesApi: { enabled: false } } };
+      const off = { llm: { openaiResponsesApi: { enabled: false }, azureOpenaiResponsesApi: { enabled: false } } };
       expect(patchSystemSettingsSchema.parse(off)).toEqual(off);
       expect(updateSystemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {}, ...off }).llm).toEqual(off.llm);
-      expect(patchSystemSettingsSchema.safeParse({ llm: { openaiResponsesApi: { enabled: 'false' } } }).success).toBe(false);
+      for (const key of Object.keys(off.llm)) {
+        expect(patchSystemSettingsSchema.safeParse({ llm: { [key]: { enabled: 'false' } } }).success).toBe(false);
+      }
     });
 
     it('a patch of dataAgent.llm.maxOutputTokens keeps callTimeoutSeconds (DA6.1)', async () => {

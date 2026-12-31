@@ -120,9 +120,9 @@ describe('the credential and host of a model call (#879)', () => {
   });
 
   it.each([
-    ['openai', 'https://api.openai.com', OPENAI_OWN],
-    ['azure_openai', AZURE, AZURE_OWN],
-  ])('a saved %s provider does so on the Responses API and its fallback', async (type, host, credentials) => {
+    ['openai', 'https://api.openai.com', OPENAI_OWN, /\/chat\/completions$/],
+    ['azure_openai', AZURE, AZURE_OWN, /\/openai\/v1\/responses$/],
+  ])('a saved %s provider does so on the Responses API and its fallback', async (type, host, credentials, fallback) => {
     const { model, withoutReasoning } = await service(saved(OWN)).getToolCallingModel(
       type, { reasoningLevel: 'low' }, 'research_scope', { maxRetries: 0 },
     );
@@ -130,7 +130,7 @@ describe('the credential and host of a model call (#879)', () => {
     expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toMatch(/\/responses$/);
     fetchMock.mockClear();
     expect(await requestOf(withoutReasoning!)).toEqual({ host, credentials, account: [] });
-    expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toMatch(/\/chat\/completions$/);
+    expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toMatch(fallback);
   });
 
   it('the provider test uses the credential it is given', async () => {

@@ -221,15 +221,16 @@ describe('BenchmarksService.start', () => {
   });
 
   it.each([
-    ['no stored block', undefined, true],
-    ['the switch off', { openaiResponsesApi: { enabled: false } }, false],
-  ])('keeps the API OpenAI was called through in the snapshot: %s (#1562)', async (_name, llm, enabled) => {
+    ['no stored block', undefined, true, true],
+    ['the switch off', { openaiResponsesApi: { enabled: false } }, false, true],
+    ['the Azure OpenAI switch off', { azureOpenaiResponsesApi: { enabled: false } }, true, false],
+  ])('keeps the APIs OpenAI and Azure OpenAI were called through in the snapshot: %s (#1562, #1563)', async (_name, llm, openai, azure) => {
     const d = deps();
     d.settings.getSettings.mockResolvedValue({ ...(await d.settings.getSettings()), llm });
     const prisma = new FakePrisma();
     const service = makeService(prisma, new FakeExecutor(prisma), d);
     await service.waitForIdle((await service.start(input(), USER)).id);
-    expect(prisma.benchmark.rows[0].settingsSnapshot.llm).toEqual({ openaiResponsesApi: { enabled } });
+    expect(prisma.benchmark.rows[0].settingsSnapshot.llm).toEqual({ openaiResponsesApi: { enabled: openai }, azureOpenaiResponsesApi: { enabled: azure } });
   });
 
   it('returns 409 BENCHMARK_RUNNING while another benchmark is queued or running', async () => {

@@ -1343,13 +1343,20 @@ export const llmSettingsSchema = z.object({
       enabled: z.boolean().default(true),
     })
     .default({}),
+  azureOpenaiResponsesApi: z
+    .object({
+      /** Off: calls to Azure OpenAI go to the deployment address with the saved API version, as before #1563. */
+      enabled: z.boolean().default(true),
+    })
+    .default({}),
 });
 
 export type LlmSettings = z.infer<typeof llmSettingsSchema>;
 
-/** Used by PATCH and by PUT: a replace that leaves the switch out keeps it. */
+/** Used by PATCH and by PUT: a replace that leaves a switch out keeps it. */
 export const llmSettingsPatchSchema = z.object({
   openaiResponsesApi: z.object({ enabled: z.boolean().optional() }).optional(),
+  azureOpenaiResponsesApi: z.object({ enabled: z.boolean().optional() }).optional(),
 });
 
 export type LlmSettingsPatch = z.infer<typeof llmSettingsPatchSchema>;
@@ -1361,7 +1368,10 @@ export function resolveLlmSettings(raw: unknown): LlmSettings {
 }
 
 export function mergeLlmSettings(current: LlmSettings, patch: LlmSettingsPatch | undefined): LlmSettings {
-  return { openaiResponsesApi: { enabled: patch?.openaiResponsesApi?.enabled ?? current.openaiResponsesApi.enabled } };
+  return {
+    openaiResponsesApi: { enabled: patch?.openaiResponsesApi?.enabled ?? current.openaiResponsesApi.enabled },
+    azureOpenaiResponsesApi: { enabled: patch?.azureOpenaiResponsesApi?.enabled ?? current.azureOpenaiResponsesApi.enabled },
+  };
 }
 
 export const systemSettingsSchema = z.object({

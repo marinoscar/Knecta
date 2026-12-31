@@ -1,6 +1,7 @@
 /**
  * #1562: the address and the whole body of each call of the models LlmService
- * builds, with the switch `llm.openaiResponsesApi.enabled` on and off. The
+ * builds, with the switches `llm.openaiResponsesApi.enabled` and
+ * `llm.azureOpenaiResponsesApi.enabled` (#1563) on and off. The
  * installed clients run as they are, against a fake `fetch` (a local server for
  * a model server of one's own), which refuses every request after recording it.
  */
@@ -9,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { tools as openAiTools } from '@langchain/openai';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
 import { z } from 'zod';
-import { json, responseObject } from '../../test/helpers/openai-wire';
+import { json, responseObject, sse, textDelta } from '../../test/helpers/openai-wire';
 import { LlmService, type LlmModelConfig } from './llm.service';
 
 type Sent = { url: string; body: any };
@@ -95,12 +96,12 @@ const ENVIRONMENT: Record<string, string> = {
 };
 
 /** `saved` null: the provider of the environment. `enabled` undefined: a service without settings, so the default. */
-function service(saved: Record<string, unknown> | null, type: string, enabled: boolean | undefined) {
+function service(saved: Record<string, unknown> | null, type: string, enabled: boolean | undefined, azure = enabled, environment: Record<string, string | undefined> = ENVIRONMENT) {
   return new LlmService(
-    { get: (key: string) => (saved ? undefined : ENVIRONMENT[key]) } as any,
+    { get: (key: string) => (saved ? undefined : environment[key]) } as any,
     { getDecryptedConfig: async () => saved, getDefaultProviderType: async () => type, getModelFacts: async () => [] } as any,
     undefined,
-    enabled === undefined ? undefined : ({ getLlmSettings: async () => ({ openaiResponsesApi: { enabled } }) } as any),
+    enabled === undefined ? undefined : ({ getLlmSettings: async () => ({ openaiResponsesApi: { enabled }, azureOpenaiResponsesApi: { enabled: azure } }) } as any),
   );
 }
 
@@ -321,7 +322,7 @@ describe.each([
   });
 });
 
-describe('the other providers send the same with the switch on and off (#1562)', () => {
+describe('the other providers, and Azure OpenAI with its own switch off, send the same with the switch on and off (#1562, #1563)', () => {
   const CALLED = ['plain', 'stream', 'structured', 'structuredStream', 'tools'] as const;
   const MESSAGES = [{ role: 'system', content: 's' }, USER];
 
@@ -409,7 +410,7 @@ describe('the other providers send the same with the switch on and off (#1562)',
 
   describe.each(PROVIDERS)('%s', (_name, type, saved, expected) => {
     it.each([true, false])('switch %s', async (enabled) => {
-      const llm = service(saved(), type, enabled);
+      const llm = service(saved(), type, enabled, type.startsWith('azure') ? false : enabled);
       const wanted = expected();
       const got: Record<string, Sent> = {};
       for (const name of CALLED) got[name] = await send(llm, type, name);
@@ -418,5 +419,92 @@ describe('the other providers send the same with the switch on and off (#1562)',
       if (wanted.noReasoning) got.noReasoning = await request(CALLS.tools(withoutReasoning!));
       expect(got).toStrictEqual(wanted);
     });
+  });
+});
+
+/** #1563: every chat call goes to the v1 address, whatever API version is saved. */
+describe('Azure OpenAI with its switch on', () => {
+  const SAVED = { apiKey: 'k', endpoint: 'https://x.openai.azure.com', deployment: 'prod', model: 'gpt-5.2' };
+  const version = (apiVersion?: string) => ({ ...ENVIRONMENT, 'llm.azure.deployment': 'gpt-5.2', 'llm.azure.apiVersion': apiVersion });
+  const V1 = 'https://x.openai.azure.com/openai/v1/responses';
+  const ENV_V1 = 'https://env.openai.azure.com/openai/v1/responses';
+
+  describe.each([
+    ['saved, no API version', V1, 'prod', () => service(SAVED, 'azure_openai', false, true)],
+    ['saved, 2024-02-01', V1, 'prod', () => service({ ...SAVED, apiVersion: '2024-02-01' }, 'azure_openai', false, true)],
+    ['saved, 2025-03-01-preview', V1, 'prod', () => service({ ...SAVED, apiVersion: '2025-03-01-preview' }, 'azure_openai', false, true)],
+    ['saved, without a settings service', V1, 'prod', () => service(SAVED, 'azure_openai', undefined)],
+    ['environment, no API version', ENV_V1, 'gpt-5.2', () => service(null, 'azure_openai', false, true, version())],
+    ['environment, 2024-02-01', ENV_V1, 'gpt-5.2', () => service(null, 'azure_openai', false, true, version('2024-02-01'))],
+    ['environment, 2025-03-01-preview', ENV_V1, 'gpt-5.2', () => service(null, 'azure_openai', false, true, version('2025-03-01-preview'))],
+  ])('%s', (_name, url, model, make) => {
+    const base = { model, store: false, max_output_tokens: 16_000, reasoning: { effort: 'low' }, text: {} };
+    // Named by the deployment, so the library writes `system` for `prod`
+    const role = model === 'prod' ? 'system' : 'developer';
+    const extract = { tools: [{ type: 'function', name: 'x', parameters: SCHEMA, strict: false }], tool_choice: { type: 'function', name: 'x' } };
+    const EXPECTED: Record<CallName, object> = {
+      plain: { ...base, stream: false, input: [{ type: 'message', role, content: 's' }, ...INPUT] },
+      stream: { ...base, stream: true, input: INPUT },
+      structured: { ...base, stream: false, input: INPUT, ...extract },
+      structuredStream: { ...base, stream: true, input: INPUT, ...extract },
+      tools: { ...base, stream: false, input: INPUT, tools: responsesTools(false) },
+      toolsStream: { ...base, stream: true, input: INPUT, tools: responsesTools(false) },
+      web: { ...base, stream: false, input: INPUT, tools: WEB },
+      webStream: { ...base, stream: true, input: INPUT, tools: WEB },
+    };
+
+    it('every call, the two clients for function tools included', async () => {
+      const llm = make();
+      const got: Record<string, Sent> = {};
+      for (const name of Object.keys(CALLS) as CallName[]) got[name] = await send(llm, 'azure_openai', name);
+      const { model: withEffort, withoutReasoning } = await toolClient(llm, 'azure_openai');
+      got.toolClient = await request(CALLS.tools(withEffort));
+      got.noReasoning = await request(CALLS.tools(withoutReasoning!));
+
+      const wanted: Record<string, object> = {
+        ...EXPECTED,
+        toolClient: { ...EXPECTED.tools, include: ['reasoning.encrypted_content'] },
+        noReasoning: { ...EXPECTED.tools, reasoning: { effort: 'none' } },
+      };
+      expect(got).toStrictEqual(Object.fromEntries(Object.entries(wanted).map(([name, body]) => [name, { url, body }])));
+    });
+  });
+
+  it('a reasoning summary is not requested', async () => {
+    const model = await service(SAVED, 'azure_openai', true).getChatModel('azure_openai', CONFIG, { ...CLIENT, reasoningSummary: true });
+    expect((await request(CALLS.plain(model))).body.reasoning).toEqual({ effort: 'low' });
+  });
+
+  it('a deployment with the name of a search model or of a gpt-4 goes there too', async () => {
+    for (const deployment of ['gpt-4o-search-preview', 'gpt-4-prod']) {
+      const llm = service({ ...SAVED, deployment }, 'azure_openai', true);
+      for (const call of ['plain', 'structured', 'tools'] as const) {
+        const { url, body } = await send(llm, 'azure_openai', call);
+        expect([url, body.model]).toEqual([V1, deployment]);
+      }
+    }
+  });
+
+  it.each(['invoke', 'stream'] as const)('a structured reply is read from the forced function call (%s)', async (way) => {
+    const call = { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'x', arguments: '{"a":"1"}', status: 'completed' };
+    const response = responseObject(null, { output: [call] });
+    const events = [
+      { type: 'response.output_item.added', output_index: 0, item: { ...call, arguments: '' } },
+      { type: 'response.function_call_arguments.delta', output_index: 0, item_id: 'fc_1', delta: '{"a":' },
+      { type: 'response.function_call_arguments.delta', output_index: 0, item_id: 'fc_1', delta: '"1"}' },
+      { type: 'response.completed', response },
+    ];
+    globalThis.fetch = (async (_url: any, init: any) => (JSON.parse(init.body).stream ? sse(events) : json(response))) as typeof fetch;
+    const model = structured(await service(SAVED, 'azure_openai', true).getChatModel('azure_openai', CONFIG, CLIENT));
+    let reply: any;
+    if (way === 'invoke') reply = await model.invoke('q');
+    else for await (const part of await model.stream('q')) reply = { ...reply, ...part };
+    expect(reply.parsed).toEqual({ a: '1' });
+  });
+
+  it('a stream that carries an error after status 200 ends with that error', async () => {
+    globalThis.fetch = (async () => sse([textDelta('he'), { type: 'error', code: 'server_error', message: 'broke off' }])) as unknown as typeof fetch;
+    const model = await chatModel(service(SAVED, 'azure_openai', true), 'azure_openai');
+    await expect(CALLS.stream(model)).rejects.toMatchObject({ status: 500, code: 'server_error' });
   });
 });

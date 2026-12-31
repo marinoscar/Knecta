@@ -186,14 +186,17 @@ describe('the usage of the models LlmService builds (#989)', () => {
     expect(gate).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['openai', 'azure_openai'])('%s: the Responses API reports the same, streamed or not', async (provider) => {
+  it.each([
+    ['openai', 'completions'],
+    ['azure_openai', 'responses'],
+  ])('%s: the Responses API reports the same, streamed or not', async (provider, fallback) => {
     const { model, withoutReasoning } = await service().getToolCallingModel(provider, { model: 'gpt-5.2', reasoningLevel: 'low' }, 'research_scope');
     await startAiUsage(context, async () => {
       await model.bindTools!([TOOL]).invoke(PROMPT);
       await drain(await model.stream(PROMPT));
       await withoutReasoning!.bindTools!([TOOL]).invoke(PROMPT);
     });
-    expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname.split('/').pop())).toEqual(['responses', 'responses', 'completions']);
+    expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname.split('/').pop())).toEqual(['responses', 'responses', fallback]);
     expect(rows()).toHaveLength(3);
     for (const row of rows()) {
       expect(row).toMatchObject({ provider, model: 'gpt-5.2', inputTokens: 70, cachedInputTokens: 30, outputTokens: 30, reasoningTokens: 20, estimated: false });

@@ -128,13 +128,13 @@ describe('LlmService', () => {
           configuration: {
             organization: null,
             project: null,
-            baseURL: 'https://test.openai.azure.com/openai/deployments/gpt-4o',
-            defaultQuery: { 'api-version': '2024-02-01' },
+            baseURL: 'https://test.openai.azure.com/openai/v1',
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
+          modelName: 'gpt-4o',
           temperature: 0,
           zdrEnabled: true,
-          // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
+          useResponsesApi: true,
           responses: expect.any(CheckedResponses),
         });
       });
@@ -236,13 +236,13 @@ describe('LlmService', () => {
           configuration: {
             organization: null,
             project: null,
-            baseURL: 'https://test.openai.azure.com/openai/deployments/gpt-4o-mini',
-            defaultQuery: { 'api-version': '2024-02-01' },
+            baseURL: 'https://test.openai.azure.com/openai/v1',
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
+          modelName: 'gpt-4o-mini',
           temperature: 0,
           zdrEnabled: true,
-          // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
+          useResponsesApi: true,
           responses: expect.any(CheckedResponses),
         });
       });
@@ -429,10 +429,10 @@ describe('LlmService', () => {
           configuration: {
             organization: null,
             project: null,
-            baseURL: 'https://test.openai.azure.com/openai/deployments/o1',
-            defaultQuery: { 'api-version': '2024-02-01' },
+            baseURL: 'https://test.openai.azure.com/openai/v1',
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
+          modelName: 'o1',
           reasoning: { effort: 'high' },
           }),
         );

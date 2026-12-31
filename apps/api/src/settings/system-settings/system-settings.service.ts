@@ -92,10 +92,13 @@ function accessSwitchChanges(before: unknown, after: unknown): Record<string, { 
   return Object.fromEntries(switches.filter(([, was, is]) => was !== is).map(([key, was, is]) => [key, { from: was, to: is }]));
 }
 
-/** For the audit row: the change of `llm.openaiResponsesApi.enabled` (#1562), the API every call to OpenAI uses. */
-function openAiApiChange(before: unknown, after: unknown): { openaiResponsesApi?: { from: boolean; to: boolean } } {
-  const [from, to] = [before, after].map((value) => resolveLlmSettings(value).openaiResponsesApi.enabled);
-  return from === to ? {} : { openaiResponsesApi: { from, to } };
+/** For the audit row: the switches of the `llm` block a write changed (#1562, #1563), each with from and to. */
+function llmSwitchChanges(before: unknown, after: unknown): Record<string, { from: boolean; to: boolean }> {
+  const [from, to] = [before, after].map(resolveLlmSettings);
+  const keys: Array<keyof LlmSettings> = ['openaiResponsesApi', 'azureOpenaiResponsesApi'];
+  return Object.fromEntries(
+    keys.filter((key) => from[key].enabled !== to[key].enabled).map((key) => [key, { from: from[key].enabled, to: to[key].enabled }]),
+  );
 }
 
 @Injectable()
@@ -268,7 +271,7 @@ export class SystemSettingsService {
       newValue: validated,
       ...partialAnswerModeChange(stored?.dataAgent, validated.dataAgent),
       ...accessSwitchChanges(stored?.access, validated.access),
-      ...openAiApiChange(stored?.llm, validated.llm),
+      ...llmSwitchChanges(stored?.llm, validated.llm),
     });
 
     this.logger.log(`System settings replaced by user: ${userId}`);
@@ -503,7 +506,7 @@ export class SystemSettingsService {
       resultingValue: validated,
       ...partialAnswerModeChange(current.dataAgent, validated.dataAgent),
       ...accessSwitchChanges(current.access, validated.access),
-      ...openAiApiChange(current.llm, validated.llm),
+      ...llmSwitchChanges(current.llm, validated.llm),
     });
 
     this.logger.log(`System settings patched by user: ${userId}`);

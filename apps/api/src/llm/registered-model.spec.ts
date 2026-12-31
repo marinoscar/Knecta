@@ -28,7 +28,7 @@ const providers: Record<string, { config: Record<string, unknown>; model: string
   azure_openai: {
     config: { apiKey: 'k', endpoint: AZURE, deployment: 'prod', model: 'gpt-5.2', apiVersion: '2025-04-01-preview' },
     model: 'cheap',
-    address: `${AZURE}/openai/deployments/cheap/chat/completions?api-version=2025-04-01-preview`,
+    address: `${AZURE}/openai/v1/responses`,
   },
 };
 
@@ -69,8 +69,6 @@ describe('the request of an answer on a registered model (#1388)', () => {
     const body = JSON.parse(String(init.body));
     return { address: String(input?.url ?? input), model: body.model, temperature: body.temperature, effort: body.reasoning_effort ?? body.reasoning?.effort };
   }
-  /** Azure OpenAI reads the deployment from the address; the client then states its own default in the body. */
-  const inBody = (type: string, model: string) => (type === 'azure_openai' ? expect.any(String) : model);
   const drain = async (stream: AsyncIterable<unknown>) => {
     for await (const _ of stream) void _;
   };
@@ -80,7 +78,7 @@ describe('the request of an answer on a registered model (#1388)', () => {
     const { ref, config } = answerOn(type, model);
     const { models } = await serviceOf(type).getPhaseModels(ref, config, { maxRetries: 0 });
     for (const phase of ['default', 'router', 'sql', 'explainer'] as const) {
-      expect(await sent(() => models[phase].invoke('q'))).toMatchObject({ address, model: inBody(type, model) });
+      expect(await sent(() => models[phase].invoke('q'))).toMatchObject({ address, model });
     }
   });
 
@@ -89,7 +87,7 @@ describe('the request of an answer on a registered model (#1388)', () => {
     const dataAgent = { [type]: { model: 'other-model', temperature: 0.3, phases: { sql: { model: 'other-step-model' } } } };
     const { ref, config } = answerOn(type, model, null, dataAgent);
     const { models } = await serviceOf(type).getPhaseModels(ref, config, { maxRetries: 0 });
-    expect(await sent(() => models.sql.invoke('q'))).toMatchObject({ address, model: inBody(type, model) });
+    expect(await sent(() => models.sql.invoke('q'))).toMatchObject({ address, model });
     expect(config).toMatchObject({ temperature: 0.3 });
   });
 
@@ -104,11 +102,13 @@ describe('the request of an answer on a registered model (#1388)', () => {
 
   describe('two Azure OpenAI deployments of one provider', () => {
     const service = serviceOf('azure_openai');
-    const chat = (deployment: string) => `${AZURE}/openai/deployments/${deployment}/chat/completions?api-version=2025-04-01-preview`;
+    /** The switch on (#1563): one address, the deployment in the body. Off: the deployment in the address, and the client's own default in the body. */
+    const v1 = (deployment: string) => ({ address: `${AZURE}/openai/v1/responses`, model: deployment });
+    const chat = (deployment: string) => ({ address: `${AZURE}/openai/deployments/${deployment}/chat/completions?api-version=2025-04-01-preview` });
     const tool = { type: 'function', function: { name: 'look', parameters: { type: 'object', properties: {} } } };
 
-    async function clients({ ref, config }: AnswerModel) {
-      const client = { maxRetries: 0 };
+    async function clients({ ref, config }: AnswerModel, responsesApi: boolean) {
+      const client = { maxRetries: 0, responsesApi };
       const { models } = await service.getPhaseModels(ref, config, client);
       const tools = await service.getToolCallingModel(ref, config, 'planner', client);
       const sql = (await service.resolvePhaseConfig(ref, config, 'sql')).config;
@@ -122,21 +122,21 @@ describe('the request of an answer on a registered model (#1388)', () => {
       };
     }
 
-    it('each is reached by every client: chat, structured, streaming, Responses and tool calling', async () => {
+    it.each([true, false])('each is reached by every client: chat, structured, streaming, Responses and tool calling (switch %s)', async (enabled) => {
       // A name the capability table knows, so that the Responses API is used
-      const requests = { prod: await clients(answerOn('azure_openai', 'prod')), 'gpt-5-mini': await clients(answerOn('azure_openai', 'gpt-5-mini')) };
+      const requests = { prod: await clients(answerOn('azure_openai', 'prod'), enabled), 'gpt-5-mini': await clients(answerOn('azure_openai', 'gpt-5-mini'), enabled) };
       for (const [deployment, by] of Object.entries(requests)) {
-        expect([by.chat.address, by.structured.address, by.streaming.address]).toEqual(Array(3).fill(chat(deployment)));
-        expect(by.responses).toMatchObject({ address: `${AZURE}/openai/responses?api-version=2025-04-01-preview`, model: deployment });
-        expect(by.tools).toMatchObject({ address: chat(deployment) });
+        const usual = enabled ? v1(deployment) : chat(deployment);
+        for (const call of [by.chat, by.structured, by.streaming, by.tools]) expect(call).toMatchObject(usual);
+        expect(by.responses).toMatchObject(enabled ? usual : { address: `${AZURE}/openai/responses?api-version=2025-04-01-preview`, model: deployment });
       }
     });
 
     it('a step with a deployment of its own, looked up by the name given for it', async () => {
       const { ref, config } = answerOn('azure_openai', 'prod', { sql: { model: 'cheap', lookupModel: 'gpt-4o', temperature: 0.4 } });
       const { models, info } = await service.getPhaseModels(ref, config, { maxRetries: 0 });
-      expect(await sent(() => models.sql.invoke('q'))).toMatchObject({ address: chat('cheap'), temperature: 0.4 });
-      expect(await sent(() => models.planner.invoke('q'))).toMatchObject({ address: chat('prod') });
+      expect(await sent(() => models.sql.invoke('q'))).toMatchObject({ ...v1('cheap'), temperature: 0.4 });
+      expect(await sent(() => models.planner.invoke('q'))).toMatchObject(v1('prod'));
       expect(info.sql).toEqual({ model: 'gpt-4o', reasoningEffort: null, temperature: 0.4 });
       // `model` of the provider describes its own deployment only
       expect(info.planner.model).toBe('gpt-5.2');
@@ -147,10 +147,10 @@ describe('the request of an answer on a registered model (#1388)', () => {
       expect((await service.getPhaseModels(ref, config)).info.sql.model).toBe('cheap');
     });
 
-    it('a plain `model` still names a model to look up and leaves the address (semantic model generation, benchmark arms)', async () => {
+    it('a plain `model` still names a model to look up and leaves the deployment (semantic model generation, benchmark arms)', async () => {
       const { models, info } = await service.getPhaseModels(PROVIDER, { model: 'cheap', phases: { sql: { model: 'gpt-4o' } } }, { maxRetries: 0 });
-      expect(await sent(() => models.sql.invoke('q'))).toMatchObject({ address: chat('prod') });
-      expect(await sent(() => models.default.invoke('q'))).toMatchObject({ address: chat('prod') });
+      expect(await sent(() => models.sql.invoke('q'))).toMatchObject(v1('prod'));
+      expect(await sent(() => models.default.invoke('q'))).toMatchObject(v1('prod'));
       expect(info.sql.model).toBe('gpt-4o');
     });
   });

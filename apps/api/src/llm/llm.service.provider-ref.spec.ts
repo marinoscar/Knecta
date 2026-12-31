@@ -27,23 +27,23 @@ describe('LlmService with the id of a provider', () => {
       getDefaultProviderType: async () => 'azure_openai',
     } as unknown as LlmProviderService,
   );
-  const address = async (ref: string) => ((await service.getChatModel(ref)) as any).clientConfig.baseURL;
+  const deployment = async (ref: string) => ((await service.getChatModel(ref)) as any).model;
 
   it('reaches that provider, and a type the one it reached before', async () => {
-    expect(await address(ONE)).toMatch(/deployments\/first$/);
-    expect(await address(TWO)).toMatch(/deployments\/second$/);
-    expect(await address('azure')).toMatch(/deployments\/first$/);
+    expect(await deployment(ONE)).toBe('first');
+    expect(await deployment(TWO)).toBe('second');
+    expect(await deployment('azure')).toBe('first');
     expect(await service.resolveModelName(TWO)).toBe('second');
     expect(await service.resolveProviderType(TWO)).toBe('azure_openai');
     expect((await service.resolvePhaseConfig(TWO, undefined, 'sql')).info.model).toBe('second');
   });
 
-  it('keeps the deployment in the address and looks a step up by its own name', async () => {
+  it('calls the deployment and looks a step up by its own name', async () => {
     const steps = { phases: { sql: { lookupModel: 'gpt-4o', temperature: 0.4 } } };
     const { config, info } = await service.resolvePhaseConfig(TWO, steps, 'sql');
     expect(info).toEqual({ model: 'gpt-4o', reasoningEffort: null, temperature: 0.4 });
     const model = (await service.getChatModel(TWO, config)) as any;
-    expect(model.clientConfig.baseURL).toMatch(/deployments\/second$/);
+    expect(model.model).toBe('second');
     expect(model.temperature).toBe(0.4);
   });
 

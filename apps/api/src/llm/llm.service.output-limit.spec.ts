@@ -22,7 +22,7 @@ describe('output-token limit in the request', () => {
 
   it.each([
     ['openai', 'max_output_tokens'],
-    ['azure_openai', 'max_completion_tokens'],
+    ['azure_openai', 'max_output_tokens'],
     ['anthropic', 'max_tokens'],
     ['snowflake_cortex', 'max_completion_tokens'],
     ['databricks', 'max_tokens'],
