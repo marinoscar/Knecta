@@ -164,6 +164,13 @@ const RunReportSchema = jsonColumn(
         .object({ fields: z.number(), metrics: z.number(), dropped: z.number() })
         .optional()
         .describe('Number formats the run proposed and kept on fields and metrics, and proposals dropped. Absent in older reports.'),
+      describe: z
+        .object({
+          fieldsWithInstructions: z.number().optional().describe('Fields given an instruction because their column stores one meaning in several forms. Absent in older reports.'),
+        })
+        .passthrough()
+        .optional()
+        .describe('How the tables were described: counts and the elements to review.'),
     })
     .passthrough()
     .describe('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.'),

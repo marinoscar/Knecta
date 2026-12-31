@@ -516,6 +516,52 @@ describe('profileTable', () => {
     expect(p.columns.every((c) => c.status === 'inconclusive' && c.reasonCode === 'no_rows' && c.allEmpty === null)).toBe(true);
   });
 
+  describe('values for the describe prompt (#1556)', () => {
+    const columns = [col('region', 'text'), col('contact_email', 'text'), col('seen_on', 'text')];
+    // 20 regions, 3 addresses, and 10 dates that come before 10 other words by frequency
+    const rows = Array.from({ length: 100 }, (_, i) => ({
+      region: `Region ${String((i % 20) + 1).padStart(2, '0')}`,
+      contact_email: `${SENTINEL}${i % 3}@example.com`,
+      seen_on: i < 60 ? `2024-03-${10 + (i % 10)}` : `unknown ${(i % 10) + 1}`,
+    }));
+    const run = async (maxSampleValues: number) => {
+      const fake = fakeDiscovery(columns, rows);
+      const p = await profileTable(fake.discovery, input({ settings: { ...settings, maxSampleValues } }));
+      const by = Object.fromEntries(p.columns.map((c) => [c.name, c]));
+      const statementLimit = jest.mocked(fake.discovery.getTopValuesOfColumns).mock.calls[0][6];
+      return { p, by, calls: fake.calls, statementLimit };
+    };
+
+    it('keeps up to 50 values for the prompt and maxSampleValues for the model, in the same statement', async () => {
+      const { p, by, calls, statementLimit } = await run(5);
+      expect(by.region.describeValues).toHaveLength(20);
+      expect(by.region.sampleValues).toEqual(by.region.describeValues!.slice(0, 5));
+      expect(describeColumnLine(by.region, p)).toContain('Region 20');
+      expect(statementLimit).toBe(50);
+      expect(calls.values).toEqual([['region', 'seen_on']]);
+      expect(p.warehouseQueries).toBe(5);
+      // Dates are detected on the first values only, as before
+      expect(by.seen_on.describeValues).toHaveLength(20);
+      expect(by.seen_on.dateFormat).toBe('YYYY-MM-DD');
+    });
+
+    it('reads no value into the profile with maxSampleValues 0', async () => {
+      const { p, by, statementLimit } = await run(0);
+      expect(p.columns.every((c) => c.sampleValues.length === 0 && c.describeValues === undefined)).toBe(true);
+      expect(describeColumnLine(by.region, p)).not.toContain('values');
+      expect(statementLimit).toBe(10);
+      expect(p.warehouseQueries).toBe(5);
+    });
+
+    it('has none for a deny-pattern column', async () => {
+      const { p, by, calls } = await run(5);
+      expect(by.contact_email).toMatchObject({ sampleValues: [], sampleValuesReason: 'deny_pattern' });
+      expect(by.contact_email.describeValues).toBeUndefined();
+      expect([...calls.values.flat(), ...calls.singles]).not.toContain('contact_email');
+      expect(JSON.stringify(p)).not.toContain(SENTINEL);
+    });
+  });
+
   it('respects maxSampleValues and the sample size', async () => {
     const { discovery } = fakeDiscovery(COLUMNS, rowsOf(30));
     const p = await profileTable(discovery, input({ settings: { ...settings, sampleRows: 6, maxSampleValues: 2 } }));

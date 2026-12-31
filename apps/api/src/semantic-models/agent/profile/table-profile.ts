@@ -5,7 +5,8 @@
  * call: per column the distinct count, empty share, uniqueness and emptiness
  * flags, min and max of numeric and date columns, a detected date format for
  * text columns and up to `maxSampleValues` short sample values for
- * low-cardinality text columns; and the table and column comments.
+ * low-cardinality text columns (up to `LOW_CARDINALITY_MAX` for the describe
+ * prompt, #1556); and the table and column comments.
  *
  * Everything here is deterministic. A query that cannot run leaves the
  * column's evidence `inconclusive` (never a guess) and the table continues.
@@ -112,8 +113,18 @@ export interface ColumnProfile {
   dateFormat: string | null;
   /** Low-cardinality text columns only, at most `maxSampleValues`, each cut to 25 characters. Prompt and `sample_data` only. */
   sampleValues: string[];
+  /**
+   * More of the same values, up to `LOW_CARDINALITY_MAX`, so that the describe step sees one meaning stored in several
+   * forms (#1556). Read through `describedValues`, for the describe prompt only: never stored or logged.
+   */
+  describeValues?: string[];
   /** Why there are no sample values (deny pattern, not text, ...). */
   sampleValuesReason?: ColumnProfileReason;
+}
+
+/** The values of a column the describe prompt shows. Pure. */
+export function describedValues(col: ColumnProfile): string[] {
+  return col.describeValues ?? col.sampleValues;
 }
 
 export interface TableProfile extends SourceScope {
@@ -549,12 +560,15 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
     readable.push(p);
   }
 
-  const limit = Math.max(settings.maxSampleValues, DATE_FORMAT_PROBE_VALUES);
+  const probeValues = Math.max(settings.maxSampleValues, DATE_FORMAT_PROBE_VALUES);
+  // The describe prompt shows every value of a column with few of them (#1556)
+  const limit = settings.maxSampleValues > 0 ? Math.max(probeValues, LOW_CARDINALITY_MAX) : probeValues;
   const applyValues = (p: ColumnProfile, values: string[]) => {
     const lowCardinality = p.distinctCount !== null && p.distinctCount <= LOW_CARDINALITY_MAX && p.isUnique === false;
-    p.dateFormat = detectDateFormat(values);
+    p.dateFormat = detectDateFormat(values.slice(0, probeValues));
     if (lowCardinality && settings.maxSampleValues > 0) {
-      p.sampleValues = values.slice(0, settings.maxSampleValues).map((v) => v.substring(0, MAX_SAMPLE_VALUE_LENGTH));
+      p.describeValues = values.slice(0, LOW_CARDINALITY_MAX).map((v) => v.substring(0, MAX_SAMPLE_VALUE_LENGTH));
+      p.sampleValues = p.describeValues.slice(0, settings.maxSampleValues);
     } else {
       p.sampleValuesReason = 'high_cardinality';
     }
