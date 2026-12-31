@@ -693,6 +693,7 @@ Full requests, responses and codes: [`docs/API.md`](../API.md#llm-models). A mod
 - **Tests** take 10 per person per minute per API process, over all routes that run one (429 `RATE_LIMITED`), and count as [AI usage](AI-USAGE.md) `provider_test`, so they stop at the daily cap.
 - **`GET /api/llm/models`** is what anyone may choose from: name, description and provider name of models that are on, of providers that are on. Never the name at the provider, a step, a price or a test. Which of them a person gets is below.
 - **`available`** in the same answer is true when a question of the person finds something to answer with (#1394): a model of the list, or, when it is empty, what `ModelChoiceService` falls back to. `LlmService.canAnswer` then makes the client of that run, and sends nothing: a provider counts with a configuration that can be read, an environment type with its key. The answer names nothing of it. `AvailableModelsService` holds this, and home's `no_llm_provider` reads the same.
+- **`webSearch`** of each model says whether its provider can search the web (`openai`, `anthropic`, `azure_openai`; `llm/web-search-support.ts`). **`defaultWebSearch`** says the same of what a question of the person runs on when it names no model: the model `ModelChoiceService` picks or, with none, the provider or environment variables it falls back to; `false` when nothing answers. The question box uses both ([Web search](DATA_AGENT.md#web-search)).
 
 ### Who can use a model
 

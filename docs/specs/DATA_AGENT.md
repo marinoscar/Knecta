@@ -1161,6 +1161,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
 | `resolvedQuestion` | `isReply`, `rounds`: whether the message replied to a clarification, and the rounds of its chain; never the text (section 10, #850) | new |
 | `conversation` | `read`, `dataTurns`, `droppedMessages`, `droppedTurns`, `olderMessages`: counts only, on a `complete` message only when part of the conversation was not used, with its caveat in `caveats` (section 9, #1107) | new |
+| `webSearch` | `{ code }`, `web_search_unsupported` or `web_search_refused`: only when web search was on and the answer had none ([Web search](#web-search)) | new |
 | `error` | `no_datasets`, `planning_failed`, `llm_timeout`, `interrupted`, `abandoned`, `setup_failed`, `budget_exceeded`, `provider_not_available`, `no_user_message` on failed messages | changed |
 | `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the time limit (DA5.1; no `limitSeconds` when the model stopped making progress) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
@@ -1473,9 +1474,33 @@ The model is stored on the message as `metadata.answerModel` `{ id, name, provid
 
 ### Web search
 
-When the system setting `features.webSearchEnabled` (default off; Administration > Web search, `/admin/settings/web-search`) is on and the chat has not opted out (`data_chats.web_search_enabled`: null or true means on), a provider-specific search tool is created (`tools/web-search.tool.ts`). It is bound to the Executor's Python generation and SQL repair calls, the Verifier's code generation and the Explainer. The Planner and SQL Builder prompts mention it, but their structured-output calls bind no tool, so they cannot search. Search is for external context (definitions, benchmarks), never for finding tables or columns: the ontology is the only source of structure.
+When the system setting `features.webSearchEnabled` (default off; Administration > Web search, `/admin/settings/web-search`) is on and the chat has not opted out (`data_chats.web_search_enabled`: null or true means on), the answer gets the web search tool of the provider of its model (`tools/web-search.tool.ts`). Search is for external context (definitions, benchmarks), never for finding tables or columns: the ontology is the only source of structure.
 
-A new chat stores null in `web_search_enabled`, which means on. The chat page shows the switch as on unless the value is false, to everyone who can ask. It learns whether web search is available from `GET /api/data-agent/features` (`webSearch.enabled`), not from the system settings.
+**Which providers search** (`apps/api/src/llm/web-search-support.ts`, the only place that says so):
+
+| Provider type | Web search |
+|---|---|
+| `openai` | Yes, on the Responses API |
+| `anthropic` | Yes, at most 5 searches in one model call |
+| `azure_openai` | Yes, on the Azure v1 Responses API (below) |
+| `snowflake_cortex`, `databricks`, `openai_compatible` | No |
+
+**Where it is bound.** The Executor's Python generation and SQL repair calls, the Verifier's code generation, the Explainer, and in Deep research the outside-context call ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)). The Planner and SQL Builder prompts mention it, but their structured-output calls bind no tool, so they cannot search. An answer on an ontology without a semantic model ([section 21](#21-business-only-ontologies)) does not search and records nothing about it.
+
+**Azure OpenAI.** A call with the search tool goes to `<endpoint>/openai/v1/responses`, with no dated `api-version`, `store: false` and the deployment as `model` (`azureBuiltInToolFields`, `llm/openai-chat-factory.ts`). This has not been tried against a real Azure deployment. An administrator of the Azure subscription can block the `web_search` tool; the call is then refused.
+
+**A refused call.** When a call with the tool answers HTTP 400, 403 or 404, it is made again without the tool. The tool counts as refused only when that second call works; otherwise its error is thrown. Later calls of the same answer leave the tool out, and their prompts no longer mention web search. A refusal is remembered for that one answer only. The outside-context call of Deep research is not made again: without search it has nothing to add.
+
+**What the answer says.** When web search was on and the answer had none, `metadata.webSearch.code` says why, and a caveat with it:
+
+| Code | When | Caveat |
+|---|---|---|
+| `web_search_unsupported` | The provider type has no web search | "Web search is on, but the provider of this model has no web search, so the web was not searched for this answer." |
+| `web_search_refused` | The provider refused the call with the tool | "Web search is on, but the provider of this model refused it, so the web was not searched for this answer." |
+
+It is set on Standard and Deep research answers the graph ends `complete`, not on a clarification, a failed or a stopped answer. Without a code, the model could search; it may still have chosen not to.
+
+**In the chat.** A new chat stores null in `web_search_enabled`, which means on. The plus menu of the question box has **Web search**, shown as on unless the value is false, to everyone who can ask, while `GET /api/data-agent/features` says `webSearch.enabled` (not read from the system settings). When the model of the next question cannot search (`webSearch` of `GET /api/llm/models`, else `defaultWebSearch`), the item is disabled, shown as off, with "Not available for this model". The stored choice of the chat is kept and applies again with a model that can search.
 
 ### Frontend
 
