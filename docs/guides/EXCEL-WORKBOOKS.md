@@ -6,7 +6,7 @@ Change a semantic model or an ontology in Excel: export it, edit it, check it, i
 
 | You want to | Do this |
 |---|---|
-| Edit a semantic model or an ontology | Open it, choose **Export**, then **Excel workbook**, then **Download** |
+| Edit a semantic model or an ontology | Open it, choose **Export**, then **Excel workbook** (for an ontology also **Export workbook**), then **Download** |
 | Fill in an empty form | Choose **Import** (on an ontology, **Import business model**) and **Download a blank template**. Replace its example rows with yours |
 | Make a new semantic model from a workbook | On the list of semantic models, choose **From a file**. Give it a name and say which connection its tables are on |
 | Make a new ontology from a workbook | On the list of ontologies, choose **New ontology**, then **From a file** ([below](#a-new-ontology-from-a-workbook)) |
@@ -66,7 +66,7 @@ Before you use **Replace**, make sure the file is complete: a row you deleted or
 
 ## A YAML or JSON file of an ontology
 
-The same window takes the ontology as an Ossie file: choose **Import business model**, then **YAML or JSON**. Choose the file, and **Add a data links file** if you have one (10 MB together), then **Merge** or **Replace** and **Check the file**. Nothing is saved until you confirm, and the check goes on if you close the window. To get such a file, use **Export** and one of **Ontology (YAML or JSON)** or **Data links (YAML or JSON)**.
+The same window takes the ontology as an Ossie file: choose **Import business model**, then **YAML or JSON**. Choose the file, and **Add a data links file** if you have one (10 MB together), then **Merge** or **Replace** and **Check the file**. Nothing is saved until you confirm, and the check goes on if you close the window. To get such a file, use **Export**, then **Separate files**, and choose YAML or JSON for **Ontology** or **Data links**.
 
 **Data links** say which table and column hold a concept's data. They fit only the semantic model they were written for:
 

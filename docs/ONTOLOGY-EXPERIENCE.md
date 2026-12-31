@@ -387,7 +387,7 @@ Download offers the concept as YAML or JSON, and the whole ontology, mapping or 
 
 **Built (#1267).** The same screens as a semantic model ([EXCEL-WORKBOOKS](specs/EXCEL-WORKBOOKS.md), "Web behaviour"), for filling in and checking the business layer with people who work in Excel.
 
-- **Export**, in the page header, has **Excel workbook** first, then **Ontology (YAML)**, **Ontology (JSON)**, **Data links (YAML)**, **Data links (JSON)** and, for an ontology with a data graph, **Export to RDF**.
+- **Export**, in the page header, opens a window with **Complete package** (first and selected), **Excel workbook**, **Separate files** (ontology, data links and semantic model as YAML or JSON) and, for an ontology with a data graph, **RDF**.
 - **Import business model** first asks **Excel workbook** (default) or **YAML or JSON** (the same window: the file is checked and imported in the background, and its data links are shown after the changes). It is not offered while the ontology is built or deleted, and the page says why. A viewer without `ontologies:write` sees Export only.
 - **No concepts yet:** **New concept**, **Start from Excel** and "Download a blank template". The template has example rows, and the screen says to replace them.
 - **Preview:** grouped by concept, so a renamed concept and its new attributes read as one thing. A heading says `Renamed, was “Salesperson”` or "New concept"; the title counts both ("3 concepts, 7 changes"). At most 500 changes are listed, and it says so. A concept that has data already keeps its data columns: a warning names it and leads to it.

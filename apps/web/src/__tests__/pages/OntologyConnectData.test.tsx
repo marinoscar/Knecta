@@ -251,7 +251,7 @@ describe('Connect data', () => {
     expect(screen.queryByRole('button', { name: 'Connect data' })).not.toBeInTheDocument();
   });
 
-  it('keeps the actions in the header, with the Excel workbook first in Export', async () => {
+  it('keeps the actions in the header, with the complete package first in Export', async () => {
     permissions.add('ontologies:delete');
     now = ready;
     const user = userEvent.setup();
@@ -259,10 +259,10 @@ describe('Connect data', () => {
     const connect = await screen.findByRole('link', { name: 'Connect data' });
     const header = connect.closest('header') as HTMLElement;
     await user.click(within(header).getByRole('button', { name: 'Export' }));
-    const items = within(await screen.findByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent);
-    expect(items).toEqual(['Excel workbookEdit it in Excel, then import it again', 'Ontology (YAML)', 'Ontology (JSON)', 'Data links (YAML)', 'Data links (JSON)', 'Export to RDF']);
+    const exportWindow = await screen.findByRole('dialog');
+    expect(within(exportWindow).getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['package', 'excel', 'files', 'rdf']);
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     // Import asks which file first; YAML or JSON is the same window
     await user.click(within(header).getByRole('button', { name: 'More' }));

@@ -248,7 +248,8 @@ async function expectImportedTemplate(page: Page, ontology: string): Promise<voi
 async function exportWorkbook(page: Page, name: string): Promise<string> {
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export', exact: true }).click();
-  await page.getByRole('menuitem', { name: /Excel workbook/ }).click();
+  await page.getByRole('radio', { name: 'Excel workbook' }).check();
+  await page.getByRole('button', { name: 'Export workbook' }).click();
   const path = await saveDownload(await downloaded, name);
   const card = page.getByLabel('Excel export', { exact: true });
   await expect(card.getByText('Your workbook is ready')).toBeVisible();

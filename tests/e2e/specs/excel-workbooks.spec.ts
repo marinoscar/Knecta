@@ -138,11 +138,14 @@ async function saveDownload(download: Download, name: string): Promise<string> {
 
 // ─── The screens ─────────────────────────────────────────────────────────────
 
-/** Export > Excel workbook: the file downloads by itself when the job ends. */
+/** Export > Excel workbook (a menu on a semantic model, a window on an ontology): the file downloads by itself when the job ends. */
 async function exportWorkbook(page: Page, name: string): Promise<string> {
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export', exact: true }).click();
-  await page.getByRole('menuitem', { name: /Excel workbook/ }).click();
+  if (new URL(page.url()).pathname.startsWith('/ontologies/')) {
+    await page.getByRole('radio', { name: 'Excel workbook' }).check();
+    await page.getByRole('button', { name: 'Export workbook' }).click();
+  } else await page.getByRole('menuitem', { name: /Excel workbook/ }).click();
   const path = await saveDownload(await downloaded, name);
   const card = page.getByRole('region', { name: 'Excel export' }).or(page.getByLabel('Excel export', { exact: true }));
   await expect(card.getByText('Your workbook is ready')).toBeVisible();
@@ -501,8 +504,10 @@ test('6b. that ontology is exported as YAML, changed, checked and imported', asy
 
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Ontology (YAML)' }).click();
+  await page.getByRole('radio', { name: 'Separate files' }).check();
+  await page.getByRole('button', { name: 'Download ontology as YAML' }).click();
   const exported = await saveDownload(await downloaded, 'business-only.yaml');
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
   const description = 'Un trabajo que Andrés Castillo revisa.';
   const text = await readFile(exported, 'utf8');
   expect(text).toContain('Un trabajo que Gabriela Morales acepta.');

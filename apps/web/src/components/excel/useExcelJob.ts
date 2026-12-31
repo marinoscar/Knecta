@@ -77,8 +77,9 @@ export function useExcelJob(routes: ExcelRoutes, kind: ExcelJobKind, enabled = t
         if (!hasErrorCode(err, 'EXCEL_JOB_RUNNING')) throw err;
         const running = (err as { details?: { jobId?: string | null } }).details?.jobId;
         next = running ? await getExcelJob(latestRoutes.current, running) : await getLatestExcelJob(latestRoutes.current, kind);
-        // A job of another kind is not this one: say that work is going on
-        if (!next || next.kind !== kind) throw err;
+        // A job of another kind is not this one: say that work is going on. So is a
+        // job that is not named and whose latest one here has ended: that one is older
+        if (!next || next.kind !== kind || (!running && !isExcelLive(next))) throw err;
       }
       if (mine === round.current) {
         setJob(next);
