@@ -33,6 +33,20 @@ export function firstUsable(models: readonly AvailableModel[], ids: ReadonlyArra
 export const platformDefault = (models: readonly AvailableModel[]): AvailableModel | null => models.find((m) => m.isDefault) ?? models[0] ?? null;
 
 /**
+ * Whether the next question can search the web. The model is the first usable one of `ids`, else the
+ * default one, as the server picks it; with neither, `defaultWebSearch` speaks. Only a stated "no"
+ * counts: while the list is loading, or cannot be read, nothing is claimed.
+ */
+export function webSearchSupported(
+  models: readonly AvailableModel[],
+  ids: ReadonlyArray<string | null | undefined>,
+  defaultWebSearch: boolean | undefined,
+): boolean {
+  const model = firstUsable(models, ids) ?? models.find((m) => m.isDefault);
+  return (model ? model.webSearch : defaultWebSearch) !== false;
+}
+
+/**
  * The model of a new chat: the choice made in the box, the person's own default, the one last used in
  * this browser, the platform's default. `send` says whether the server has to be told: it knows the
  * two defaults itself, and with one model there is nothing to choose.

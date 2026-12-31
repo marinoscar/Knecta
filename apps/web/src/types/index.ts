@@ -863,6 +863,8 @@ export interface AvailableModel {
   description: string | null;
   provider: { id: string; name: string };
   isDefault: boolean;
+  /** Whether it can search the web. Absent from a server of the version before. */
+  webSearch?: boolean;
 }
 
 /** The model that was in use was taken away: `to` answers from now on (#1394). Both are display names. */

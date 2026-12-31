@@ -403,6 +403,26 @@ describe('AskComposer', () => {
       expect(onToggle).toHaveBeenCalledTimes(1);
       expect(row).toBeInTheDocument();
     });
+
+    it.each([
+      ['the menu', false],
+      ["the phone's sheet", true],
+    ])('shows it off with its reason for a model without it, in %s', async (_name, isPhone) => {
+      breakpoint.isPhone = isPhone;
+      const onToggle = vi.fn();
+      const { user } = setup({ modes: MODES, webSearch: { checked: true, unavailable: true, onToggle } });
+      await user.click(plus());
+      const row = await screen.findByRole('menuitemcheckbox', { name: 'Web search' });
+      expect(row).toHaveAttribute('aria-checked', 'false');
+      expect(row).toHaveAttribute('aria-disabled', 'true');
+      expect(row).toHaveAccessibleDescription('Not available for this model');
+      expect(row.querySelector('input[type="checkbox"]')).not.toBeChecked();
+      // The keyboard still reaches the row, so its reason can be heard
+      await user.keyboard('{End}');
+      expect(row).toHaveFocus();
+      await user.keyboard('{Enter}');
+      expect(onToggle).not.toHaveBeenCalled();
+    });
   });
 
   describe('disabled states', () => {

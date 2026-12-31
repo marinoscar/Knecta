@@ -468,9 +468,12 @@ export async function getLlmProviders(): Promise<{ providers: LLMProviderInfo[] 
   return api.get<{ providers: LLMProviderInfo[] }>('/llm/providers');
 }
 
-/** The models the caller may use, in the order to show, and whether a question of theirs would be answered at all. */
-export async function getLlmModels(): Promise<{ models: AvailableModel[]; available: boolean }> {
-  return api.get<{ models: AvailableModel[]; available: boolean }>('/llm/models');
+/**
+ * The models the caller may use, in the order to show, whether a question of theirs would be answered at all,
+ * and whether a question with no model from the list can search the web.
+ */
+export async function getLlmModels(): Promise<{ models: AvailableModel[]; available: boolean; defaultWebSearch?: boolean }> {
+  return api.get<{ models: AvailableModel[]; available: boolean; defaultWebSearch?: boolean }>('/llm/models');
 }
 
 export async function getLlmProviderById(id: string): Promise<LLMProviderDetail> {

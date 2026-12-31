@@ -13,7 +13,7 @@ import { PreferencesDialog } from '../components/data-agent/PreferencesDialog';
 import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceSuggestionBanner';
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { ModelNoticeBanner } from '../components/data-agent/ModelNoticeBanner';
-import { firstUsable, platformDefault, storeLastModelId } from '../components/ask';
+import { firstUsable, platformDefault, storeLastModelId, webSearchSupported } from '../components/ask';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyAccessRemovedNotice, OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
 import { AiBudgetNotice } from '../components/ai-usage/AiBudgetNotice';
@@ -69,7 +69,7 @@ export default function DataAgentPage() {
   const { settings: userSettings, updateSettings: updateUserSettings } = useUserSettings();
   // The activity log under the line: open or closed is the user's choice (DA5.2)
   const [activityLogOpen, setActivityLogOpen] = useActivityLogPreference(userSettings, updateUserSettings);
-  const { models, isLoading: modelsLoading, error: modelsError, noProvider, refresh: refreshModels } = useLlmModels();
+  const { models, isLoading: modelsLoading, error: modelsError, noProvider, defaultWebSearch, refresh: refreshModels } = useLlmModels();
   const features = useDataAgentFeatures();
   const globalWebSearchEnabled = features?.webSearch?.enabled === true;
   // Diagnostics downloads (DIAG.6): only while the switch is on
@@ -171,7 +171,9 @@ export default function DataAgentPage() {
   useEffect(() => {
     if (chosenModel && !modelsLoading && !modelsError && (models.length < 2 || !firstUsable(models, [chosenModel.id]))) chooseModel(null);
   }, [chosenModel, models, modelsLoading, modelsError, chooseModel]);
-  const nextModel = firstUsable(models, [chosenModel?.id, chat?.model?.id, userSettings?.defaultModelId]) ?? platformDefault(models);
+  const nextModelIds = [chosenModel?.id, chat?.model?.id, userSettings?.defaultModelId];
+  const nextModel = firstUsable(models, nextModelIds) ?? platformDefault(models);
+  const webSearchUnavailable = !webSearchSupported(models, nextModelIds, defaultWebSearch);
 
   // Load preferences when chat's ontology is available
   useEffect(() => {
@@ -544,6 +546,7 @@ export default function DataAgentPage() {
                 webSearchEnabled={chat?.webSearchEnabled !== false}
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
+                webSearchUnavailable={webSearchUnavailable}
                 onStop={cancelStream}
                 ontologyId={chat?.ontologyId}
                 ontologyName={chat?.ontology?.name}
