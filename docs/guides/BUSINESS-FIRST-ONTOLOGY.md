@@ -69,7 +69,7 @@ The ontology is created first, and the file is then checked. **Nothing from the 
 
 ![The preview of a workbook, by domain](../ux/screenshots/web-excel-ontology-first-import-desktop-dark.png)
 
-For a YAML or JSON file, **Import business model** opens with the check done: read the result and choose **Import**. It takes an Ossie 0.3 ontology file, such as the starter file.
+For a YAML or JSON file, the same window opens and checks it: read the result and choose **Import everything**. It takes an Ossie 0.3 ontology file, such as the starter file.
 
 | If | Then |
 |---|---|

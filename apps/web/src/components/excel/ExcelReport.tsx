@@ -5,6 +5,7 @@
 import { useState, type ReactNode } from 'react';
 import { Alert, AlertTitle, Box, Button, Checkbox, FormControlLabel, Typography } from '@mui/material';
 import TableChartIcon from '@mui/icons-material/TableChartOutlined';
+import DocumentIcon from '@mui/icons-material/DescriptionOutlined';
 import type { ExcelOutdated, ExcelRowChange, ExcelRowProblem } from '../../services/excelWorkbooks';
 import { formatDayMonth, useDisplayTimeZone } from '../../ui';
 import { CHANGE_WORDS, changeDetail, elementName, n, plural, problemText, type ExcelTotals } from './excelText';
@@ -12,10 +13,10 @@ import { CHANGE_WORDS, changeDetail, elementName, n, plural, problemText, type E
 /** How many changes show before "Show n more changes". */
 export const FIRST_CHANGES = 5;
 
-export function ReportFile({ name, line, action }: { name: string; line: ReactNode; action?: ReactNode }) {
+export function ReportFile({ name, line, action, document = false }: { name: string; line: ReactNode; action?: ReactNode; document?: boolean }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, border: 1, borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
-      <TableChartIcon color="success" aria-hidden />
+      {document ? <DocumentIcon color="primary" aria-hidden /> : <TableChartIcon color="success" aria-hidden />}
       <Box sx={{ flex: 1, minWidth: 160 }}>
         <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{name}</Typography>
         <Typography variant="body2" color="text.secondary">
@@ -119,9 +120,9 @@ export function problemsTitle(problems: readonly ExcelRowProblem[], total: numbe
   return `${plural(Math.max(total, problems.length), 'problem needs', 'problems need')} fixing`;
 }
 
-export function ProblemList({ problems, total, label }: { problems: readonly ExcelRowProblem[]; total: number; label: string }) {
+export function ProblemList({ problems, total, label, fileLabel = 'The workbook' }: { problems: readonly ExcelRowProblem[]; total: number; label: string; /** Heads the problems of no sheet. */ fileLabel?: string }) {
   const sheets = new Map<string, ExcelRowProblem[]>();
-  for (const p of problems) sheets.set(p.sheet ?? 'The workbook', [...(sheets.get(p.sheet ?? 'The workbook') ?? []), p]);
+  for (const p of problems) sheets.set(p.sheet ?? fileLabel, [...(sheets.get(p.sheet ?? fileLabel) ?? []), p]);
   return (
     <Box component="section" aria-label={label}>
       {[...sheets].map(([sheet, rows]) => (
@@ -131,13 +132,17 @@ export function ProblemList({ problems, total, label }: { problems: readonly Exc
           </Typography>
           <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
             {rows.map((p, i) => (
-              <Box component="li" key={`${p.row} ${p.column} ${p.code} ${i}`} sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: '80px 140px minmax(0, 1fr)' }, columnGap: 1.5, py: 1, borderTop: 1, borderColor: 'divider' }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {p.row === null ? '' : `Row ${p.row}`}
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {p.column ?? ''}
-                </Typography>
+              <Box component="li" key={`${p.row} ${p.column} ${p.code} ${i}`} sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: p.row === null && p.column === null ? 'minmax(0, 1fr)' : '80px 140px minmax(0, 1fr)' }, columnGap: 1.5, py: 1, borderTop: 1, borderColor: 'divider' }}>
+                {(p.row !== null || p.column !== null) && (
+                  <>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {p.row === null ? '' : `Row ${p.row}`}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {p.column ?? ''}
+                    </Typography>
+                  </>
+                )}
                 <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
                   {problemText(p)}
                 </Typography>

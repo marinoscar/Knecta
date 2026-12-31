@@ -5,7 +5,7 @@ import type { MyJob } from '../../services/jobs';
 import type { OntologyBuild, OntologyBuildStepKey, OntologyDeletionStepKey } from '../../types';
 import { isJobLive } from '../../types/jobProgress';
 import { CATCHES_UP, getDisplayTimeZone, startOfZonedDay, zonedDateKey } from '../../ui';
-import { excelStepTitle, ONTOLOGY_STEPS } from '../excel/excelText';
+import { excelStepTitle, FILE_STEPS, ONTOLOGY_STEPS } from '../excel/excelText';
 import { jobStepTitle as suiteStepTitle } from '../benchmarks/jobs/benchmarkJobText';
 import { importStepTitle } from '../data-imports/importText';
 import { stepTitle as buildStepTitle } from '../ontologies/build/buildText';
@@ -60,6 +60,8 @@ const WORDS: Record<string, JobWords> = {
   excel_export: { running: 'Preparing an Excel workbook', done: 'Excel workbook ready', noun: 'Export' },
   excel_check: { running: 'Checking an Excel workbook', done: 'Excel workbook checked', noun: 'Check' },
   excel_import: { running: 'Importing an Excel workbook', done: 'Excel workbook imported', noun: 'Import' },
+  document_check: { running: 'Checking a file', done: 'File checked', noun: 'Check' },
+  document_import: { running: 'Importing a file of concepts', done: 'File of concepts imported', noun: 'Import' },
   context_file: { running: 'Reading a context file', done: 'Context file read', noun: 'Reading' },
   component_checks: { running: 'Running component checks', done: 'Component checks finished', noun: 'Component checks' },
 };
@@ -79,6 +81,7 @@ function stepTitle(job: MyJob): string | null {
   if (!key) return null;
   if (progress.kind === 'context_file') return 'Reading the file';
   if (progress.kind.startsWith('excel_')) return excelStepTitle(key, job.subject.kind === 'ontology' ? ONTOLOGY_STEPS : undefined);
+  if (progress.kind.startsWith('document_')) return excelStepTitle(key, FILE_STEPS);
   if (type === 'ontology_build') return buildStepTitle(key as OntologyBuildStepKey, { kind: progress.kind as OntologyBuild['kind'] }) ?? null;
   if (type === 'ontology_deletion') return deletionStepTitle(key as OntologyDeletionStepKey);
   if (type === 'semantic_model_deletion') return modelDeletionStepTitle(key);
