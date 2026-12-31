@@ -1,13 +1,13 @@
 /**
- * A new semantic model from a workbook (#1266): the import dialog with a name
+ * A new semantic model from a workbook (#1266) or a YAML or JSON file (OSL.14): the import dialog with a name
  * and, when the file's sources are not known, the question which connection
  * each one is. Mounted while open.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { TextField } from '@mui/material';
 import { useCatalogTree } from '../semantic-models/wizard/useCatalogTree';
 import { NewModelSourceStep } from '../semantic-models/interchange/NewModelSourceStep';
-import { answersForRequest, isAnswered, MAX_MODEL_NAME, mergeAsked, resolveAnswers, UNNAMED, withDatabases, type SourceAnswer, type SourceName } from '../semantic-models/interchange/newModelSources';
+import { answersForRequest, isAnswered, MAX_MODEL_NAME, mergeAsked, resolveAnswers, UNNAMED, modelNameFrom, withDatabases, type SourceAnswer, type SourceName } from '../semantic-models/interchange/newModelSources';
 import type { ExcelReport, NewModelExcelFields } from '../../services/excelWorkbooks';
 import { ExcelImportDialog, type ExcelImportDialogProps } from './ExcelImportDialog';
 
@@ -46,7 +46,9 @@ function requestOf(name: string, answers: SourceAnswer[], carried: ExcelReport['
 export function NewModelExcelDialog(props: ExcelImportDialogProps) {
   const tree = useCatalogTree();
   const [name, setName] = useState('');
-  const [ownName, setOwnName] = useState(false);
+  /** A ref: the name in a file arrives after the file is read. */
+  const ownName = useRef(false);
+  const words = props.subject.words;
   const [asked, setAsked] = useState<SourceName[]>([]);
   const [connectionOf, setConnectionOf] = useState<ReadonlyMap<string, string>>(new Map());
   const [databaseOf, setDatabaseOf] = useState<ReadonlyMap<string, string>>(new Map());
@@ -80,7 +82,16 @@ export function NewModelExcelDialog(props: ExcelImportDialogProps) {
         sourcesReady: answers.every(isAnswered),
         request: (carried) => requestOf(name, answers, carried),
         onFile: (file) => {
-          if (!ownName) setName(file.name.replace(/\.xlsx$/i, '').slice(0, MAX_MODEL_NAME));
+          if (!ownName.current) {
+            setName(file.name.replace(/\.(xlsx|ya?ml|json)$/i, '').slice(0, MAX_MODEL_NAME));
+            // A document usually states the name itself
+            if (words?.kind === 'yaml') {
+              void file.text().then((text) => {
+                const inside = modelNameFrom(text, file.name);
+                if (inside && !ownName.current) setName(inside);
+              });
+            }
+          }
           // Another file: its sources are asked anew, and reports are read from its check on
           setAsked([]);
           setConnectionOf(new Map());
@@ -95,7 +106,7 @@ export function NewModelExcelDialog(props: ExcelImportDialogProps) {
             value={name}
             onChange={(e) => {
               setName(e.target.value);
-              setOwnName(e.target.value !== '');
+              ownName.current = e.target.value !== '';
             }}
             inputProps={{ maxLength: MAX_MODEL_NAME }}
           />
@@ -103,7 +114,7 @@ export function NewModelExcelDialog(props: ExcelImportDialogProps) {
         sources:
           asked.length > 0 ? (
             <NewModelSourceStep
-              intro="Choose the connection and the database for each source of the workbook, then check again."
+              intro={`Choose the connection and the database for each source of the ${words?.noun ?? 'workbook'}, then check again.`}
               answers={answers}
               tree={tree}
               usable={usable}

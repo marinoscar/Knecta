@@ -5,7 +5,7 @@ import type { MyJob } from '../../services/jobs';
 import type { OntologyBuild, OntologyBuildStepKey, OntologyDeletionStepKey } from '../../types';
 import { isJobLive } from '../../types/jobProgress';
 import { CATCHES_UP, getDisplayTimeZone, startOfZonedDay, zonedDateKey } from '../../ui';
-import { excelStepTitle, FILE_STEPS, ONTOLOGY_STEPS } from '../excel/excelText';
+import { excelStepTitle, FILE_STEPS, MODEL_FILE_STEPS, ONTOLOGY_STEPS } from '../excel/excelText';
 import { jobStepTitle as suiteStepTitle } from '../benchmarks/jobs/benchmarkJobText';
 import { importStepTitle } from '../data-imports/importText';
 import { stepTitle as buildStepTitle } from '../ontologies/build/buildText';
@@ -73,8 +73,13 @@ const OTHER: JobWords = { running: 'Working', done: 'Work finished', noun: 'Work
 
 const own = <T>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
 
-const wordsOf = ({ type, progress }: MyJob): JobWords =>
-  own(WORDS, `${type}:${progress.kind}`) ?? own(WORDS, progress.kind) ?? own(WORDS, type) ?? OTHER;
+/** An ontology's file holds concepts; a semantic model's does not. */
+const MODEL_FILE_IMPORT: JobWords = { running: 'Importing a file', done: 'File imported', noun: 'Import' };
+
+const wordsOf = ({ type, progress, subject }: MyJob): JobWords =>
+  progress.kind === 'document_import' && subject.kind !== 'ontology'
+    ? MODEL_FILE_IMPORT
+    : (own(WORDS, `${type}:${progress.kind}`) ?? own(WORDS, progress.kind) ?? own(WORDS, type) ?? OTHER);
 
 /** "Generating a semantic model". */
 export const runningTitle = (job: MyJob): string => wordsOf(job).running;
@@ -86,7 +91,7 @@ function stepTitle(job: MyJob): string | null {
   if (progress.kind === 'context_file') return 'Reading the file';
   if (progress.kind.startsWith('ontology_package_')) return excelStepTitle(key, PACKAGE_STEPS);
   if (progress.kind.startsWith('excel_')) return excelStepTitle(key, job.subject.kind === 'ontology' ? ONTOLOGY_STEPS : undefined);
-  if (progress.kind.startsWith('document_')) return excelStepTitle(key, FILE_STEPS);
+  if (progress.kind.startsWith('document_')) return excelStepTitle(key, job.subject.kind === 'ontology' ? FILE_STEPS : MODEL_FILE_STEPS);
   if (type === 'ontology_build') return buildStepTitle(key as OntologyBuildStepKey, { kind: progress.kind as OntologyBuild['kind'] }) ?? null;
   if (type === 'ontology_deletion') return deletionStepTitle(key as OntologyDeletionStepKey);
   if (type === 'semantic_model_deletion') return modelDeletionStepTitle(key);

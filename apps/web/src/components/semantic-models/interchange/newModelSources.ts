@@ -1,10 +1,9 @@
 /**
  * Which connection and database each source of a document is, for a new
- * model from a file (#958). The API says what to ask: 422
- * `IMPORT_SOURCE_UNMAPPED` lists every source name of the document that has no
- * connection yet, and the datasets that name none. Pure.
+ * model from a file (#958). The check of the file says what to
+ * ask: every source name of the document that has no connection yet, and the
+ * datasets that name none. Pure.
  */
-import { ApiError } from '../../../services/api';
 import type { CatalogConnection } from '../../../services/catalog';
 import type { NewModelImportBody, NewModelSourceTarget } from '../../../services/semanticModelInterchange';
 import type { DatabaseLevel } from '../wizard/useCatalogTree';
@@ -21,14 +20,6 @@ export interface SourceName {
 }
 
 const lc = (s: string) => s.trim().toLowerCase();
-
-/** What to ask, from the error of a request; null for any other error. */
-export function askedSources(err: unknown): SourceName[] | null {
-  if (!(err instanceof ApiError) || err.code !== 'IMPORT_SOURCE_UNMAPPED') return null;
-  const { names = [], unnamed = [] } = (err.details ?? {}) as { names?: SourceName[]; unnamed?: string[] };
-  const asked = [...names, ...(unnamed.length > 0 ? [{ name: UNNAMED, databases: [], datasets: unnamed }] : [])];
-  return asked.length > 0 ? asked : null;
-}
 
 /** The same source with all its databases, so that it keeps them. */
 export const withDatabases = (asked: readonly SourceName[], { name, databases }: { name: string; databases: string[] }): SourceName[] =>
@@ -112,13 +103,6 @@ export function resolveAnswers(
     // Several: only the person knows which
     return { ...a, database: databases.size === 1 ? [...databases][0] : null };
   });
-}
-
-/** The source of a 422 `SOURCE_SEVERAL_DATABASES`: it was given one database for several. Null for any other error. */
-export function severalDatabases(err: unknown): { name: string; databases: string[] } | null {
-  if (!(err instanceof ApiError) || err.code !== 'SOURCE_SEVERAL_DATABASES') return null;
-  const { name, databases } = (err.details ?? {}) as { name?: unknown; databases?: unknown };
-  return typeof name === 'string' && Array.isArray(databases) ? { name, databases } : null;
 }
 
 /** The answers as a request carries them. */

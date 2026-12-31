@@ -54,12 +54,11 @@ import type { SemanticModel, SemanticModelSource } from '../types';
 import { dbTypeLabel } from '../services/catalog';
 import { ModelSourcesLine, sourcesOfModel } from '../components/semantic-models/ModelSourcesLine';
 import { SemanticModelFlow, tableUseText, useModelOntologies } from '../components/semantic-models/SemanticModelFlow';
-import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
-import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
+import { elementLink, validateSemanticModelDocument, type ValidateResult } from '../services/semanticModelInterchange';
 import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
 import { EXPORT_CHOICES, downloadModelExport, type ExportChoice } from '../components/semantic-models/interchange/modelExport';
-import { useExcelPanel } from '../components/excel/useExcelPanel';
-import { modelExcelSubject } from '../components/excel/excelSubject';
+import { useExcelPanel, type ExcelPanel } from '../components/excel/useExcelPanel';
+import { modelExcelSubject, modelFileSubject } from '../components/excel/excelSubject';
 import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
 import { usePermissions } from '../hooks/usePermissions';
 import { AccessChip } from '../components/access/AccessChip';
@@ -268,7 +267,6 @@ export default function SemanticModelDetailPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ValidateResult | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'warning' | 'error' }>({
     open: false,
     message: '',
@@ -519,23 +517,20 @@ export default function SemanticModelDetailPage() {
   };
 
   const excelSubject = useMemo(() => modelExcelSubject(id ?? '', model?.name ?? ''), [id, model?.name]);
-  const excel = useExcelPanel(excelSubject, {
+  const fileSubject = useMemo(() => modelFileSubject(id ?? '', model?.name ?? '', model?.sources), [id, model?.name, model?.sources]);
+  const importPanel = {
     enabled: !!model && model.id === id && !isModelDeleting(model),
     canImport: canWrite,
     currentVersion: model?.modelVersion,
     onImported: () => void refresh(),
-    onYaml: () => setImportOpen(true),
-  });
-
-  const handleImported = (result: ImportResult) => {
-    const t = result.counts?.total;
-    setSnackbar({
-      open: true,
-      message: t ? `Imported: ${t.added} added, ${t.changed} changed, ${t.removed} removed. Imported elements need review.` : 'Imported.',
-      severity: 'success',
-    });
-    void refresh();
   };
+  const excel = useExcelPanel(excelSubject, { ...importPanel, onYaml: () => fileImport.openImport() });
+  // OSL.14: the same window for a YAML or JSON file, checked and imported in the background
+  const fileImport: ExcelPanel = useExcelPanel(fileSubject, {
+    ...importPanel,
+    onExcel: () => excel.openImport(),
+    onExport: () => void handleExport(EXPORT_CHOICES[0]),
+  });
 
   const { askToDelete, dialog: inUseDialog } = useDeleteSemanticModel({
     canOpenOntologies: hasPermission('ontologies:read'),
@@ -719,6 +714,7 @@ export default function SemanticModelDetailPage() {
       {contextUpdate.notice}
       {regeneration.status}
       {excel.status}
+      {fileImport.status}
       {conceptLink?.saved && conceptOrigin && <BackToConcept origin={conceptOrigin} />}
       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
 
@@ -888,17 +884,7 @@ export default function SemanticModelDetailPage() {
         linkFor={(p) => (p.element ? elementLink(model.id, p.element) : null)}
       />
       {excel.dialog}
-      {canWrite && (
-        <ImportModelDialog
-          open={importOpen}
-          modelId={model.id}
-          modelVersion={model.modelVersion}
-          sources={model.sources}
-          onClose={() => setImportOpen(false)}
-          onImported={handleImported}
-          onReload={() => void refresh()}
-        />
-      )}
+      {fileImport.dialog}
       <SchemaDriftDialog
         open={driftOpen}
         modelId={model.id}
