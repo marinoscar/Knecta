@@ -56,6 +56,14 @@ describe('Ontology workbooks (architecture)', () => {
     expect(code.filter((f) => /\bLogger\b|console\.|process\.(stdout|stderr)/.test(f.text)).map((f) => f.path)).toEqual([]);
   });
 
+  it('only the module and its controller reach the ontology package (OSL.10)', () => {
+    expect(naming(/\bOntologyPackageService\b/)).toEqual([
+      'ontologies/ontologies.module.ts',
+      'ontologies/package/ontology-package.controller.ts',
+      'ontologies/package/ontology-package.service.ts',
+    ]);
+  });
+
   it('the Excel jobs know neither subject, so no job reaches a write by itself', () => {
     const jobs = files.filter((f) => f.path.startsWith('excel-jobs/'));
     expect(jobs.length).toBeGreaterThan(0);

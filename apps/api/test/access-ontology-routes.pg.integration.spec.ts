@@ -75,6 +75,11 @@ const LEVELS: Record<string, Level> = {
      POST /business/document/jobs/:jobId/cancel
      POST /business/excel/export
      GET /business/export
+     POST /package/export
+     GET /package/jobs/latest
+     GET /package/jobs/:jobId
+     GET /package/jobs/:jobId/file
+     POST /package/jobs/:jobId/cancel
      GET /business/hierarchy
      GET /business/history
      GET /business/history/authors

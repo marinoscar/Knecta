@@ -1792,6 +1792,38 @@ Each entry is `{ name, description? }`; unknown keys are kept.
 
 **Import.** `POST business/import` takes `dataLinks` (`use_fitting`, `leave_out`; default `leave_out` for a file of another semantic model), `fileName` (at most 200) and `acceptOutdated`, and answers also `dataLinks`, `outdated` and `losingData`. A file exported from an older layer version of the same ontology is 409 `FILE_OUTDATED` (`details.exportedVersion`, `currentVersion`) unless `acceptOutdated`; a dry run answers `outdated` instead. A mapping is no longer refused on an ontology without a semantic model: its concepts are imported and its links listed. Concepts with data keep it. A file that changes nothing writes no version. The same is available as background jobs for large files ([`EXCEL-WORKBOOKS.md`](EXCEL-WORKBOOKS.md#yaml-and-json-documents-as-jobs-osl8-1511)). `PUT .../concepts/:name/mapping` still answers 409 `ONTOLOGY_NO_SEMANTIC_MODEL`.
 
+### Package (OSL.10, #1513)
+
+One download with what is needed to set up the same ontology elsewhere: `<ontology>.knecta.zip`. Code: `apps/api/src/ontologies/package/`, the one definition of the format (`package-format.ts`), for the export and the import.
+
+| Entry | Content |
+|---|---|
+| `manifest.json` | Below |
+| `ontology.json` | The Ossie 0.3 ontology document, as `GET business/export` gives it |
+| `mapping.json` | The Ossie mapping document; absent when no concept has data. Its `iri`s name `./ontology.json` and `./semantic-model.json` |
+| `semantic-model.json` | The semantic model in its stored Ossie 0.1.1 shape, without the sample values of its fields; absent without a model |
+| `README.txt` | What this is, how to import it, what it lacks |
+
+The documents are JSON, not YAML: faster to parse, and without aliases.
+
+```ts
+interface PackageManifest {
+  format: 'knecta.package/v1';
+  exportedAt: string;
+  ontology: { id: string; name: string; layerVersion: number; concepts: number }; // entity concepts
+  semanticModel: null | { id: string; name: string; version: number; tables: number; // datasets
+    sources: { key: string; connectionName: string; dbType: string; databaseName: string | null; tables: number }[] };
+  files: Record<string, { sha256: string; bytes: number }>; // every entry but the manifest
+  notIncluded: string[];
+}
+```
+
+**Never in it:** data values (the `sample_data` of fields is left out), hosts, ports, user names, passwords and connection options. **Also not in it, listed in `notIncluded` and the README:** chats and answers, sharing, change history, verified questions, the generation context, review decisions and Ontology Doctor results. `notIncluded` is always `data_values`, `connection_details`, `chats_and_answers`, `sharing`, `change_history`, `verified_questions`, `generation_context`, `review_decisions`, `check_up_results`. Descriptions, expressions, rules and dataset queries are definitions a person or a run wrote, and are included as written.
+
+**The job.** `POST /api/ontologies/:id/package/export` starts a job of format `package` on the row and service of the Excel jobs (`ontologies:read` and `semantic_models:read`; level `use` on the ontology and on its model). Steps: `read_content` 20, `read_model` 40 (counts tables; skipped `not_needed` without a model), `write_package` 30, `store_file` 10. The ontology, mapping and model are read in one repeatable-read transaction, so they belong together. It can be stopped at any step; a job whose process stopped is `interrupted`. The file is kept 24 hours. A package over 20 MB, or 60 MB unpacked, ends the job with `package_too_large`, as an import would refuse it.
+
+**Access.** A person who may not use the model is 403 `PACKAGE_MODEL_NO_ACCESS`, without its name, at the start and again at each download. Only the person who started a job sees it (404). 409 `ONTOLOGY_DELETING`. At most 10 per person per minute, over all servers. Audit `ontology.package_exported`: ids, versions, `concepts`, `tables`, `bytes`. No MCP tool, OAuth code or Data Agent code reaches it.
+
 ### Domain suggestions (SMQ.20)
 
 `POST /business/domains/suggest` proposes a domain for entity concepts. **It writes nothing.** It reads the layer through `BusinessOntologyReadService` and returns a list; the only row it creates is its audit event. A person looks at the list and applies what they keep with `domains/assign`. This keeps the rule of the business layer: a model's output never writes a concept or a domain. Only a signed-in user with `ontologies:write`, through the business controller, and the deterministic seed and fill write (`apps/api/test/architecture/business-ontology.spec.ts`). `DomainSuggestionService` never imports the write service, and the suggestion route never calls the fill.

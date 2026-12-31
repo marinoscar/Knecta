@@ -5061,6 +5061,19 @@ For large files, the import above in the background, with a check first. The job
 
 Job error codes: `document_unreadable`, `document_too_complex`, `document_process_stopped`, `document_too_slow`, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`.
 
+#### Ontology package (OSL.10)
+
+One `.knecta.zip` with the ontology, its data links and its semantic model; the format is in [`ONTOLOGY.md`](specs/ONTOLOGY.md#package-osl10-1513). All routes need `ontologies:read` and `semantic_models:read` and level `use` on the ontology (a personal access token is accepted).
+
+| Method | Path | Answer |
+|--------|------|--------|
+| POST | `/ontologies/:id/package/export` | 202 `{ jobId, progress }`. No body. 403 `PACKAGE_MODEL_NO_ACCESS` (you cannot use its semantic model); 404; 409 `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING` (`details.jobId`); 429 `RATE_LIMITED` over 10 per user per minute |
+| GET | `/ontologies/:id/package/jobs/latest` and `.../jobs/:jobId` | `{ jobId, kind: "export", progress, report: null, file }`; `file` `{ name, size, version, availableUntil }` once completed, else null. 404 `EXCEL_JOB_NOT_FOUND` |
+| GET | `/ontologies/:id/package/jobs/:jobId/file` | Attachment `<name>.knecta.zip`, `application/zip`. 403 `PACKAGE_MODEL_NO_ACCESS`; 404; 409 `EXCEL_FILE_NOT_READY` |
+| POST | `/ontologies/:id/package/jobs/:jobId/cancel` | 202, at any step. 404; 409 `EXCEL_JOB_NOT_RUNNING` |
+
+`progress.kind` is `package_export`; steps `read_content`, `read_model` (skipped `not_needed` without a model), `write_package`, `store_file`. Job codes: `package_too_large`, `package_model_no_access` (access lost while it ran), `subject_deleting`, `interrupted`, `internal`. In [`GET /jobs/mine`](#work-in-progress) the type is `package_export` and `href` is `/ontologies/:id?package=:jobId`. A job and its file are deleted 24 hours after it ended.
+
 #### A concept as a form (BF.3)
 
 Three routes read and write a concept the way a person describes it, without the Ossie shape: `POST /ontologies/:id/business/concepts/compose`, and `GET` and `PUT /ontologies/:id/business/concepts/:name/compose`. One request is one write and one version of the [change history](#business-layer-change-history).

@@ -1004,10 +1004,11 @@ jobs:
 
       # The export of a semantic model (#1261) and of an ontology (#1264) as an
       # Excel workbook, through the API: the file cell by cell, the audit and the
-      # time limits. Each spec creates, migrates and drops its own database.
+      # time limits; and the ontology package (#1513). Each spec creates, migrates
+      # and drops its own database.
       - name: Run the Excel export specs
         if: matrix.part == 3
-        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg'
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg' 'ontology-package\.pg'
         working-directory: apps/api
         env:
           EXCEL_EXPORT_IT_DATABASE: excel_export
