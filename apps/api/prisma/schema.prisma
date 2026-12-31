@@ -1076,7 +1076,7 @@ enum ExcelJobKind {
 }
 
 // #1511: what the job's file is. Excel routes use `xlsx`, YAML and JSON ones
-// `document`; `package` is reserved for OSL.10. The limits on running jobs do
+// `document`; `package` is the ontology package (OSL.10). The limits on running jobs do
 // not look at it.
 enum ExcelJobFormat {
   xlsx

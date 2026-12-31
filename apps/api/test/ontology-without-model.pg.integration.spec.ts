@@ -144,6 +144,12 @@ const ROUTES: Record<string, RouteCase> = {
   // A workbook brings concepts, so it needs no semantic model; without a multipart body the check is a plain 400
   'POST /ontologies/:id/business/excel/check': { status: 400 },
   'POST /ontologies/:id/business/excel/import': unknown({ code: 'EXCEL_JOB_NOT_FOUND', body: { checkJobId: '00000000-0000-4000-8000-000000000000' } }),
+  // The package holds no semantic model then, so it needs none
+  'POST /ontologies/:id/package/export': { status: 202 },
+  'GET /ontologies/:id/package/jobs/latest': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
+  'GET /ontologies/:id/package/jobs/:jobId': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
+  'GET /ontologies/:id/package/jobs/:jobId/file': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
+  'POST /ontologies/:id/package/jobs/:jobId/cancel': unknown({ code: 'EXCEL_JOB_NOT_FOUND' }),
   'POST /ontologies/:id/business/import': ok({ body: { mode: 'merge', ontology: { version: VERSION, name: 'Ventas', concepts: [{ name: 'Tienda', type: 'EntityType' }] } } }),
   'POST /ontologies/:id/business/seed': refused({ body: { mode: 'add_missing' } }),
   'GET /ontologies/:id/business/domains': ok({ holds: (d) => expect(d).toMatchObject({ domains: [], unassigned: 2 }) }),

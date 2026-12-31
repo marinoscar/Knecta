@@ -25,6 +25,8 @@ import { OntologyExcelService } from './business/excel/ontology-excel.service';
 import { OntologyDocumentImportService } from './business/document/ontology-document-import.service';
 import { OntologyExcelImportService } from './business/excel/ontology-excel-import.service';
 import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
+import { OntologyPackageController } from './package/ontology-package.controller';
+import { OntologyPackageService } from './package/ontology-package.service';
 import { BusinessOntologyService } from './business/business-ontology.service';
 import { BusinessItemsReader } from './business/business-items';
 import { BusinessOntologyReadService } from './business/business-ontology-read.service';
@@ -55,7 +57,7 @@ import { BusinessHistoryService } from './business/history/business-history.serv
 // MappingSuggestionService (BF.9) likewise: only the business controller reaches it. It calls no model.
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule, ExcelJobsModule, SemanticModelSourcesModule],
-  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController, OntologyDataLinkController, ModelOntologiesController],
+  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController, OntologyDataLinkController, ModelOntologiesController, OntologyPackageController],
   providers: [
     OntologiesService,
     NeoOntologyService,
@@ -83,6 +85,7 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     OntologyExcelService,
     OntologyExcelImportService,
     OntologyDocumentImportService,
+    OntologyPackageService,
     OntologyBuildService,
     DeletionPreviewService,
     OntologyDeletionStore,

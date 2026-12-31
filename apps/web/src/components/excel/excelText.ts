@@ -31,6 +31,8 @@ export const EXCEL_STEPS: Record<string, ExcelStepWords> = {
   compare: { title: 'Compare with the model', detail: 'What would be added, changed and removed' },
   save: { title: 'Save the changes' },
   update_graph: { title: 'Update the graph' },
+  read_model: { title: 'Read the semantic model', detail: 'Tables, fields, relationships and metrics', unit: 'table' },
+  write_package: { title: 'Write the package', detail: 'One file with the ontology, its data links and its semantic model' },
 };
 
 /** The steps of an ontology that are worded unlike the semantic model's. */
@@ -78,6 +80,9 @@ export const EXCEL_CODES: Record<string, string> = {
   source_unavailable: 'A connection could not be reached. Try again when it answers.',
   import_refused: 'Knecta refused the changes, so nothing was saved. Check the file again.',
   write_too_slow: 'Saving took too long, so nothing was saved. Try again.',
+  package_too_large: 'The package would be larger than 20 MB, so it was not made.',
+  package_model_no_access: 'You cannot use the data model behind this ontology, so you cannot export them together.',
+  PACKAGE_MODEL_NO_ACCESS: 'You cannot use the data model behind this ontology, so you cannot export them together.',
   not_needed: 'Not needed this time.',
   internal: 'Something went wrong on our side. Try again.',
   interrupted: 'The work was interrupted before it ended. Try again.',
