@@ -115,7 +115,7 @@ export const BusinessProblemSchema = component(
     concept: z.string().optional().describe('The concept whose document (or concept mapping) the path points into.'),
     conceptPath: z.string().optional().describe("JSON pointer relative to that concept's document (or its concept mapping)."),
     severity: z.enum(['error', 'warning']),
-    code: z.enum(['shape', 'duplicate_name', 'unknown_reference', 'bad_extends', 'bad_verbalization', 'ambiguous_role', 'bad_multiplicity', 'bad_iri', 'bad_identifier', 'unknown_mapping_target']),
+    code: z.enum(['shape', 'duplicate_name', 'unknown_reference', 'bad_extends', 'bad_verbalization', 'ambiguous_role', 'bad_multiplicity', 'bad_iri', 'bad_identifier', 'unknown_mapping_target', 'already_connected']),
     message: z.string(),
     path: z.string().describe('JSON pointer (RFC 6901) into `document`, so an editor can find the line.'),
     document: z.enum(['ontology', 'mapping']).describe('Which document the path points into.'),
@@ -399,6 +399,31 @@ export const ConceptWriteResultSchema = component(
   }),
 );
 
+export const DataLinkReportSchema = component(
+  'DataLinkReport',
+  z.object({
+    state: z.enum(['none_in_file', 'no_model', 'same', 'other', 'unknown']).describe('The file\'s semantic model against the ontology\'s.'),
+    file: z.object({ name: z.string(), version: z.number().int().nullable() }).nullable().describe('What the file says.'),
+    here: z
+      .union([z.object({ name: z.string(), version: z.number().int() }), z.object({ hidden: z.literal(true) })])
+      .nullable()
+      .describe('The semantic model of the ontology; hidden for a person who may not use it.'),
+    concepts: z.number().int().describe('Concepts of the file whose links are at stake (new, or without data here).'),
+    links: z.number().int().describe('Table, field and relationship links of those.'),
+    fit: z.number().int().describe('Of these, those the semantic model has.'),
+    notFitting: z
+      .array(
+        z.object({
+          concept: z.string(),
+          column: z.string(),
+          value: z.string(),
+          reason: z.enum(['no_model', 'unknown_table', 'unknown_field', 'several_tables', 'unknown_relationship']),
+        }),
+      )
+      .describe('At most 500.'),
+  }),
+);
+
 export const BusinessImportResultSchema = component(
   'BusinessImportResult',
   z.object({
@@ -414,6 +439,12 @@ export const BusinessImportResultSchema = component(
       changed: z.array(z.string()).describe('Domains whose description or spelling changes.'),
       removed: z.array(z.string()),
     }).describe('What the import changes of the domains, by name.'),
+    dataLinks: DataLinkReportSchema,
+    outdated: z
+      .object({ exportedVersion: z.number().int(), currentVersion: z.number().int() })
+      .nullable()
+      .describe('The file was exported before the layer\'s last changes.'),
+    losingData: z.array(z.string()).describe('Removed concepts that had data.'),
   }).describe('`POST /import`: the diff by concept name, the domains, the problems and the layer version.'),
 );
 

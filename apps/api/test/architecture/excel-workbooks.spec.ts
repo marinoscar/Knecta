@@ -44,6 +44,18 @@ describe('Ontology workbooks (architecture)', () => {
     expect(naming(/\bservice\.importWorkbook\(/)).toEqual(['ontologies/business/business-ontology.controller.ts']);
   });
 
+  it('only the module and the business controller reach the check and the import of a document (OSL.8)', () => {
+    expect(naming(/\bOntologyDocumentImportService\b/)).toEqual([
+      'ontologies/business/business-ontology.controller.ts',
+      'ontologies/business/document/ontology-document-import.service.ts',
+      'ontologies/ontologies.module.ts',
+    ]);
+    expect(naming(/\bservice\.importDocuments\(/)).toEqual(['ontologies/business/business-ontology.controller.ts']);
+    const code = files.filter((f) => f.path.startsWith('ontologies/business/document/') || f.path.startsWith('common/structured-files/'));
+    expect(code.length).toBeGreaterThan(4);
+    expect(code.filter((f) => /\bLogger\b|console\.|process\.(stdout|stderr)/.test(f.text)).map((f) => f.path)).toEqual([]);
+  });
+
   it('the Excel jobs know neither subject, so no job reaches a write by itself', () => {
     const jobs = files.filter((f) => f.path.startsWith('excel-jobs/'));
     expect(jobs.length).toBeGreaterThan(0);

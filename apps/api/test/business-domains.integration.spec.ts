@@ -733,7 +733,9 @@ describe('Business domains (Integration, SMQ.20)', () => {
       const before = await domains();
       const document = await exported(format);
       await send('domains/remove', { domain: 'Empty' }).expect(200);
-      await send('import', { mode: 'replace', ontology: document }, null).expect((r) => expect([200, 201]).toContain(r.status));
+      // The layer changed after the export (#1511)
+      expect((await send('import', { mode: 'replace', ontology: document }, null).expect(409)).body.code).toBe('FILE_OUTDATED');
+      await send('import', { mode: 'replace', ontology: document, acceptOutdated: true }, null).expect((r) => expect([200, 201]).toContain(r.status));
       expect(await domains()).toEqual(before);
     });
 

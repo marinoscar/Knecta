@@ -1075,6 +1075,15 @@ enum ExcelJobKind {
   import
 }
 
+// #1511: what the job's file is. Excel routes use `xlsx`, YAML and JSON ones
+// `document`; `package` is reserved for OSL.10. The limits on running jobs do
+// not look at it.
+enum ExcelJobFormat {
+  xlsx
+  document
+  package
+}
+
 enum ExcelJobStatus {
   running
   completed
@@ -1086,6 +1095,7 @@ model ExcelJob {
   id                String         @id @default(uuid()) @db.Uuid
   kind              ExcelJobKind
   status            ExcelJobStatus @default(running)
+  format            ExcelJobFormat @default(xlsx)
   semanticModelId   String?        @map("semantic_model_id") @db.Uuid
   ontologyId        String?        @map("ontology_id") @db.Uuid
   // A model that does not exist yet; cleared by the write that creates it

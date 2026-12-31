@@ -370,7 +370,7 @@ export function layerContext(ontology: OntologyDocument, mappings: readonly Conc
  * `null` when nothing would be left to find the objects of the concept with.
  * The mapping itself when it does not name the relationship.
  */
-function withoutRelationship(mapping: ConceptMapping, relationship: string): ConceptMapping | null {
+export function withoutRelationship(mapping: ConceptMapping, relationship: string): ConceptMapping | null {
   if (!usesRelationship(mapping, relationship) && !findsBy(mapping, mapping.concept, relationship)) return mapping;
   const names = (ref: string | undefined) => ref === relationship || ref === `${mapping.concept}.${relationship}`;
   /** Undefined when no referent is left. */

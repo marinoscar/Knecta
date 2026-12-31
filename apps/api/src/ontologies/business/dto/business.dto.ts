@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { excelImportSchema } from '../../../excel-jobs/workbook-upload';
 import { VALUE_KINDS } from '../business-compose';
 
 /**
@@ -17,6 +18,12 @@ export const importBusinessSchema = z.object({
   ontology: document,
   /** Optional Ossie mapping document: JSON object, or YAML/JSON text. */
   mapping: document.optional().nullable(),
+  /** What to do with the data links that fit. Default: leave_out when the file is of another semantic model. */
+  dataLinks: z.enum(['use_fitting', 'leave_out']).optional(),
+  /** Kept in the change history only. */
+  fileName: z.string().max(200).optional(),
+  /** Import a file exported before the ontology's last changes. */
+  acceptOutdated: z.boolean().optional(),
 });
 
 export const validateBusinessSchema = z
@@ -223,6 +230,9 @@ export class SuggestBusinessDomainsDto extends createZodDto(suggestBusinessDomai
 
 export class SeedBusinessDto extends createZodDto(seedBusinessSchema) {}
 export class ComposeConceptDto extends createZodDto(composeConceptSchema) {}
+/** The import of a checked file of an ontology, workbook or document. */
+export const ontologyFileImportSchema = excelImportSchema.extend({ dataLinks: z.enum(['use_fitting', 'leave_out']).optional() });
+export class OntologyFileImportDto extends createZodDto(ontologyFileImportSchema) {}
 export class ImportBusinessDto extends createZodDto(importBusinessSchema) {}
 export class ValidateBusinessDto extends createZodDto(validateBusinessSchema) {}
 export class ExportBusinessQueryDto extends createZodDto(exportBusinessQuerySchema) {}

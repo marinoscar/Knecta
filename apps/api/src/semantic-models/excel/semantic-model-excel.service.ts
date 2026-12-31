@@ -112,6 +112,8 @@ export class SemanticModelExcelService {
       document: model.model,
       ids: new Map(rows.map((row) => [elementId(row.kind, row.key), row.id])),
       sources,
+      connections: [...new Set(sources.map((source) => source.connectionName))],
+      ontologies: await this.prisma.ontology.count({ where: { semanticModelId } }),
     });
     const rowsOf = new Map(workbook.sheets.map((sheet) => [sheet.spec.key, sheet.rows.length]));
     return {

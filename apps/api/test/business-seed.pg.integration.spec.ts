@@ -101,8 +101,10 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
 
     const ya = await yaml(a.id);
     const yb = await yaml(b.id);
-    expect(ya.ontology).toBe(yb.ontology);
-    expect(ya.mapping).toBe(yb.mapping);
+    // Only what an export says about itself differs: which ontology, and when
+    const said = (text: string) => text.replace(/(ontology_id|exported_at): .*/g, '$1:');
+    expect(said(ya.ontology)).toBe(said(yb.ontology));
+    expect(said(ya.mapping)).toBe(said(yb.mapping));
     if (process.env.SEED_EXPORT_FILE) {
       writeFileSync(process.env.SEED_EXPORT_FILE, `# ontology\n${ya.ontology}---\n# mapping\n${ya.mapping}`);
     }

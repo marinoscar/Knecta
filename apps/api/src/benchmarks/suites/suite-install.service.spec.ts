@@ -167,21 +167,34 @@ describe('SuiteInstallService', () => {
   });
 
   it('imports the pack business layer through the business import controller, and skips a pack without one (DA4.17)', async () => {
-    const importer = { import: jest.fn().mockResolvedValue({ added: [], changed: [], removed: [] }) };
-    const moduleRef = { get: jest.fn().mockReturnValue(importer) };
+    // The real controller, so that a changed parameter of its handler fails here (#1511)
+    const importLayer = jest.fn(async (...args: any[]) => {
+      // The check of the semantic model reads the person the install passes
+      await expect(args[4]('model-1')).resolves.toBe(true);
+      return { added: [], changed: [], removed: [] };
+    });
+    const controller = new BusinessOntologyController({ importLayer } as any, {} as any, {} as any, {} as any);
+    const levelOf = jest.fn(async (actor: { roles: string[] }) => (actor.roles.includes('admin') ? 'owner' : null));
+    Object.assign(controller, { access: { levelOf } });
+    const moduleRef = { get: jest.fn().mockReturnValue(controller) };
     const service = new SuiteInstallService({} as any, { get: jest.fn() } as any, new SuiteRegistry(), {} as any, {} as any, {} as any, {} as any, {} as any, moduleRef as any);
     const registry = new SuiteRegistry();
     const fixture = registry.load('knecta-fixture');
-    await (service as any).importBusinessLayer(fixture, 'onto-1', 'u1');
+    const person = { id: 'u1', roles: ['admin'] };
+    await (service as any).importBusinessLayer(fixture, 'onto-1', person);
     expect(moduleRef.get).toHaveBeenCalledWith(BusinessOntologyController, { strict: false });
-    expect(importer.import).toHaveBeenCalledWith(
+    expect(levelOf).toHaveBeenCalledWith(person, 'semantic_model', 'model-1');
+    expect(importLayer).toHaveBeenCalledWith(
       'onto-1',
-      expect.objectContaining({ mode: 'replace', ontology: fixture.businessLayer!.ontology, mapping: fixture.businessLayer!.mapping }),
+      { mode: 'replace', ontology: fixture.businessLayer!.ontology, mapping: fixture.businessLayer!.mapping },
+      undefined,
       'u1',
+      expect.any(Function),
+      { replaceData: true },
     );
-    importer.import.mockClear();
-    await (service as any).importBusinessLayer(registry.load('knecta-scale'), 'onto-2', 'u1');
-    expect(importer.import).not.toHaveBeenCalled();
+    importLayer.mockClear();
+    await (service as any).importBusinessLayer(registry.load('knecta-scale'), 'onto-2', person);
+    expect(importLayer).not.toHaveBeenCalled();
   });
 
   it('records the pack version on the install row after a restore (#551)', async () => {

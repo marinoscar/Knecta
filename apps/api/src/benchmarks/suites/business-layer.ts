@@ -5,9 +5,10 @@
  * A pack may carry an Ossie ontology document and a mapping document
  * (`business-ontology.yaml`, `business-mapping.yaml`). The suite install and
  * restore import them through the business import (`importSuiteBusinessLayer`
- * calls `BusinessOntologyController.import`, the code of
- * `POST /api/ontologies/:id/business/import`, mode `replace`, as the signed-in
- * user who started the operation, who holds `ontologies:write`). It is the
+ * calls `BusinessOntologyController.importPackLayer`, the code of
+ * `POST /api/ontologies/:id/business/import`, mode `replace`, with the pack's
+ * data links replacing those stored (#1511), as the signed-in user who started
+ * the operation, who holds `ontologies:write`). It is the
  * same validation, transaction, audit (`ontology.business_imported`, counts
  * only) and projection refresh as a person's import: no new writer of the
  * business tables (`test/architecture/business-ontology.spec.ts`).
@@ -16,6 +17,7 @@
  * creation writes.
  */
 import * as yaml from 'js-yaml';
+import type { PersonActor } from '../../access/access-actor';
 import type { MappingDocument, OntologyDocument } from '../../ontologies/business/business.types';
 
 /** A pack's business layer, read and parsed (not yet validated against a stored model). */
@@ -48,13 +50,16 @@ export function unmappedEntityConcepts(layer: SuiteBusinessLayer): string[] {
   return layer.ontology.concepts.filter((c) => c.type === 'EntityType' && !mapped.has(c.name)).map((c) => c.name);
 }
 
-/** The part of `BusinessOntologyController` the install calls: its `import` handler. */
+/**
+ * The part of `BusinessOntologyController` the install calls. The install
+ * assigns the controller to this type without a cast, so that a changed
+ * parameter of the handler fails the type check.
+ */
 export interface BusinessLayerImporter {
-  import(
+  importPackLayer(
     ontologyId: string,
-    dto: { mode: 'replace' | 'merge'; ontology: unknown; mapping?: unknown; dryRun?: boolean },
-    userId: string,
-    ifMatch?: string,
+    layer: { ontology: unknown; mapping: unknown },
+    person: PersonActor,
   ): Promise<{ problems?: unknown[]; valid?: boolean; layerVersion?: number; added?: unknown[]; changed?: unknown[]; removed?: unknown[] }>;
 }
 
@@ -67,11 +72,11 @@ export interface BusinessLayerImporter {
 export async function importSuiteBusinessLayer(
   importer: BusinessLayerImporter,
   ontologyId: string,
-  userId: string,
+  person: PersonActor,
   layer: SuiteBusinessLayer,
   log?: (message: string) => void,
 ): Promise<{ added: number; changed: number; removed: number }> {
-  const result = await importer.import(ontologyId, { mode: 'replace', ontology: layer.ontology, mapping: layer.mapping }, userId);
+  const result = await importer.importPackLayer(ontologyId, { ontology: layer.ontology, mapping: layer.mapping }, person);
   const counts = {
     added: result.added?.length ?? 0,
     changed: result.changed?.length ?? 0,

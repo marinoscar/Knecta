@@ -78,6 +78,13 @@ const exportedYaml = async (request: APIRequestContext, id: string) => {
   return response.text();
 };
 
+/** An export without the one value that differs between two exports of the same ontology. */
+const withoutExportTime = (yaml: string) => {
+  const exportedAt = /^( *knecta:export:\n(?: +.*\n)*? +exported_at: ).*$/m;
+  expect(yaml).toMatch(exportedAt);
+  return yaml.replace(exportedAt, '$1-');
+};
+
 // ─── Workbooks ───────────────────────────────────────────────────────────────
 
 /** The header row of every sheet of a Knecta workbook; its rows follow. */
@@ -562,7 +569,7 @@ test('Round trip: an export imported unchanged has nothing to change', async ({ 
   await expect(dialog.getByText('This workbook changes nothing.')).toBeVisible();
   await expect(dialog.getByRole('button', { name: /^Import/ })).toHaveCount(0);
   expect(await domainsOf(page.request, id)).toEqual(before.domains);
-  expect(await exportedYaml(page.request, id)).toBe(before.yaml);
+  expect(withoutExportTime(await exportedYaml(page.request, id))).toBe(withoutExportTime(before.yaml));
 });
 
 test('Old ontology: without knecta:domains it shows the same domains, and looking stores no version', async ({ page }) => {
@@ -595,7 +602,7 @@ test('Old ontology: without knecta:domains it shows the same domains, and lookin
 
   expect(await versions()).toMatchObject({ currentVersion: stored.currentVersion, total: stored.total });
   expect((await domainsOf(page.request, id)).layerVersion).toBe(layer);
-  expect(await exportedYaml(page.request, id)).toBe(yaml);
+  expect(withoutExportTime(await exportedYaml(page.request, id))).toBe(withoutExportTime(yaml));
 });
 
 test('Keyboard only: two domains are added, one described, and an empty one is opened', async ({ page }) => {

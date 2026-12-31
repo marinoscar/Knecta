@@ -304,6 +304,14 @@ describe('Business ontology API (Integration)', () => {
   });
 
   describe('import and export', () => {
+    /** An export says where it comes from (OSL.8): the rest of it is what was imported. */
+    const bare = (doc: any) => {
+      const { 'knecta:export': facts, ...annotations } = doc.annotations ?? {};
+      expect(facts).toMatchObject({ ontology_id: ontologyId });
+      const { annotations: _annotations, ...rest } = doc;
+      return Object.keys(annotations).length > 0 ? { ...rest, annotations } : rest;
+    };
+
     it.each(['flights', 'people', 'sap_business_partner'])(
       'export then import (replace) of the %s example is lossless',
       async (name) => {
@@ -326,7 +334,7 @@ describe('Business ontology API (Integration)', () => {
         const yaml = await request(server()).get(`${base}/export?part=ontology&format=yaml`).set(auth).expect(200);
         expect(yaml.headers['content-type']).toContain('application/yaml');
         expect(yaml.headers['content-disposition']).toBe(`attachment; filename="${original.name}.ontology.yaml"`);
-        expect(load(yaml.text)).toEqual({ ...original, version: '0.3.0.dev0' });
+        expect(bare(load(yaml.text))).toEqual({ ...original, version: '0.3.0.dev0' });
 
         const mapping = await request(server()).get(`${base}/export?part=mapping&format=json`).set(auth).expect(200);
         expect(mapping.headers['content-disposition']).toBe(`attachment; filename="${original.name}.mapping.json"`);
@@ -346,7 +354,7 @@ describe('Business ontology API (Integration)', () => {
           .send({ mode: 'replace', ontology: yaml.text, mapping: exported })
           .expect(200);
         expect(again.body.data).toMatchObject({ added: [], changed: [], removed: [] });
-        expect(load((await request(server()).get(`${base}/export`).set(auth)).text)).toEqual({ ...original, version: '0.3.0.dev0' });
+        expect(bare(load((await request(server()).get(`${base}/export`).set(auth)).text))).toEqual({ ...original, version: '0.3.0.dev0' });
 
         // The YAML download, iri references included, merges back without a change (#766)
         const mappingYaml = await request(server()).get(`${base}/export?part=mapping`).set(auth).expect(200);

@@ -172,6 +172,8 @@ export type RelationshipKind = 'attribute' | 'flag' | 'link';
 // ---------------------------------------------------------------------------
 
 export type ProblemCode =
+  /** An import keeps the data a concept has (OSL.8). */
+  | 'already_connected'
   | 'shape'
   | 'duplicate_name'
   | 'unknown_reference'

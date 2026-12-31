@@ -47,6 +47,8 @@ const NO_BUDGET: Record<string, string> = {
   'POST /semantic-models/:id/excel/import': BACKGROUND,
   'POST /ontologies/:id/business/excel/check': BACKGROUND,
   'POST /ontologies/:id/business/excel/import': BACKGROUND,
+  'POST /ontologies/:id/business/document/check': BACKGROUND,
+  'POST /ontologies/:id/business/document/import': BACKGROUND,
   'POST /semantic-models/excel/check': BACKGROUND,
   'POST /semantic-models/excel/import': BACKGROUND,
   'POST /data-agent/mcp': 'has a time limit of its own (`mcp.askQuestionTimeoutSeconds`) and the 300 s limit of its location',

@@ -5,7 +5,8 @@ import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { MAX_FILE_BYTES } from '../common/excel/workbook.types';
 
-export class ExcelImportDto extends createZodDto(z.object({ checkJobId: z.string().uuid(), acceptOutdated: z.boolean().optional() })) {}
+export const excelImportSchema = z.object({ checkJobId: z.string().uuid(), acceptOutdated: z.boolean().optional() });
+export class ExcelImportDto extends createZodDto(excelImportSchema) {}
 
 /** The multipart body of a check, for the API reference. */
 export const WORKBOOK_UPLOAD_SCHEMA = {

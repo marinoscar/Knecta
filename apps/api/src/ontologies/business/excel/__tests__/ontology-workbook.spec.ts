@@ -176,8 +176,12 @@ describe('the seeded Adventure Works ontology', () => {
       ['Description', layer.ontology.description],
       ['Exported (UTC)', '2026-12-28 10:42'],
       ['Version', '7'],
+      ['Data from', 'No semantic model yet'],
+      ['With data', expect.any(String)],
       ['No data needed', 'A concept can exist before any data does. Leave the data columns empty.'],
-      ['Kept but not shown', expect.any(String)],
+      ['Not in this file', expect.any(String)],
+      ['What the columns mean', expect.any(String)],
+      ['Import it safely', expect.any(String)],
     ]);
     expect(input.lists.DomainNames).toEqual({ sheet: 'domains', column: 'domain' });
   });
@@ -255,11 +259,11 @@ describe('what a layer may hold', () => {
     hidden.ontology.concepts.push({ name: 'Flagship', type: 'EntityType', derived_by: ['Store.open'] });
     const facts = (l: Layer) => new Map(ontologyWorkbook(inputOf(loaded(l))).start.facts);
 
-    expect(facts(hidden).get('Kept but not shown')).toBe(
-      'Kept as it is, with no column here: rules, calculated concepts, yes or no facts about one concept.',
+    expect(facts(hidden).get('Not in this file')).toBe(
+      '1 rule, calculated concepts, yes or no facts about one concept. They stay in Knecta when you import this file.',
     );
     expect(ontologyRows(loaded(hidden)).attributes).toHaveLength(1);
-    expect(facts(composed(body('Store'))).get('Kept but not shown')).toContain('stays as it is');
+    expect(facts(composed(body('Store'))).get('Not in this file')).toContain('stays in Knecta');
   });
 
   it('exports an ontology without concepts', async () => {
@@ -295,7 +299,7 @@ describe('the Domains sheet', () => {
       ['domain/Sales', 'Sales', 'What we sell.', '2'],
       ['domain/people', 'people', null, '1'],
     ]);
-    expect(new Map(input.start.facts).get('Kept but not shown')).toContain('other facts about domains');
+    expect(new Map(input.start.facts).get('Not in this file')).toContain('other facts about domains');
   });
 
   it('reads back as the same rows', async () => {

@@ -8,6 +8,7 @@ import { MAX_REPORTED, orderChanges, orderProblems, type KindCounts } from '../.
 import type { RowChange, RowProblem } from '../../../common/excel/row-types';
 import { outdatedSince, type Outdated } from '../../../excel-jobs/outdated';
 import type { BusinessProblem } from '../business-edit';
+import type { DataLinkReport } from '../data-links';
 import type { OverlayLayer, OntologyChangeKind, OntologyOverlayResult, OntologyRowChange, OntologyRowProblem } from './ontology-overlay';
 
 export type OntologyReportChange = OntologyRowChange & { changedSince: boolean };
@@ -23,6 +24,10 @@ export interface OntologyWorkbookReport {
   changesTotal: number;
   problems: OntologyRowProblem[];
   problemsTotal: number;
+  /** The data links of the file, counted whatever the choice. */
+  dataLinks: DataLinkReport;
+  /** With Replace: the removed concepts that have data here. */
+  losingData: string[];
   /** Of an `import` job: the version of the business layer after it. */
   modelVersion?: number;
   /** Of an `import` job: imported concepts are reviewed, so none waits. */
@@ -142,6 +147,8 @@ export function ontologyReport(input: {
   overlay: OntologyOverlayResult;
   problems: readonly BusinessProblem[];
   since: OntologyChangedSince | null;
+  dataLinks: DataLinkReport;
+  losingData: string[];
 }): OntologyWorkbookReport {
   const { mode, file, foreign, overlay, since } = input;
   const changes: OntologyReportChange[] = overlay.changes.map((c) => ({ ...c, changedSince: since?.touches(c) ?? false }));
@@ -172,5 +179,7 @@ export function ontologyReport(input: {
     changesTotal: changes.length,
     problems: problems.slice(0, MAX_REPORTED),
     problemsTotal: problems.length,
+    dataLinks: input.dataLinks,
+    losingData: input.losingData.slice(0, MAX_REPORTED),
   };
 }

@@ -22,6 +22,7 @@ import { VerifiedQueriesService } from './verified-queries/verified-queries.serv
 import { VerifiedQueryAnswersService } from './verified-queries/verified-query-answers.service';
 import { BusinessOntologyController, OntologyExcelTemplateController } from './business/business-ontology.controller';
 import { OntologyExcelService } from './business/excel/ontology-excel.service';
+import { OntologyDocumentImportService } from './business/document/ontology-document-import.service';
 import { OntologyExcelImportService } from './business/excel/ontology-excel-import.service';
 import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
 import { BusinessOntologyService } from './business/business-ontology.service';
@@ -81,6 +82,7 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     MappingSuggestionService,
     OntologyExcelService,
     OntologyExcelImportService,
+    OntologyDocumentImportService,
     OntologyBuildService,
     DeletionPreviewService,
     OntologyDeletionStore,
