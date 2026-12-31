@@ -1475,6 +1475,8 @@ The model is stored on the message as `metadata.answerModel` `{ id, name, provid
 
 When the system setting `features.webSearchEnabled` (default off; Administration > Web search, `/admin/settings/web-search`) is on and the chat has not opted out (`data_chats.web_search_enabled`: null or true means on), a provider-specific search tool is created (`tools/web-search.tool.ts`). It is bound to the Executor's Python generation and SQL repair calls, the Verifier's code generation and the Explainer. The Planner and SQL Builder prompts mention it, but their structured-output calls bind no tool, so they cannot search. Search is for external context (definitions, benchmarks), never for finding tables or columns: the ontology is the only source of structure.
 
+A new chat stores null in `web_search_enabled`, which means on. The chat page shows the switch as on unless the value is false, to everyone who can ask. It learns whether web search is available from `GET /api/data-agent/features` (`webSearch.enabled`), not from the system settings.
+
 ### Frontend
 
 Components in `apps/web/src/components/data-agent/`:
