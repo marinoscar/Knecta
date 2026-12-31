@@ -31,6 +31,8 @@ export const EXCEL_STEPS: Record<string, ExcelStepWords> = {
   compare: { title: 'Compare with the model', detail: 'What would be added, changed and removed' },
   save: { title: 'Save the changes' },
   update_graph: { title: 'Update the graph' },
+  read_model: { title: 'Read the semantic model', detail: 'Tables, fields, relationships and metrics', unit: 'table' },
+  write_package: { title: 'Write the package', detail: 'One file with the ontology, its data links and its semantic model' },
 };
 
 /** The steps of an ontology that are worded unlike the semantic model's. */
@@ -61,11 +63,18 @@ export const EXCEL_CODES: Record<string, string> = {
   workbook_too_slow: 'Reading the workbook took too long. Try a smaller workbook.',
   workbook_not_knecta: 'This is not a Knecta workbook: none of its sheets is known. Export the model or download the blank template.',
   workbook_wrong_kind: 'This workbook is for something else. Choose the workbook made for this page.',
+  document_unreadable: 'This file could not be read as YAML or JSON. Check its format and choose it again.',
+  document_too_complex: 'The file is too complex to read. Remove repeated references and try again.',
+  document_process_stopped: 'Reading the file stopped unexpectedly. Try again.',
+  document_too_slow: 'Reading the file took too long. Try a smaller file.',
   version_stale: 'The model changed after the check, so nothing was saved. Check the file again.',
   subject_deleting: 'It is being deleted, so nothing was saved.',
   source_unavailable: 'A connection could not be reached. Try again when it answers.',
   import_refused: 'Knecta refused the changes, so nothing was saved. Check the file again.',
   write_too_slow: 'Saving took too long, so nothing was saved. Try again.',
+  package_too_large: 'The package would be larger than 20 MB, so it was not made.',
+  package_model_no_access: 'You cannot use the data model behind this ontology, so you cannot export them together.',
+  PACKAGE_MODEL_NO_ACCESS: 'You cannot use the data model behind this ontology, so you cannot export them together.',
   not_needed: 'Not needed this time.',
   internal: 'Something went wrong on our side. Try again.',
   interrupted: 'The work was interrupted before it ended. Try again.',
