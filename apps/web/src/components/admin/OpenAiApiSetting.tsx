@@ -1,5 +1,6 @@
-// The way back from the Responses API to Chat Completions, one switch for
-// OpenAI (#1562) and one for Azure OpenAI (#1563); docs/specs/LLM-PROVIDERS.md.
+// Responses API or Chat Completions: one switch for OpenAI, on by default
+// (#1562), and one for Azure OpenAI, off by default (#1563);
+// docs/specs/LLM-PROVIDERS.md.
 // It loads on its own, so that a failure here leaves the providers above it as
 // they are.
 import { Box, Divider, Paper, Stack, Switch, Typography } from '@mui/material';
@@ -15,16 +16,19 @@ import { useSaveFeedback } from '../settings/useSaveFeedback';
 export const OPENAI_API_KINDS = ['openai', 'azure_openai'] as const;
 export type OpenAiApiKind = (typeof OPENAI_API_KINDS)[number];
 
-const SWITCHES: Record<OpenAiApiKind, { key: keyof LlmSystemSettings; provider: string; help: string }> = {
+/** `byDefault`: what the API uses, and the switch shows, while its key is absent. */
+const SWITCHES: Record<OpenAiApiKind, { key: keyof LlmSystemSettings; byDefault: boolean; provider: string; help: string }> = {
   openai: {
     key: 'openaiResponsesApi',
+    byDefault: true,
     provider: 'OpenAI',
     help: 'OpenAI recommends it, and newer models need it for some features. If calls to OpenAI fail, switch it off: they go back to Chat Completions, except web search and other features that only the Responses API has. Applies to new questions and jobs. Azure OpenAI and other providers are not affected.',
   },
   azure_openai: {
     key: 'azureOpenaiResponsesApi',
+    byDefault: false,
     provider: 'Azure OpenAI',
-    help: 'Chat calls go to the v1 address of the endpoint, and the saved API version is not used. If the endpoint does not answer there, as in some private or government setups, switch it off: chat calls go back to Chat Completions with the saved API version. Web search still uses the Responses API. Applies to new questions and jobs.',
+    help: 'On, chat calls go to the v1 address of the endpoint, and the saved API version is not used. Newer models need it for some features. Older models, such as GPT-4 and GPT-3.5, and some private or government endpoints may not work with it: run the provider’s Test after switching it on, and switch it off if calls fail. Off, chat calls use Chat Completions with the saved API version, except web search and, from API version 2025-03-01-preview, function tools with a reasoning effort. Applies to new questions and jobs.',
   },
 };
 
@@ -61,7 +65,7 @@ function OpenAiApiSection({ kinds, canWrite }: { kinds: OpenAiApiKind[]; canWrit
               <ResponsesApiSwitch
                 key={kind}
                 kind={kind}
-                stored={settings.llm?.[SWITCHES[kind].key]?.enabled ?? true}
+                stored={settings.llm?.[SWITCHES[kind].key]?.enabled ?? SWITCHES[kind].byDefault}
                 canWrite={canWrite}
                 onSave={save}
                 onSaved={succeed}

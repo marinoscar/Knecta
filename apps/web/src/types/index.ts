@@ -137,11 +137,11 @@ export interface ApiDocsSystemSettings {
   enabled: boolean;
 }
 
-/** How Knecta calls the providers (#1562, #1563). A PATCH holds only the key it changes; a key that is absent reads as on. */
+/** How Knecta calls the providers (#1562, #1563). A PATCH holds only the key it changes; a key that is absent reads as its default. */
 export interface LlmSystemSettings {
-  /** Off: calls to OpenAI go through Chat Completions. Azure OpenAI and the others are not affected. */
+  /** Default on. Off: calls to OpenAI go through Chat Completions. Azure OpenAI and the others are not affected. */
   openaiResponsesApi?: { enabled: boolean };
-  /** Off: chat calls to Azure OpenAI go through Chat Completions with the saved API version. */
+  /** Default off: chat calls to Azure OpenAI go through Chat Completions with the saved API version. On: the v1 address of the endpoint. */
   azureOpenaiResponsesApi?: { enabled: boolean };
 }
 

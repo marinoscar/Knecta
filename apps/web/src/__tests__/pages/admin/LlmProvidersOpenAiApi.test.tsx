@@ -120,7 +120,7 @@ describe('the OpenAI API section of LLM providers (#1562)', () => {
   it('is shown with no saved provider: the environment may name either', async () => {
     show([]);
     expect(await theSwitch()).toBeChecked();
-    expect(await azureSwitch()).toBeChecked();
+    expect(await azureSwitch()).not.toBeChecked();
     expect(screen.getByText('No LLM providers yet')).toBeInTheDocument();
   });
 
@@ -145,21 +145,25 @@ describe('the OpenAI API section of LLM providers (#1562)', () => {
 });
 
 describe('the switch for Azure OpenAI (#1563)', () => {
-  it('is on when the API does not answer its key, and says what it does', async () => {
-    settings.llm = { openaiResponsesApi: { enabled: false } };
-    show([OPENAI, AZURE]);
-    const control = await azureSwitch();
-    expect(control).toBeChecked();
-    expect(control).toBeEnabled();
-    expect(control).toHaveAccessibleDescription(/v1 address of the endpoint, and the saved API version is not used.*switch it off: chat calls go back to Chat Completions with the saved API version\. Web search still uses the Responses API/);
-    expect(await theSwitch()).not.toBeChecked();
-  });
-
-  it('shows a stored off, and leaves the other on', async () => {
-    settings.llm = { azureOpenaiResponsesApi: { enabled: false } };
+  it.each([['no llm block', undefined], ['an empty llm block', {}]])('is off, and that of OpenAI on, with %s', async (_, llm) => {
+    settings.llm = llm;
     show([OPENAI, AZURE]);
     expect(await azureSwitch()).not.toBeChecked();
     expect(await theSwitch()).toBeChecked();
+  });
+
+  it('says what it does, and what to do after switching it on', async () => {
+    show([OPENAI, AZURE]);
+    const control = await azureSwitch();
+    expect(control).toBeEnabled();
+    expect(control).toHaveAccessibleDescription(/On, chat calls go to the v1 address of the endpoint, and the saved API version is not used\..*GPT-4 and GPT-3\.5.*run the provider’s Test after switching it on, and switch it off if calls fail\. Off, chat calls use Chat Completions with the saved API version, except web search and, from API version 2025-03-01-preview, function tools/);
+  });
+
+  it('shows a stored on, whatever the other is', async () => {
+    settings.llm = { openaiResponsesApi: { enabled: false }, azureOpenaiResponsesApi: { enabled: true } };
+    show([OPENAI, AZURE]);
+    expect(await azureSwitch()).toBeChecked();
+    expect(await theSwitch()).not.toBeChecked();
   });
 
   it('shows only the switch of the provider that is saved', async () => {
@@ -171,14 +175,15 @@ describe('the switch for Azure OpenAI (#1563)', () => {
   it('sends only its own key, in both directions', async () => {
     const user = show([OPENAI, AZURE]);
     await user.click(await azureSwitch());
-    expect(await screen.findByText('Azure OpenAI is called through Chat Completions')).toBeInTheDocument();
+    expect(await screen.findByText('Azure OpenAI is called through the Responses API')).toBeInTheDocument();
     await waitFor(async () => expect(await azureSwitch()).toBeEnabled());
+    expect(await azureSwitch()).toBeChecked();
     expect(await theSwitch()).toBeChecked();
     await user.click(await azureSwitch());
-    expect(await screen.findByText('Azure OpenAI is called through the Responses API')).toBeInTheDocument();
+    expect(await screen.findByText('Azure OpenAI is called through Chat Completions')).toBeInTheDocument();
     expect(sent).toEqual([
-      { body: { llm: { azureOpenaiResponsesApi: { enabled: false } } }, ifMatch: '7' },
-      { body: { llm: { azureOpenaiResponsesApi: { enabled: true } } }, ifMatch: '8' },
+      { body: { llm: { azureOpenaiResponsesApi: { enabled: true } } }, ifMatch: '7' },
+      { body: { llm: { azureOpenaiResponsesApi: { enabled: false } } }, ifMatch: '8' },
     ]);
   });
 
@@ -205,9 +210,9 @@ describe('the switch for Azure OpenAI (#1563)', () => {
     await waitFor(async () => expect(await azureSwitch()).toBeEnabled());
     expect(await theSwitch()).toBeEnabled();
     expect(sent.map((s) => s.ifMatch)).toEqual(['7', '8']);
-    expect(settings.llm).toEqual({ openaiResponsesApi: { enabled: false }, azureOpenaiResponsesApi: { enabled: false } });
+    expect(settings.llm).toEqual({ openaiResponsesApi: { enabled: false }, azureOpenaiResponsesApi: { enabled: true } });
     expect(await theSwitch()).not.toBeChecked();
-    expect(await azureSwitch()).not.toBeChecked();
+    expect(await azureSwitch()).toBeChecked();
     expect(screen.queryByText(/Stale|updated elsewhere/)).not.toBeInTheDocument();
   });
 
@@ -224,14 +229,14 @@ describe('the switch for Azure OpenAI (#1563)', () => {
     const user = show([OPENAI, AZURE]);
     await user.click(await azureSwitch());
     expect(await screen.findByText('Could not save')).toBeInTheDocument();
-    expect(await azureSwitch()).toBeChecked();
+    expect(await azureSwitch()).not.toBeChecked();
     await user.click(await theSwitch());
     expect(await screen.findByText('OpenAI is called through Chat Completions')).toBeInTheDocument();
     expect(await theSwitch()).not.toBeChecked();
     expect(screen.getByText('Could not save')).toBeInTheDocument();
     down = false;
     await user.click(await azureSwitch());
-    expect(await screen.findByText('Azure OpenAI is called through Chat Completions')).toBeInTheDocument();
+    expect(await screen.findByText('Azure OpenAI is called through the Responses API')).toBeInTheDocument();
     expect(screen.queryByText('Could not save')).not.toBeInTheDocument();
   });
 

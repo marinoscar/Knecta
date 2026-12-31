@@ -2354,7 +2354,7 @@ const systemSettings = {
   // Who can reach what (#1384): as a new installation starts.
   access: { publicChatLinks: { enabled: false }, contributorsCreateConnections: false },
   // How OpenAI and Azure OpenAI are called (#1562, #1563): as the API starts.
-  llm: { openaiResponsesApi: { enabled: true }, azureOpenaiResponsesApi: { enabled: true } },
+  llm: { openaiResponsesApi: { enabled: true }, azureOpenaiResponsesApi: { enabled: false } },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
