@@ -103,7 +103,7 @@ export interface ResolvedPrice extends PriceEntry {
 
 const ANTHROPIC_SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing';
 const OPENAI_SOURCE = 'https://developers.openai.com/api/docs/pricing';
-const CHECKED_ON = '2026-12-21';
+const CHECKED_ON = '2026-12-31';
 
 function anthropic(
   model: string,
@@ -171,6 +171,7 @@ export const PRICE_TABLE: readonly PriceEntry[] = [
   anthropic('claude-mythos-5-1', 10, 0.25, 50),
   anthropic('claude-fable-5', 10, 1, 50),
   anthropic('claude-mythos-5', 10, 1, 50),
+  anthropic('claude-opus-5-6', 4, 0.2, 20),
   anthropic('claude-opus-5-5', 4, 0.2, 20),
   anthropic('claude-opus-5', 5, 0.5, 25),
   anthropic('claude-opus-4-8', 5, 0.5, 25),
@@ -180,10 +181,11 @@ export const PRICE_TABLE: readonly PriceEntry[] = [
   anthropic('claude-opus-4-1*', 15, 1.5, 75), // claude-opus-4-1, claude-opus-4-1-20250805
   anthropic('claude-opus-4', 15, 1.5, 75),
   anthropic('claude-opus-4-2025*', 15, 1.5, 75), // claude-opus-4-20250514
+  anthropic('claude-sonnet-5-6', 2, 0.1, 10),
   anthropic('claude-sonnet-5-5', 2, 0.1, 10),
   anthropic('claude-sonnet-5', 2, 0.2, 10),
   anthropic('claude-sonnet-4-6', 3, 0.3, 15),
-  anthropic('claude-sonnet-4-5*', 3, 0.3, 15), // claude-sonnet-4-5-20250929 (DEFAULT_MODELS.anthropic)
+  anthropic('claude-sonnet-4-5*', 3, 0.3, 15), // claude-sonnet-4-5-20250929 (retired 2026-11-30)
   anthropic('claude-sonnet-4', 3, 0.3, 15),
   anthropic('claude-sonnet-4-2025*', 3, 0.3, 15), // claude-sonnet-4-20250514
   // Claude Haiku 5.5 is priced by prompt length: over 100,000 tokens, every token pays the higher rate.
