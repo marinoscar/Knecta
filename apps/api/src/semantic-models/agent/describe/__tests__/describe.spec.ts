@@ -13,6 +13,10 @@ import {
   validateDescribeAnswer,
 } from '../describe-output';
 import { describeTable } from '../describe-table';
+import { createDescribeDatasetsNode } from '../../nodes/describe-datasets';
+import { NO_PROGRESS } from '../../run-progress';
+import { oneSource } from '../../__tests__/helpers/generation-stubs';
+import { checkOssieDocument } from '../../osi/ossie-document';
 import { knectaValue } from '../../osi/knecta-extensions';
 import { batchColumns, buildDescribeDatasetPrompt } from '../../prompts/describe-dataset-prompt';
 
@@ -261,7 +265,7 @@ describe('describe prompt', () => {
     expect(prompt).not.toContain('A synonym only when the name, a comment');
     // The examples follow the rule: the opaque column still gets no synonyms
     expect(prompt).toContain('"synonyms":["net amount","net revenue","net sales"]');
-    expect(prompt).toContain('{"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[],"number_format":null}');
+    expect(prompt).toContain('{"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[],"number_format":null,"instructions":null}');
   });
 
   it('batches columns', () => {
@@ -395,5 +399,87 @@ describe('number format proposals in a describe call (NF.6)', () => {
     expect(knectaValue(bad.dataset.fields![0], 'number_format')).toBeUndefined();
     expect(bad.numberFormats).toEqual({ accepted: 0, dropped: 1 });
     expect(bad.dataset.fields![0].description).toBe('The fiscal_year of the order.');
+  });
+});
+
+describe('field instructions in a describe call (#1556)', () => {
+  const INSTRUCTIONS = 'The same country is stored as United States, US and USA. Include every form of the country asked for.';
+  const country = column('country', 'text', {
+    distinctCount: 3,
+    sampleValues: ['United States'],
+    describeValues: ['United States', 'US', 'USA'],
+  });
+
+  /** A model that adds `extra` to every field of a valid answer. */
+  const answering = (extra: Record<string, unknown>) =>
+    structuredModel((prompt) => {
+      const answer = answerFor(prompt);
+      return { ...answer, fields: answer.fields.map((f) => ({ ...f, ...extra })) };
+    });
+
+  const describeWith = async (extra: Record<string, unknown>, col: ColumnProfile = country) => {
+    const llm = answering(extra);
+    const res = await describeTable(llm as any, profile([col]), opts);
+    if (!res.ok) throw new Error('describe failed');
+    return { llm, dataset: res.dataset, aiContext: res.dataset.fields![0].ai_context as Record<string, unknown> };
+  };
+
+  it('shows every value of the column and stores the instruction on the field, in a valid Ossie document', async () => {
+    const { llm, dataset, aiContext } = await describeWith({ instructions: `  ${INSTRUCTIONS}  ` });
+
+    expect(evidenceOf(llm.prompts[0])).toContain('"values":["United States","US","USA"]');
+    expect(aiContext.instructions).toBe(INSTRUCTIONS);
+    const document = { version: '0.1.1', semantic_model: [{ name: 'Shop', datasets: [dataset] }] };
+    expect(checkOssieDocument(document).schema).toMatchObject({ valid: true });
+  });
+
+  it.each([
+    ['missing', {}],
+    ['null', { instructions: null }],
+    ['blank', { instructions: '   ' }],
+    ['of the wrong type', { instructions: ['US', 'USA'] }],
+    ['501 characters long', { instructions: 'x'.repeat(501) }],
+  ])('stores no instruction, without a retry, when it is %s', async (_case, extra) => {
+    const { llm, aiContext } = await describeWith(extra);
+
+    expect(aiContext).not.toHaveProperty('instructions');
+    expect(llm.prompts).toHaveLength(1);
+  });
+
+  it('keeps an instruction of 500 characters', async () => {
+    const { aiContext } = await describeWith({ instructions: 'x'.repeat(500) });
+
+    expect(aiContext.instructions).toBe('x'.repeat(500));
+  });
+
+  it('drops an instruction for a column whose values the model was not shown', async () => {
+    const { llm, aiContext } = await describeWith({ instructions: INSTRUCTIONS }, column('country', 'text'));
+
+    expect(evidenceOf(llm.prompts[0])).not.toContain('"values":');
+    expect(aiContext).not.toHaveProperty('instructions');
+    expect(llm.prompts).toHaveLength(1);
+  });
+
+  it('the node stores only sampleValues as sample_data and counts the fields with an instruction', async () => {
+    const values = Array.from({ length: 20 }, (_, i) => `Region ${i + 1}`);
+    const region = column('region', 'text', { distinctCount: 20, sampleValues: values.slice(0, 5), describeValues: values });
+    const llm = structuredModel((prompt) => {
+      const answer = answerFor(prompt);
+      return { ...answer, fields: answer.fields.map((f) => ({ ...f, instructions: f.name === 'region' ? INSTRUCTIONS : null })) };
+    });
+    const node = createDescribeDatasetsNode(llm as any, NO_PROGRESS, jest.fn(), { columnsPerCall: 40 });
+
+    const state = {
+      ...oneSource(['public.orders']),
+      modelName: 'Shop',
+      tableProfiles: [profile([column('id', 'integer'), region], { table: 'public.orders', schema: 'public' })],
+      tokensUsed: { prompt: 0, completion: 0, total: 0 },
+    };
+    const result = await node(state as any);
+
+    expect(evidenceOf(llm.prompts[0])).toContain(JSON.stringify(values));
+    const field = result.datasets[0].fields!.find((f) => f.name === 'region')!;
+    expect(field.ai_context).toMatchObject({ sample_data: values.slice(0, 5), instructions: INSTRUCTIONS });
+    expect(result.describeReport.fieldsWithInstructions).toBe(1);
   });
 });

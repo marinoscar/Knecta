@@ -1,5 +1,5 @@
 /**
- * #1490: a missing or wrong `number_format` never fails a call. The answer goes
+ * #1490 and #1556: a missing or wrong `number_format` or field `instructions` never fails a call. The answer goes
  * through the real LangChain clients here (only the HTTP transport is stubbed),
  * because the OpenAI client parses a strict reply with the schema it was given,
  * before any code of ours reads it.
@@ -194,5 +194,38 @@ describe.each(PATHS)('number_format through %s', (_path, client) => {
       expect(sent[0]).toEqual(sent[1]);
       expect(JSON.stringify(sent[0])).toMatch(/"required":\[[^\]]*"number_format"/);
     }
+  });
+});
+
+describe.each(PATHS)('field instructions through %s', (_path, client) => {
+  it.each([
+    ['the key is absent', {}],
+    ['it is null', { instructions: null }],
+    ['it is of the wrong type', { instructions: 42 }],
+    ['it is a list', { instructions: ['US', 'USA'] }],
+    ['it is too long', { instructions: 'x'.repeat(501) }],
+    ['it is valid', { instructions: 'Include US and USA.' }],
+  ] as [string, Record<string, unknown>][])('describe keeps the field when %s', async (_case, extra) => {
+    const { llm, bodies } = client(describeAnswer({ number_format: null, ...extra }));
+
+    const { candidate } = await invokeDescribe(llm, 'describe');
+
+    const read = validateDescribeAnswer(candidate, ['amount']);
+    expect(read.ok && read.value.fields.map((f) => f.name)).toEqual(['amount']);
+    // What the model sent still reaches the code that decides on it
+    expect(read.ok && read.value.fields[0].instructions).toEqual(extra.instructions);
+    expect(bodies).toHaveLength(1);
+  });
+
+  it('sends the schema a plain nullable, required instructions gives', async () => {
+    const instructions = z.string().nullable().describe(DescribeFieldSchema.shape.instructions.description!);
+    const expected = DescribeOutputSchema.extend({ fields: z.array(DescribeFieldSchema.extend({ instructions })) });
+    const { llm, bodies } = client({});
+
+    for (const s of [DescribeOutputSchema, expected]) await invokeStructured(llm, s, 'describe_dataset', 'x').catch(() => undefined);
+
+    const sent = bodies.map((b) => b.response_format ?? b.tools);
+    expect(sent[0]).toEqual(sent[1]);
+    expect(JSON.stringify(sent[0])).toMatch(/"required":\[[^\]]*"instructions"/);
   });
 });

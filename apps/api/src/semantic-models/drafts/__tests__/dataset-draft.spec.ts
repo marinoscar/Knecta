@@ -168,6 +168,24 @@ describe('applyDescribeAnswer (SMA.4)', () => {
     expect(reason).toBe('Drafted from the names and data types. 5 of 5 fields have a description.');
   });
 
+  it('stores no field instruction the model gives, and keeps the one a field has (#1556)', () => {
+    const dataset = {
+      name: 'people',
+      source: 'db.public.people',
+      fields: [field('city'), field('country', { ai_context: { synonyms: [], instructions: 'Written by a person.' } })],
+    };
+    const answer = answerFor(['city', 'country']);
+    const read = readDescribeAnswer(
+      { ...answer, fields: answer.fields.map((f) => ({ ...f, instructions: 'From the model.' })) },
+      'people',
+      ['city', 'country'],
+    )!;
+    const { fragment } = applyDescribeAnswer(dataset, build(dataset), [read.value]);
+    expect(fragment.fields[0].ai_context).not.toHaveProperty('instructions');
+    expect(fragment.fields[1].ai_context.instructions).toBe('Written by a person.');
+    expect(JSON.stringify(fragment)).not.toContain('From the model.');
+  });
+
   it('keeps the current text where the model gives none, and merges synonyms', () => {
     const dataset: any = {
       name: 'people',

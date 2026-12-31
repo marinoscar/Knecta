@@ -21,6 +21,11 @@
  * - #1490: the describe and metric prompts ask for `number_format` and the run
  *   report has `numberFormats` (all 0, the recorded answers propose none).
  *   Documents, hashes and element rows are the same.
+ * - #1556: the describe prompt has field `instructions`, a rule and an example
+ *   for one meaning stored in several forms, and lists every value of a column
+ *   with few of them (up to 50, not 5). The run report has
+ *   `describe.fieldsWithInstructions` (0, the recorded answers give none).
+ *   Other prompts, documents, hashes and element rows are the same.
  *
  * Covers a full run on the fixture suite (recorded answers, DuckDB), a
  * regeneration of one dataset, a retry of a failed table and a small run on a
