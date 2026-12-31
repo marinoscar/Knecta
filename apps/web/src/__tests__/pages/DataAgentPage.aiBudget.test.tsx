@@ -20,7 +20,6 @@ vi.mock('../../hooks/useLlmModels', async () => {
   return { useLlmModels: () => answer };
 });
 vi.mock('../../hooks/useUserSettings', () => ({ useUserSettings: () => ({ settings: null }) }));
-vi.mock('../../hooks/useSystemSettings', () => ({ useSystemSettings: () => ({ settings: null }) }));
 vi.mock('../../components/data-agent/AgentInsightsPanel', () => ({ AgentInsightsPanel: () => null }));
 vi.mock('../../components/data-agent/ChatView', () => ({
   ChatView: ({ messages, error, onFollowUp, onInvestigateFurther }: { messages: DataChatMessage[]; error: string | null; onFollowUp?: (q: string) => void; onInvestigateFurther?: (q: string) => void }) => (

@@ -13,7 +13,6 @@ vi.mock('../../hooks/useDataChat');
 vi.mock('../../hooks/useAgentPreferences');
 vi.mock('../../hooks/useLlmModels');
 vi.mock('../../hooks/useUserSettings');
-vi.mock('../../hooks/useSystemSettings');
 vi.mock('../../services/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/api')>()),
   getDataAgentFeatures: vi.fn(() =>
@@ -30,7 +29,6 @@ import { useAgentPreferences } from '../../hooks/useAgentPreferences';
 import { useLlmModels } from '../../hooks/useLlmModels';
 import { SONNET } from '../helpers/models';
 import { useUserSettings } from '../../hooks/useUserSettings';
-import { useSystemSettings } from '../../hooks/useSystemSettings';
 
 const QUESTION = 'Sales by month';
 
@@ -126,7 +124,6 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useAgentPreferences>);
   vi.mocked(useLlmModels).mockReturnValue({ models: [SONNET], isLoading: false, error: null, noProvider: false, refresh: vi.fn() });
   vi.mocked(useUserSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useUserSettings>);
-  vi.mocked(useSystemSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useSystemSettings>);
 });
 
 describe('DataAgentPage: the reply to a clarification (#850)', () => {

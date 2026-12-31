@@ -638,7 +638,8 @@ export function useDataChat(): UseDataChatResult {
     const chatId = openIdRef.current;
     const chat = chatId ? stateOf(chatId).chat : null;
     if (!chatId || !chat) return;
-    const webSearchEnabled = chat.webSearchEnabled !== true;
+    // Unset (null) means on, as the API reads it: only false is off
+    const webSearchEnabled = chat.webSearchEnabled === false;
     try {
       await updateDataChat(chatId, { webSearchEnabled });
       patch(chatId, (s) => (s.chat ? { chat: { ...s.chat, webSearchEnabled } } : {}));

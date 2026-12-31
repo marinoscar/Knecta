@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
-import { render } from '../utils/test-utils';
+import { render, mockUser, type MockUser } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
 import DataAgentPage from '../../pages/DataAgentPage';
 import { CHAT_LIST_COLLAPSED_KEY } from '../../components/data-agent/chatListPreference';
@@ -14,10 +14,10 @@ vi.mock('../../hooks/useDataChat');
 vi.mock('../../hooks/useAgentPreferences');
 vi.mock('../../hooks/useLlmModels');
 vi.mock('../../hooks/useUserSettings');
-vi.mock('../../hooks/useSystemSettings');
 vi.mock('../../services/api', () => ({
   getHomeSummary: vi.fn(),
   getDataChats: vi.fn(),
+  api: { get: vi.fn(() => new Promise(() => {})) },
   getDataAgentFeatures: vi.fn(() =>
     Promise.resolve({ webSearch: { enabled: false }, suggestions: { enabled: true } }),
   ),
@@ -46,8 +46,7 @@ import { useAgentPreferences } from '../../hooks/useAgentPreferences';
 import { useLlmModels } from '../../hooks/useLlmModels';
 import { SONNET } from '../helpers/models';
 import { useUserSettings } from '../../hooks/useUserSettings';
-import { useSystemSettings } from '../../hooks/useSystemSettings';
-import { getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
+import { api, getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
 
 interface ChatViewStubProps {
   chat: DataChat | null;
@@ -84,7 +83,7 @@ function summary(state: HomeSummary['state']): HomeSummary {
 
 let restore: (() => void) | null = null;
 
-function renderAt(route: string, width = 1440) {
+function renderAt(route: string, width = 1440, user?: MockUser) {
   restore = mockViewportWidth(width);
   return render(
     <Routes>
@@ -92,7 +91,7 @@ function renderAt(route: string, width = 1440) {
       <Route path="/agent" element={<DataAgentPage />} />
       <Route path="/agent/:chatId" element={<DataAgentPage />} />
     </Routes>,
-    { wrapperOptions: { route } },
+    { wrapperOptions: { route, user } },
   );
 }
 
@@ -139,7 +138,6 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useAgentPreferences>);
   vi.mocked(useLlmModels).mockReturnValue({ models: [SONNET], isLoading: false, error: null, noProvider: false, refresh: vi.fn() });
   vi.mocked(useUserSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useUserSettings>);
-  vi.mocked(useSystemSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useSystemSettings>);
   vi.mocked(getHomeSummary).mockResolvedValue(summary('ready'));
   vi.mocked(getDataChats).mockResolvedValue({ items: chats, total: chats.length, page: 1, pageSize: 30, totalPages: 1 });
 });
@@ -324,6 +322,55 @@ describe('DataAgentPage, the composer mode control (HOME.10)', () => {
     vi.mocked(useDataChat).mockReturnValue({ ...state, ontologyUnavailable: true });
     renderAt('/agent/chat-1');
     expect(screen.queryByRole('button', { name: 'Investigate further' })).not.toBeInTheDocument();
+  });
+});
+
+describe('DataAgentPage, the web search switch (#1450)', () => {
+  // Neither role has `system_settings:read`: the switch comes from the features response.
+  const person = (role: string, permissions: string[]): MockUser => ({ ...mockUser, roles: [{ name: role }], permissions });
+  const PEOPLE = [
+    ['Contributor', person('contributor', ['data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_agent:share'])],
+    ['Viewer', person('viewer', ['data_agent:read', 'data_agent:write', 'data_agent:delete'])],
+  ] as const;
+
+  const withFeature = (enabled: boolean) =>
+    vi.mocked(getDataAgentFeatures).mockResolvedValue({
+      webSearch: { enabled },
+      suggestions: { enabled: true },
+    } as Awaited<ReturnType<typeof getDataAgentFeatures>>);
+
+  async function openOptions(user: MockUser, webSearchEnabled: boolean | null) {
+    const state = vi.mocked(useDataChat)('chat-1');
+    vi.mocked(useDataChat).mockReturnValue({ ...state, chat: { ...chats[0], webSearchEnabled } });
+    renderAt('/agent/chat-1', 1440, user);
+    await act(async () => {
+      await vi.mocked(getDataAgentFeatures).mock.results[0].value;
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Answer options' }));
+  }
+
+  describe.each(PEOPLE)('for a %s', (_role, user) => {
+    it.each([
+      ['unset', null, 'true'],
+      ['on', true, 'true'],
+      ['off', false, 'false'],
+    ])('shows the switch of a chat with web search %s', async (_name, value, checked) => {
+      withFeature(true);
+      await openOptions(user, value);
+      expect(screen.getByRole('menuitemcheckbox', { name: 'Web search' })).toHaveAttribute('aria-checked', checked);
+    });
+
+    it('offers no switch while the feature is off', async () => {
+      withFeature(false);
+      await openOptions(user, true);
+      expect(screen.queryByRole('menuitemcheckbox', { name: 'Web search' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('reads no system settings', async () => {
+    withFeature(true);
+    await openOptions(PEOPLE[1][1], null);
+    expect(api.get).not.toHaveBeenCalledWith('/system-settings');
   });
 });
 

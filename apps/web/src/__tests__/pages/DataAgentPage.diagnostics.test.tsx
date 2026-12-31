@@ -16,7 +16,6 @@ vi.mock('../../hooks/useDataChat');
 vi.mock('../../hooks/useAgentPreferences');
 vi.mock('../../hooks/useLlmModels');
 vi.mock('../../hooks/useUserSettings');
-vi.mock('../../hooks/useSystemSettings');
 vi.mock('../../services/api', () => ({
   getHomeSummary: vi.fn(),
   getDataChats: vi.fn(),
@@ -54,7 +53,6 @@ import { useAgentPreferences } from '../../hooks/useAgentPreferences';
 import { useLlmModels } from '../../hooks/useLlmModels';
 import { SONNET } from '../helpers/models';
 import { useUserSettings } from '../../hooks/useUserSettings';
-import { useSystemSettings } from '../../hooks/useSystemSettings';
 import { getChatShareStatus, getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
 
 interface ChatViewStubProps {
@@ -150,7 +148,6 @@ beforeEach(() => {
   } as unknown as ReturnType<typeof useAgentPreferences>);
   vi.mocked(useLlmModels).mockReturnValue({ models: [SONNET], isLoading: false, error: null, noProvider: false, refresh: vi.fn() });
   vi.mocked(useUserSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useUserSettings>);
-  vi.mocked(useSystemSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useSystemSettings>);
   vi.mocked(getHomeSummary).mockResolvedValue(summary('ready'));
   vi.mocked(getDataChats).mockResolvedValue({ items: chats, total: chats.length, page: 1, pageSize: 30, totalPages: 1 });
 });

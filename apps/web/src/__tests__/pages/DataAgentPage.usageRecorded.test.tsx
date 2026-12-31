@@ -14,7 +14,6 @@ vi.mock('../../hooks/useDataChat', () => ({
 vi.mock('../../hooks/useAgentPreferences', () => ({ useAgentPreferences: vi.fn(() => ({ preferences: [], isLoading: false, fetchPreferences: vi.fn(), addPreference: vi.fn(), editPreference: vi.fn(), removePreference: vi.fn(), clearAll: vi.fn() })) }));
 vi.mock('../../hooks/useLlmModels', () => ({ useLlmModels: vi.fn(() => ({ models: [], isLoading: false, error: null, refresh: vi.fn() })) }));
 vi.mock('../../hooks/useUserSettings', () => ({ useUserSettings: vi.fn(() => ({ settings: null })) }));
-vi.mock('../../hooks/useSystemSettings', () => ({ useSystemSettings: vi.fn(() => ({ settings: null })) }));
 vi.mock('../../services/api', () => ({ getHomeSummary: vi.fn(() => new Promise(() => {})), getDataChats: vi.fn(() => new Promise(() => {})), getDataAgentFeatures: vi.fn() }));
 vi.mock('../../components/data-agent/ChatView', () => ({ ChatView: vi.fn(() => <div data-testid="chat-view" />) }));
 vi.mock('../../components/data-agent/AgentInsightsPanel', () => ({ AgentInsightsPanel: () => null }));

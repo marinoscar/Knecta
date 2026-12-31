@@ -37,7 +37,6 @@ import { useAgentPreferences } from '../hooks/useAgentPreferences';
 import { useLlmModels } from '../hooks/useLlmModels';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { useActivityLogPreference } from '../hooks/useActivityLogPreference';
-import { useSystemSettings } from '../hooks/useSystemSettings';
 import { useShellMainVariant } from '../components/shell';
 import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, ErrorBanner } from '../ui';
 
@@ -71,9 +70,8 @@ export default function DataAgentPage() {
   // The activity log under the line: open or closed is the user's choice (DA5.2)
   const [activityLogOpen, setActivityLogOpen] = useActivityLogPreference(userSettings, updateUserSettings);
   const { models, isLoading: modelsLoading, error: modelsError, noProvider, refresh: refreshModels } = useLlmModels();
-  const { settings: systemSettings } = useSystemSettings();
-  const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
   const features = useDataAgentFeatures();
+  const globalWebSearchEnabled = features?.webSearch?.enabled === true;
   // Diagnostics downloads (DIAG.6): only while the switch is on
   const diagnosticsFeatureEnabled = features?.diagnostics?.enabled === true;
 
@@ -543,7 +541,7 @@ export default function DataAgentPage() {
                 isStreaming={isStreaming}
                 disabled={chatLoading || !chat || noQuestions}
                 disabledReason={budgetReached && !ontologyUnavailable && !noProvider ? ASK_AGAIN_TEXT : undefined}
-                webSearchEnabled={chat?.webSearchEnabled === true}
+                webSearchEnabled={chat?.webSearchEnabled !== false}
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
                 onStop={cancelStream}

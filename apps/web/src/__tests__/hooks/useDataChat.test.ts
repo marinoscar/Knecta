@@ -488,3 +488,27 @@ describe('useDataChat — the model of a question (#1394)', () => {
     expect(result.current.modelNotice).toEqual(notice);
   });
 });
+
+describe('useDataChat — the web search switch (#1450)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it.each([
+    ['unset (null)', null, false],
+    ['not told by the API', undefined, false],
+    ['on', true, false],
+    ['off', false, true],
+  ])('toggling a chat with web search %s sends the opposite of what it reads as', async (_name, stored, sent) => {
+    vi.mocked(api.getDataChat).mockResolvedValue({ ...chat, webSearchEnabled: stored });
+    const { result } = renderHook(() => useDataChat());
+    await act(async () => {
+      await result.current.loadChat('chat-1');
+    });
+    await act(async () => {
+      await result.current.toggleWebSearch();
+    });
+    expect(api.updateDataChat).toHaveBeenCalledWith('chat-1', { webSearchEnabled: sent });
+    expect(result.current.chat?.webSearchEnabled).toBe(sent);
+  });
+});

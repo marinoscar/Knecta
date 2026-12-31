@@ -21,7 +21,6 @@ vi.mock('../../hooks/useLlmModels', () => ({
   useLlmModels: () => ({ models: available.models, isLoading: false, error: null, refresh: vi.fn() }),
 }));
 vi.mock('../../hooks/useUserSettings', () => ({ useUserSettings: () => ({ settings: null }) }));
-vi.mock('../../hooks/useSystemSettings', () => ({ useSystemSettings: () => ({ settings: null }) }));
 vi.mock('../../services/api', () => ({
   getDataChat: vi.fn(),
   sendDataAgentMessage: vi.fn(),
