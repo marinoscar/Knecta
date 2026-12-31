@@ -172,11 +172,10 @@ export class OntologyPackageImportService {
 
   /** The view of one of your own packages; 404 for any other. It writes nothing. */
   async view(packageId: string, userId: string): Promise<PackageImportView> {
-    const [row, withFile] = await Promise.all([
-      this.prisma.ontologyPackageImport.findFirst({ where: { id: packageId, userId }, select: VIEW_SELECT }),
-      this.prisma.ontologyPackageImport.count({ where: { id: packageId, userId, file: { not: null } } }),
-    ]);
+    // The row first, the file after it: a failing write clears the file and sets the status together, so 'failed' never comes with a file.
+    const row = await this.prisma.ontologyPackageImport.findFirst({ where: { id: packageId, userId }, select: VIEW_SELECT });
     if (!row) throw this.notFound();
+    const withFile = await this.prisma.ontologyPackageImport.count({ where: { id: packageId, userId, file: { not: null } } });
     const manifest = row.manifest as PackageManifest | null;
     const report = (row.report ?? {}) as PackageReport;
     const hasFile = withFile > 0;
