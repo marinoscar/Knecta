@@ -1472,6 +1472,7 @@ Unit tests should cover:
 - `LlmService`:
   - `getChatModel()`: DB provider path constructs correct `ChatOpenAI`/`ChatAnthropic`, env fallback path activated when DB returns `null`
   - `getChatModel()` with `reasoningLevel`: OpenAI includes `reasoning` param and omits `temperature`; Anthropic includes `thinking` param; no reasoning when not set
+  - The Responses API (#1562): request addresses and bodies of every provider with the switch on and off in `llm.service.openai-wire.spec.ts`, the setting in `llm.service.openai-setting.spec.ts`, how replies end and what they count in `openai-responses-client.spec.ts`
   - `getToolCallingModel()`: Responses API with an effort (OpenAI, Azure OpenAI by API version), the fallback without reasoning, other providers unchanged; the real request bodies are checked in `openai-chat-factory.spec.ts`
   - `getProviderTestModels()`: the phase models of the test, built from the given config; the requests it sends (`llm.service.provider-test.spec.ts`)
   - `getDefaultProvider()`: returns DB default when available, falls back to `LLM_DEFAULT_PROVIDER` env var
