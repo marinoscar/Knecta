@@ -13,11 +13,12 @@
  * it to make a test pass: a line that differs is a deployment whose answers
  * change with the upgrade.
  *
- * One later change is meant: since #1562 provider type `openai` calls the
- * Responses API, by default also in an upgraded deployment, so its requests are
- * stated apart (`RESPONSES_DEFAULT`, written by reading the code the same way).
- * With the system setting `llm.openaiResponsesApi.enabled` off, the deployment
- * sends `BEFORE`, unchanged.
+ * Two later changes are meant: since #1562 provider type `openai`, and since
+ * #1563 `azure_openai`, call the Responses API, by default also in an upgraded
+ * deployment, so their requests are stated apart (`RESPONSES_DEFAULT`, written
+ * by reading the code the same way). With the system settings
+ * `llm.openaiResponsesApi.enabled` and `llm.azureOpenaiResponsesApi.enabled`
+ * off, the deployment sends `BEFORE`, unchanged.
  *
  * The settings that the upgrade stores are the subject of
  * `llm-models-upgrade.pg`. The providers are stubs at `fetch`, because their
@@ -160,11 +161,13 @@ const BEFORE: Record<string, Requests> = {
 };
 
 const RESPONSES = 'https://api.openai.com/v1/responses';
+/** One address for all deployments (#1563): the deployment is the `model` of the body. */
+const AZURE_V1 = 'https://acme.openai.azure.com/openai/v1/responses';
 
 /**
- * What the deployment sends today, the switch on (#1562): for `openai` the same
- * model names, efforts, temperatures and limit, on the Responses API, which is
- * told to store nothing. Every other provider as before.
+ * What the deployment sends today, both switches on (#1562, #1563): for `openai`
+ * and `azure_openai` the same models, efforts, temperatures and limit, on the
+ * Responses API, which is told to store nothing. Every other provider as before.
  */
 const RESPONSES_DEFAULT: Record<string, Requests> = {
   ...BEFORE,
@@ -182,12 +185,27 @@ const RESPONSES_DEFAULT: Record<string, Requests> = {
     // Function tools with an effort went to the Responses API before
     tools: BEFORE.openai.tools,
   },
+  azure_openai: {
+    router: `${AZURE_V1} prod temperature=0.4 max_output_tokens=16000 store=false`,
+    planner: `${AZURE_V1} prod reasoning.effort=high max_output_tokens=16000 store=false`,
+    sql: `${AZURE_V1} prod reasoning.effort=medium max_output_tokens=16000 store=false`,
+    repair: `${AZURE_V1} prod reasoning.effort=minimal max_output_tokens=16000 store=false`,
+    verifier: `${AZURE_V1} prod reasoning.effort=low max_output_tokens=16000 store=false`,
+    explainer: `${AZURE_V1} prod temperature=0.1 max_output_tokens=16000 store=false`,
+    chart: `${AZURE_V1} prod reasoning.effort=minimal max_output_tokens=16000 store=false`,
+    research_scope: `${AZURE_V1} prod reasoning.effort=high max_output_tokens=16000 store=false`,
+    research_reflect: `${AZURE_V1} prod reasoning.effort=low max_output_tokens=16000 store=false`,
+    research_investigate: `${AZURE_V1} prod reasoning.effort=high max_output_tokens=16000 store=false`,
+    tools: `${AZURE_V1} prod reasoning.effort=high max_output_tokens=16000 store=false include=reasoning.encrypted_content`,
+  },
 };
 
 /** Before API version 2024-09-01 Azure OpenAI takes `max_tokens`; without the Responses API the tools stay on Chat Completions. */
 const BEFORE_PLAIN_AZURE: Requests = everyStep(
   'https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2024-02-01 gpt-3.5-turbo temperature=0 max_tokens=16000',
 );
+
+const V1_PLAIN_AZURE: Requests = everyStep(`${AZURE_V1} gpt-4o temperature=0 max_output_tokens=16000 store=false`);
 
 /** Where each provider takes its key. */
 const KEYS: Record<string, [string, string]> = {
@@ -413,8 +431,8 @@ describeIfDb('What an upgraded deployment sends to its providers (PostgreSQL, #1
   }
 
   /** The switch of Administration, read from PostgreSQL whenever a client is built. */
-  const responsesApi = (enabled: boolean) =>
-    db.query(`UPDATE system_settings SET value = jsonb_set(value, '{llm}', $1::jsonb) WHERE key = 'global'`, [JSON.stringify({ openaiResponsesApi: { enabled } })]);
+  const responsesApi = (enabled: boolean, key: 'openaiResponsesApi' | 'azureOpenaiResponsesApi' = 'openaiResponsesApi') =>
+    db.query(`UPDATE system_settings SET value = jsonb_set(value, '{llm}', $1::jsonb) WHERE key = 'global'`, [JSON.stringify({ [key]: { enabled } })]);
 
   /** Asks over HTTP and returns the requests the answer made, with what the message says of its model. */
   async function ask(person: keyof typeof people, chatId?: string) {
@@ -442,7 +460,7 @@ describeIfDb('What an upgraded deployment sends to its providers (PostgreSQL, #1
     beforeAll(() => upgrade('types', EVERY_TYPE), 240_000);
     afterAll(stop);
 
-    it.each(EVERY_TYPE.providers.map(({ type }) => type))('a chat that names %s: every step keeps its model and parameters, openai on the Responses API', async (type) => {
+    it.each(EVERY_TYPE.providers.map(({ type }) => type))('a chat that names %s: every step keeps its model and parameters, openai and Azure OpenAI on the Responses API', async (type) => {
       expect(await requestsOf(chats[type])).toEqual(RESPONSES_DEFAULT[type]);
     });
 
@@ -479,14 +497,31 @@ describeIfDb('What an upgraded deployment sends to its providers (PostgreSQL, #1
         await responsesApi(true);
       }
     });
+
+    it('with its own switch off, Azure OpenAI sends what it sent before, and openai does not (#1563)', async () => {
+      await responsesApi(false, 'azureOpenaiResponsesApi');
+      try {
+        expect(await requestsOf(chats.azure_openai)).toEqual(BEFORE.azure_openai);
+        expect(await ask('ana', chats.azure_openai)).toEqual(answerOf('azure_openai', BEFORE));
+        expect(await requestsOf(chats.openai)).toEqual(RESPONSES_DEFAULT.openai);
+      } finally {
+        await responsesApi(true, 'azureOpenaiResponsesApi');
+      }
+    });
   });
 
   describe('one Azure OpenAI provider, nothing configured', () => {
     beforeAll(() => upgrade('azure', PLAIN_AZURE), 240_000);
     afterAll(stop);
 
-    it.each(['none', 'azure_openai'])('a chat with provider %s: every step sends what it sent before', async (type) => {
-      expect(await requestsOf(chats[type])).toEqual(BEFORE_PLAIN_AZURE);
+    it.each(['none', 'azure_openai'])('a chat with provider %s: every step calls the v1 address, and with the switch off sends what it sent before', async (type) => {
+      expect(await requestsOf(chats[type])).toEqual(V1_PLAIN_AZURE);
+      await responsesApi(false, 'azureOpenaiResponsesApi');
+      try {
+        expect(await requestsOf(chats[type])).toEqual(BEFORE_PLAIN_AZURE);
+      } finally {
+        await responsesApi(true, 'azureOpenaiResponsesApi');
+      }
     });
   });
 });

@@ -109,8 +109,8 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
       const work = duringTest;
       duringTest = null;
       await work?.();
-      const model = body.model ?? /deployments\/([^/]+)/.exec(String(url))?.[1];
-      // Provider type `openai` calls the Responses API (#1562); Azure, here, Chat Completions
+      const model = body.model;
+      // Provider types `openai` (#1562) and `azure_openai` (#1563) call the Responses API
       const responses = String(url).endsWith('/responses');
       const structured = responses ? body.text?.format?.type === 'json_schema' : body.response_format;
       const text = structured ? '{"ok":true}' : body.tools && !refuseTools.has(model) ? null : body.tools ? 'no tools here' : 'hello';
@@ -281,7 +281,7 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
       const { id } = await provider('Azure', { type: 'azure_openai', config: { apiKey: KEY, endpoint: 'https://azure.example.com', deployment: 'prod', model: 'gpt-4o' } });
       await a.models.create(id, { model: 'small', name: 'S' } as any, userId);
       await a.models.testUnsaved(id, { model: 'other', steps: { router: { model: 'small' } } }, userId);
-      expect(sent.map(({ url }) => /deployments\/([^/]+)/.exec(url)?.[1])).toEqual(['other', 'small', 'other']);
+      expect(sent.map(({ url, body }) => [url, body.model])).toEqual(['other', 'small', 'other'].map((model) => ['https://azure.example.com/openai/v1/responses', model]));
     });
 
     it('a model that failed or was not tested cannot be switched on, nor chosen as the default', async () => {
