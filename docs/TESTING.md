@@ -1442,7 +1442,7 @@ Three specs on real PostgreSQL. The model providers are stubs in the test proces
 
 | Spec in `apps/api/test/` | Proves |
 |---|---|
-| `llm-models-upgrade-requests.pg.integration.spec.ts` | A database of the version before registered models, with every provider type, Agent configuration for each step, chats and personal defaults, sends the same requests after the upgrade, but for provider type `openai`, which since #1562 calls the Responses API: its requests are a second table, and with `llm.openaiResponsesApi.enabled` off it sends the old ones. What the old version sent is a table in the file, written from its code |
+| `llm-models-upgrade-requests.pg.integration.spec.ts` | A database of the version before registered models, with every provider type, Agent configuration for each step, chats and personal defaults, sends the same requests after the upgrade, but for provider type `openai`, which since #1562 calls the Responses API: its requests are a second table, and with `llm.openaiResponsesApi.enabled` off it sends the old ones. So for provider type `azure_openai`, which since #1563 calls the Responses API at its v1 address: with `llm.azureOpenaiResponsesApi.enabled` off it sends the old requests. What the old version sent is a table in the file, written from its code |
 | `benchmark-registered-models.pg.integration.spec.ts` | An arm on a registered model sends the same requests after the model is changed, switched off or deleted, on another API process too; a provider that is off, deleted or moved is refused |
 | `benchmark-registered-models-run.pg.integration.spec.ts` | A whole benchmark through the HTTP API, with schema-only arms: estimate, trials, budget, unknown cost, scorecard and the names in AI usage |
 

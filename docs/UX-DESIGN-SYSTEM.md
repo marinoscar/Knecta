@@ -2386,7 +2386,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 - **Test before saving:** the dialog's main button is disabled until the test of exactly these values passed; every change clears the result. The three checks are listed with what to do about a failure. When Knecta knows the remedy, the result has a button for it ("Use Tool call and test again"), and a result below the fold is scrolled into view.
 - **Rare settings** ("Step settings", "Advanced settings") are outlined accordions that are closed at first and say in the summary how many settings are changed.
 - **Stored secrets:** an empty field with `********` as placeholder and "Leave this empty to keep it".
-- **A switch for one provider type** ("OpenAI API", `components/admin/OpenAiApiSetting.tsx`): a section of its own below the cards, shown when an OpenAI provider is saved or none is, and only with `system_settings:read`. The row is at least 44 px high, says On or Off in words, saves at once and confirms with a snackbar; without `system_settings:write` it is disabled and says "Read-only". It loads and fails on its own, so the cards stay.
+- **A switch for one provider type** ("OpenAI API", `components/admin/OpenAiApiSetting.tsx`): a section of its own below the cards, one switch for OpenAI and one for Azure OpenAI, only with `system_settings:read`. Each is shown when a provider of its type is saved, both when none is. Each row is at least 44 px high, says On or Off in words, saves at once and confirms with a snackbar; a failed save shows its error under that switch. Without `system_settings:write` they are disabled and the section says "Read-only". The section loads and fails on its own, so the cards stay.
 - Shots (`scripts/ux-screens/web.mjs`, light and dark, desktop and phone): `admin-llm-providers`, `admin-llm-provider-checks`, `-provider-add`, `-provider-advanced`, `admin-llm-model-add`, `-model-steps`, `-model-steps-fine`, `-model-default`, `-model-refused`, `admin-llm-openai-api`; dark only: `-model-access`, `-model-advanced`, `-model-proposal`.
 
 ![A model with the model of one step changed, dark](ux/screenshots/web-admin-llm-model-steps-desktop-dark.png)
@@ -3126,7 +3126,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-llm-model-access` | `/admin/settings/llm-providers` (who can use a model: the Share dialog) | desktop, phone | dark |
 | `admin-llm-model-advanced`, `admin-llm-model-proposal` | `/admin/settings/llm-providers` (context window and prices; another way of structured output proposed) | desktop, phone | dark |
 | `admin-llm-model-default`, `admin-llm-model-refused` | `/admin/settings/llm-providers` (the default question; a refused switch) | desktop, phone | light, dark |
-| `admin-llm-openai-api` | `/admin/settings/llm-providers` (the OpenAI API switch) | desktop, phone | light, dark |
+| `admin-llm-openai-api` | `/admin/settings/llm-providers` (the OpenAI API switches) | desktop, phone | light, dark |
 | `admin-agents-models` | `/admin/settings/agents` (where the Data Agent's models are chosen) | desktop, phone | light, dark |
 | `admin-deep-research` | `/admin/settings/deep-research` | desktop, phone | light, dark |
 | `admin-agents-research-phases` | `/admin/settings/agents` | desktop, phone | light, dark |

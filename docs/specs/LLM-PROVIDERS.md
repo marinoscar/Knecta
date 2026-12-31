@@ -234,7 +234,7 @@ A model passes when **all three** checks passed; the connection alone is no pass
 The migration `add_llm_models` adds the table, drops the unique index on `type`, makes names unique without case (of equal names the oldest keeps it, the others get " (2)", " (3)") and marks every existing provider `models_upgrade_pending`. The model name is in the encrypted config, which SQL cannot read, so a start-up step of the API (`ModelUpgradeService`) makes the models:
 
 - Each marked provider gets one model, as above, with the provider's last test. Its `steps` are what `agentConfigs.dataAgent.<type>` (provider level and phases) makes of each phase, only where that differs from what applies without them, so each phase keeps its model, effort and temperature.
-- For Azure OpenAI a step never names a `model`, because a configured model name never changed the deployment that was called. It did change the name used for the capability, window and price lookup and for records, so the step holds that name in `lookupModel` and the address keeps the deployment. Each phase so keeps its request exactly.
+- For Azure OpenAI a step never names a `model`, because a configured model name never changed the deployment that was called. It did change the name used for the capability, window and price lookup and for records, so the step holds that name in `lookupModel` and the call keeps the deployment. Each phase so keeps its settings exactly.
 - Each provider is upgraded under a table lock, and the marker is cleared in the same transaction. So it happens once, also with two API processes, and a model deleted later does not come back.
 - The model it makes is shared with everyone (`everyone / use`, #1392) in the same transaction, because everyone could choose every provider. A model that an administrator had already registered under that name gets no grant. The migration `model_access` gives the same grant to models that the step made before that migration existed (development databases): those without a creator and without an `llm_model.created` audit entry.
 - A provider whose config cannot be read, or names no model, stays marked and is tried again at the next start or when it is saved. The start never fails.
@@ -272,7 +272,7 @@ The `encryptedConfig` field decrypts to a JSON object. The fields stored per pro
 |---|---|---|
 | `openai` | `apiKey` (required), `model` (optional) | `apiKey` |
 | `anthropic` | `apiKey` (required), `model` (optional) | `apiKey` |
-| `azure_openai` | `apiKey` (required), `endpoint` (required URL), `deployment` (required), `apiVersion` (optional, default `2024-02-01`), `model` (optional display name) | `apiKey` |
+| `azure_openai` | `apiKey` (required), `endpoint` (required URL), `deployment` (required), `apiVersion` (optional, default `2024-02-01`; used only with [the Azure OpenAI switch](#azure-openai) off), `model` (optional display name) | `apiKey` |
 | `snowflake_cortex` | `account` (required, e.g. `xy12345.us-east-1`), `pat` (required, Personal Access Token), `model` (optional) | `pat` |
 | `databricks` | `host` (required, workspace hostname without `https://`), `token` (required, Personal Access Token), `endpoint` (required, serving endpoint name) | `token` |
 | `openai_compatible` | `baseUrl` (required), `apiKey`, `headers` (at most 10), `structuredOutput` (`json_schema`, `tool`, `json_object`), `sendsReasoningEffort`, `maxTokensField` (`max_tokens`, `max_completion_tokens`); no model | `apiKey`, each value of `headers` |
@@ -591,6 +591,7 @@ Test an existing provider, enabled or not, with its own stored config. Records t
 - Each check has at most 30 seconds, retries included, and 2,000 output tokens.
 - The whole test has at most 45 seconds, so it is stored and answered before the 50 seconds of a request (`@RequestBudget()`). nginx waits 120 seconds for this route (`infra/nginx/nginx.conf`); the VPS configuration (`infra/deploy/knecta.conf`) has no location of its own for it and waits 65 seconds.
 - When `connection` fails, the other two are `skipped`.
+- For Azure OpenAI with its [switch](#azure-openai) on, a `connection` check that fails with no connection, or with a 404 that does not name the deployment or the model, also says that the v1 address did not answer and that an administrator can switch off the Responses API for Azure OpenAI (`isAzureV1Unanswered`, `apps/api/src/llm/azure-v1.ts`).
 - `toolCalling` is tried once without reasoning when the provider refuses tools together with a reasoning effort, as a Deep research answer does. It then passes, and its `message` says so.
 - A reply cut at the output limit and a check that had its full 30 seconds are `failed`, with that as the message.
 - A check cut short by the limit of the whole test, or not started because of it, is `skipped` with a message, never `failed` or `passed`: it says nothing about the provider.
@@ -800,7 +801,7 @@ For a lost provider `from` is the model name the chat's last answer recorded, el
 | Model name | the step's own model, else the registered model. `agentConfigs.dataAgent[type].model` and the `model` of its phases are not read |
 | Effort, temperature | the step's, else the phase of `agentConfigs.dataAgent[type]`, else its provider-level value, else the code default |
 
-**Azure OpenAI.** The name of a registered model is a deployment, and one provider can have several. The address changes only by that deployment (`deployment`, for the whole answer or for one step), in every client: chat, structured, streaming, Responses and tool calling. A plain `model` never changes the address; it names a model to look up. A deployment is looked up by its `lookupModel`, else by the `model` of the provider when it is the provider's own deployment, else by its own name.
+**Azure OpenAI.** The name of a registered model is a deployment, and one provider can have several. The deployment a call goes to (in the body as `model` at the [v1 address](#azure-openai), in the address with that switch off) changes only by that name (`deployment`, for the whole answer or for one step), in every client: chat, structured, streaming, Responses and tool calling. A plain `model` never changes it; it names a model to look up. A deployment is looked up by its `lookupModel`, else by the `model` of the provider when it is the provider's own deployment, else by its own name.
 
 **Benchmark arms** come in two forms ([`BENCHMARKS.md`](BENCHMARKS.md#arms-on-a-registered-model-1395)):
 
@@ -856,9 +857,9 @@ Rules:
 
 - **An explicit effort is always sent** to a reasoning model: the configured value, or the family default from the table. A value the model does not accept is mapped to the next higher accepted value, else the highest (`none` on `gpt-6.3` becomes `low`; `xhigh` on `gpt-5.1` becomes `high`). A non-OpenAI value (an Anthropic budget) is ignored and the default applies.
 - **`temperature` is sent only where the row allows it.** The GPT-5.2 guide says temperature, top_p and logprobs are supported only on GPT-5.2 with effort `none`, and that GPT-5.1 and older GPT-5 models reject them. Where the documentation does not say a model accepts temperature, the row says `never`: leaving it out is always a valid request.
-- **Structured output** is listed as supported on every documented GPT-5 and GPT-6 model page, with no effort restriction. `withStructuredOutput` on these models asks for a JSON schema (LangChain picks `jsonSchema` for any model not named `gpt-3*` / `gpt-4-*`): `text.format` with `strict: true` on the Responses API, `response_format: json_schema` on Chat Completions. So the Chat Completions limit on function calling with GPT-6 Astra and GPT-6.1 Sol does not apply to it.
+- **Structured output** is listed as supported on every documented GPT-5 and GPT-6 model page, with no effort restriction. `withStructuredOutput` on these models asks for a JSON schema (LangChain picks `jsonSchema` for any model not named `gpt-3*` / `gpt-4-*`): `text.format` with `strict: true` on the Responses API, `response_format: json_schema` on Chat Completions (Azure OpenAI with its [switch](#azure-openai) on, the default, asks with a forced function instead). So the Chat Completions limit on function calling with GPT-6 Astra and GPT-6.1 Sol does not apply to it.
 - **Schemas given to `withStructuredOutput`** (any provider; the OpenAI client is the strict one, and refuses a nested `.optional()` without `.nullable()` before it sends the request): a field that may be empty is `.nullable()`, or `nullAsDefault` (`apps/api/src/common/schemas/null-as-default.ts`) when null or missing should read as a default. Never use `.optional()` or `.default()` alone. Never use one instance of an object that has such fields in two places of a schema: build a new one for each (as `pairSchema` in `cross-source/selection.ts` does). The client moves a repeated object into definitions, where a field that may be missing becomes `not: {}` and a reference to itself.
-- **Why a custom client:** `@langchain/openai` 1.2.x sends `reasoning` only when its own name check (`o<digit>` or `gpt-5*`) matches the client's model. That check misses GPT-6 and Azure clients (which carry no model name), so a configured effort was silently dropped. `createOpenAiChatModel` (`apps/api/src/llm/openai-chat-factory.ts`) passes `ExplicitReasoningCompletions` / `ExplicitReasoningResponses` subclasses into `ChatOpenAI`, which send the effort on both the Chat Completions (`reasoning_effort`) and Responses (`reasoning.effort`) paths. The Responses client of every model is `CheckedResponses` or a subclass of it ([below](#the-api-openai-is-called-through-1562)).
+- **Why a custom client:** `@langchain/openai` 1.2.x sends `reasoning` only when its own name check (`o<digit>` or `gpt-5*`) matches the client's model. That check misses GPT-6 and Azure clients (named by their deployment at the v1 address, by no model name at a deployment address), so a configured effort was silently dropped. `createOpenAiChatModel` (`apps/api/src/llm/openai-chat-factory.ts`) passes `ExplicitReasoningCompletions` / `ExplicitReasoningResponses` subclasses into `ChatOpenAI`, which send the effort on both the Chat Completions (`reasoning_effort`) and Responses (`reasoning.effort`) paths. The Responses client of every model is `CheckedResponses` or a subclass of it ([below](#the-api-openai-is-called-through-1562)).
 - **The temperature question (epic #108, F19).** Before DA2.9 the Data Agent built its structured-output model with no reasoning level, so `temperature: 0` was sent (LangChain copies `temperature` into every request). The GPT-5.2 guide says requests to GPT-5.1, GPT-5.2 at an effort other than `none`, or older GPT-5 models that include `temperature` raise an error, so on those models the Planner and SQL Builder calls were rejected and fell into fallbacks. A live check was not possible from the build environment (the API key available there had expired); the evidence is the vendor documentation and the LangChain source. DA2.9 no longer sends temperature to those models.
 
 ### OpenAI
@@ -881,10 +882,10 @@ Chat calls of the provider type `openai` go to the Responses API (`/v1/responses
 | The `no_reasoning` fallback of [tool-calling calls](#tool-calling-calls-848) | It exists for when function tools with an effort do not work; its request is as before |
 | `gpt-4o-search-preview`, `gpt-4o-mini-search-preview`, `gpt-5-search-api`, dated names included | These models have no Responses API (`CHAT_COMPLETIONS_ONLY` in `openai-chat-factory.ts`) |
 | The `openai` provider of the environment when `OPENAI_BASE_URL` names a host other than `openai.com` or `*.openai.com`, or cannot be read | A gateway need not have the Responses API. A saved provider always uses OpenAI's address |
-| Azure OpenAI, until #1563 | Its requests are as before |
+| Azure OpenAI with [its own switch](#azure-openai) off (on by default) | Calls go to the deployment address, as before #1563. This switch of OpenAI does not affect Azure OpenAI |
 | Snowflake Cortex, Databricks, OpenAI-compatible servers | They are called as before and do not read the switch |
 
-Azure OpenAI, a gateway and a switched-off deployment choose the API as before #1562, so "off" is not Chat Completions for everything: web search, reasoning summaries, function tools with a reasoning effort and the model names the library itself sends to the Responses API (`*codex*`, `gpt-5.2-pro*`) still go there, where the address and API version allow it.
+A gateway, and OpenAI or Azure OpenAI with its switch off, choose the API as before #1562 or #1563, so "off" is not Chat Completions for everything: web search, reasoning summaries, function tools with a reasoning effort and the model names the library itself sends to the Responses API (`*codex*`, `gpt-5.2-pro*`) still go there, where the address and API version allow it.
 
 - **Function tools** are sent with `strict: false` on this path. Without it the Responses API rewrites a tool's schema to a strict one where it can; Chat Completions reads an absent value as false. Structured replies keep `strict: true`.
 - **Failed and broken-off replies** (every Responses call, Azure OpenAI included, whatever the switch; `openai-responses-client.ts`):
@@ -898,7 +899,7 @@ Azure OpenAI, a gateway and a switched-off deployment choose the API as before #
 
 - **Usage** is counted as before: input, cached input, output and reasoning tokens.
 
-**The switch** is the system setting `llm.openaiResponsesApi.enabled` ([SETTINGS.md](SETTINGS.md#llm-providers-llm-1562)), on by default: **Use the Responses API** in the section **OpenAI API** of Administration > LLM providers. Off, calls go through Chat Completions as before #1562. It is read from PostgreSQL each time a client is built (once for all phases of a run) and never kept in memory, so every server follows. A running answer or job keeps the clients it was built with; the next one uses the new value.
+**The switch** is the system setting `llm.openaiResponsesApi.enabled` ([SETTINGS.md](SETTINGS.md#llm-providers-llm-1562)), on by default: **Use the Responses API for OpenAI** in the section **OpenAI API** of Administration > LLM providers. Off, calls go through Chat Completions as before #1562. It is read from PostgreSQL each time a client is built (once for all phases of a run) and never kept in memory, so every server follows. A running answer or job keeps the clients it was built with; the next one uses the new value.
 
 **Output limit.** The default stays 16,000 ([Output-token limit](#output-token-limit-da61)). The limit, and the way reasoning tokens count against it, are the same as on Chat Completions. OpenAI's advice to reserve 25,000 tokens is for first experiments. Raise `dataAgent.llm.maxOutputTokens` (or `semanticModel.llm.maxOutputTokens`) when answers are cut.
 
@@ -917,8 +918,14 @@ Azure OpenAI, a gateway and a switched-off deployment choose the API as before #
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration`
 - **Authentication**: the provider's `apiKey`, sent as the `api-key` header (`defaultHeaders`) and as `Authorization: Bearer`
-- **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`, with the provider's deployment or that of a registered model (above); tool-calling calls on an API version with the Responses API use `${endpoint}/openai/responses` with the deployment as `model` (below)
-- **API version**: Query param `api-version`, default `2024-02-01`
+- **API** (#1563): by default every chat call, of a saved provider and of the environment, goes to the Responses API at the v1 address, `<endpoint>/openai/v1/responses` (`createAzureModel` in `llm.service.ts`, `azure-v1.ts`). The deployment (the provider's or that of a registered model, above) is in the body as `model`, there is no `api-version`, and each request carries `store: false`. The saved API version is not used.
+- **Accepted endpoints** at the v1 address: a resource address such as `https://<resource>.openai.azure.com` or `https://<resource>.services.ai.azure.com`, with or without a trailing slash, also when it ends in `/openai/v1`, or in `/openai` on a `*.azure.com`, `*.azure.us` or `*.azure.cn` host. On another host a final `/openai` is taken as part of the address.
+- **Structured replies** at the v1 address are a function the model is forced to call, with `strict: false`, as the Chat Completions clients of Azure OpenAI asked before. Microsoft documents length and range keywords, which Knecta's schemas have, as not supported in a strict JSON schema there, and not every model takes one. Function tools are sent with `strict: false` too.
+- **Without reasoning.** The fallback of [tool-calling calls](#tool-calling-calls-848) stays on the v1 address, with effort `none`.
+- **The switch** is the system setting `llm.azureOpenaiResponsesApi.enabled` ([SETTINGS.md](SETTINGS.md#llm-providers-llm-1562)), on by default: **Use the Responses API for Azure OpenAI** in Administration > LLM providers. It is apart from that of OpenAI, and is read like it: from PostgreSQL each time a client is built (once for all phases of a run), never kept in memory, so every server follows.
+- **Off**, calls are as before #1563: Chat Completions at `${endpoint}/openai/deployments/${deployment}` with the saved API version (`api-version`, default `2024-02-01`); the endpoint is used as saved. Web search still goes to the v1 address ([DATA_AGENT.md](DATA_AGENT.md#web-search)), and function tools with a reasoning effort use the Responses API where the API version has it ([below](#tool-calling-calls-848)).
+- **When to switch it off:** for a deployment of a model without the Responses API ([Microsoft's list](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/responses) leaves out `gpt-35-turbo`, `gpt-4` and `gpt-4-turbo`), and for an endpoint that does not answer at the v1 address. Microsoft does not document whether government clouds or private gateways do. The switch holds for all Azure OpenAI providers. The [provider test](#post-apillmprovidersidtest) says when nothing answers at the v1 address.
+- **Not verified** on a real Azure deployment.
 - **Reasoning**: Same as OpenAI. Capabilities are looked up by the provider's `model` field, else the deployment name; set `model` when the deployment name does not name the model, or the unknown-model rule applies (no effort unless set explicitly, no temperature).
 - **Default model**: Uses deployment name (no separate default)
 - **Type alias**: The legacy env var path uses the type string `'azure'`; `TYPE_ALIASES['azure'] = 'azure_openai'` maps it to the canonical type.
@@ -973,15 +980,17 @@ Newer OpenAI models refuse function tools together with a reasoning effort in Ch
 |---|---|---|
 | OpenAI, an effort is sent | Responses API (`/v1/responses`) with `tools` and `reasoning.effort` | Chat Completions with `reasoning_effort: none` |
 | OpenAI, no effort (such as `gpt-4o`) | Responses API; Chat Completions with [the switch](#the-api-openai-is-called-through-1562) off | none |
-| Azure OpenAI, an effort is sent, API version `2025-03-01-preview` or later | Responses API at `${endpoint}/openai/responses?api-version=...`, the deployment as `model` | Chat Completions of the deployment with `reasoning_effort: none` |
-| Azure OpenAI, an earlier API version (the default `2024-02-01` too) | Chat Completions with the effort | Chat Completions of the deployment with `reasoning_effort: none` |
+| Azure OpenAI with [its switch](#azure-openai) on (default), an effort is sent | Responses API at `<endpoint>/openai/v1/responses`, the deployment as `model` | The same with `reasoning.effort: none` |
+| Azure OpenAI with its switch on (default), no effort | Responses API at the v1 address | none |
+| Azure OpenAI, switch off, an effort is sent, API version `2025-03-01-preview` or later | Responses API at `${endpoint}/openai/responses?api-version=...`, the deployment as `model` | Chat Completions of the deployment with `reasoning_effort: none` |
+| Azure OpenAI, switch off, an earlier API version (the default `2024-02-01` too) | Chat Completions with the effort | Chat Completions of the deployment with `reasoning_effort: none` |
 | Anthropic, Snowflake Cortex, Databricks | as `getPhaseModels` | none |
 | OpenAI-compatible server | Chat Completions, with the effort only when `sendsReasoningEffort` is on | Then: the same without the effort |
 
 - The caller tries `withoutReasoning` once, when the first call fails with an error `isToolCallShapeError` (`apps/api/src/llm/tool-calling-errors.ts`) recognises. `none` is sent whatever the capability table says: leaving the effort out means the model's own default effort.
 - With the switch on, OpenAI's function tools are sent `strict: false`.
 - **Encrypted reasoning.** No Responses API reply is stored ([OpenAI](#openai)), so on that API these calls with an effort also send `include: ['reasoning.encrypted_content']`. The next turn sends back the encrypted reasoning, the function calls and their results, without item ids, so it also works for an organisation without storage. Use `invoke`: a streamed reply does not carry the encrypted reasoning.
-- An Azure OpenAI deployment gets reasoning in the tool loop only after its provider's API version is raised in Administration.
+- With the Azure OpenAI switch off, a deployment gets reasoning in the tool loop only after its provider's API version is raised in Administration.
 
 ### Reasoning summaries and the call time limit (DA5.1)
 
@@ -995,7 +1004,7 @@ The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `Ch
 |---|---|---|
 | OpenAI | `reasoning: { effort, summary: 'auto' }` (Responses API), only when an effort is sent | Summaries stream as reasoning content; the organisation may need to be verified to receive them |
 | Anthropic | `thinking.display: 'summarized'`, only where thinking is already on | Structured-output phases keep thinking off as before (a forced tool call does not take thinking). Summarized thinking is billed as the full thinking tokens, as without it |
-| Azure OpenAI | not requested | Summaries are offered only through the Responses API; the client uses the deployments chat path |
+| Azure OpenAI | not requested | Also on the Responses API, with the switch on or off |
 | Snowflake Cortex, Databricks, OpenAI-compatible server | not requested | No reasoning summary parameter |
 
 The summary is shown as `llm_thinking` activity (throttled, latest 280 characters) and stored on the trace row (`llm_traces.reasoning_summary`). It is never logged or audited and never in a share. Its cost and latency effect has not been measured, which is why the switch defaults to off.
@@ -1007,7 +1016,7 @@ The summary is shown as `llm_thinking` activity (throttled, latest 280 character
 | Provider | Field sent |
 |---|---|
 | OpenAI | `max_completion_tokens` (Chat Completions), `max_output_tokens` (Responses API) |
-| Azure OpenAI | `max_completion_tokens`; `max_tokens` for a model not known to reason on an API version before `2024-09-01`, which does not know the new name |
+| Azure OpenAI | `max_output_tokens` (Responses API). With its [switch](#azure-openai) off, Chat Completions calls send `max_completion_tokens`, or `max_tokens` for a model not known to reason on an API version before `2024-09-01`, which does not know the new name |
 | Anthropic | `max_tokens`. With a fixed thinking budget: at least the budget plus 4,000. Without a limit the client sends its own default, which is lower for several models. A call without a time limit of its own states the client's default of 10 minutes, because the client refuses a large non-streamed `max_tokens` otherwise |
 | Snowflake Cortex | `max_completion_tokens` (its Chat Completions API refuses `max_tokens`) |
 | Databricks | `max_tokens` |
@@ -1225,7 +1234,7 @@ await updateSettings({
 
 `/admin/settings/llm-providers` shows one card per provider, disabled ones too (`GET /api/llm/providers?scope=all`), and in each card the models of the provider (#1391). **Add provider** is the primary action of the page.
 
-Below the cards, the section **OpenAI API** (`OpenAiApiSetting.tsx`) holds the switch **Use the Responses API** ([above](#the-api-openai-is-called-through-1562)). It shows when a provider of type `openai` is saved, or none is saved at all, to a person with `system_settings:read`; without `system_settings:write` it is read-only.
+Below the cards, the section **OpenAI API** (`OpenAiApiSetting.tsx`) holds two switches: **Use the Responses API for OpenAI** ([above](#the-api-openai-is-called-through-1562)) and **Use the Responses API for Azure OpenAI** ([above](#azure-openai)). Each shows when a provider of its type is saved, both when none is saved at all, to a person with `system_settings:read`; without `system_settings:write` they are read-only. A switch saves at once, one save after the other, and a failed save is shown under that switch.
 
 - **Provider:** name, type, address (own server), last test with its details, switch, test, edit, delete, **Add model**.
 - **Models:** a table from `md`, cards below it: name and description, "Who can use it" (**Everyone** for the default model and for one shared with everyone, **Some people** for `sharedWith` `some`, **Admins only** for `administrators`), switch, default (star), who can use it, edit, delete.
@@ -1436,7 +1445,7 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/web/src/components/admin/LlmModelDialog.tsx`, `LlmModelStepSettings.tsx`, `LlmModelFacts.tsx` | Add and edit a model, with its step settings, context window and prices |
 | `apps/web/src/components/admin/LlmProviderTestChecks.tsx` | The three checks of a test, for a provider and for a model |
 | `apps/web/src/components/admin/llmErrors.ts` | Error code to sentence |
-| `apps/web/src/components/admin/OpenAiApiSetting.tsx` | The switch between the Responses API and Chat Completions |
+| `apps/web/src/components/admin/OpenAiApiSetting.tsx` | The switches between the Responses API and Chat Completions, for OpenAI and Azure OpenAI |
 | `apps/web/src/components/admin/AgentConfigSettings.tsx` | Per-agent, per-provider tuning panel |
 | `apps/web/src/pages/admin/LlmProvidersPage.tsx`, `AgentConfigPage.tsx` | Admin pages |
 | `apps/web/src/components/admin/DataAgentPhaseSettings.tsx` | Per-phase effort fields, and model fields for semantic models |
@@ -1472,8 +1481,8 @@ Unit tests should cover:
 - `LlmService`:
   - `getChatModel()`: DB provider path constructs correct `ChatOpenAI`/`ChatAnthropic`, env fallback path activated when DB returns `null`
   - `getChatModel()` with `reasoningLevel`: OpenAI includes `reasoning` param and omits `temperature`; Anthropic includes `thinking` param; no reasoning when not set
-  - The Responses API (#1562): request addresses and bodies of every provider with the switch on and off in `llm.service.openai-wire.spec.ts`, the setting in `llm.service.openai-setting.spec.ts`, how replies end and what they count in `openai-responses-client.spec.ts`
-  - `getToolCallingModel()`: Responses API with an effort (OpenAI, Azure OpenAI by API version), the fallback without reasoning, other providers unchanged; the real request bodies are checked in `openai-chat-factory.spec.ts`
+  - The Responses API (#1562, #1563): request addresses and bodies of every provider with the switches on and off in `llm.service.openai-wire.spec.ts`, the v1 address and the test's advice in `azure-v1.spec.ts`, the settings in `llm.service.openai-setting.spec.ts`, how replies end and what they count in `openai-responses-client.spec.ts`
+  - `getToolCallingModel()`: Responses API with an effort (OpenAI; Azure OpenAI, by API version with its switch off), the fallback without reasoning, other providers unchanged; the real request bodies are checked in `openai-chat-factory.spec.ts`
   - `getProviderTestModels()`: the phase models of the test, built from the given config; the requests it sends (`llm.service.provider-test.spec.ts`)
   - `getDefaultProvider()`: returns DB default when available, falls back to `LLM_DEFAULT_PROVIDER` env var
   - Snowflake Cortex: `baseURL` constructed correctly from account identifier
@@ -1569,7 +1578,7 @@ ANTHROPIC_MODEL=claude-sonnet-4-5-20250929
 AZURE_OPENAI_API_KEY=
 AZURE_OPENAI_ENDPOINT=
 AZURE_OPENAI_DEPLOYMENT=
-AZURE_OPENAI_API_VERSION=2024-02-01
+AZURE_OPENAI_API_VERSION=2024-02-01   # used only with llm.azureOpenaiResponsesApi.enabled off
 ```
 
 Snowflake Cortex, Databricks and OpenAI-compatible servers have no env var fallback. They require a DB-backed `llm_providers` record.
