@@ -856,18 +856,51 @@ Rules:
 
 - **An explicit effort is always sent** to a reasoning model: the configured value, or the family default from the table. A value the model does not accept is mapped to the next higher accepted value, else the highest (`none` on `gpt-6.3` becomes `low`; `xhigh` on `gpt-5.1` becomes `high`). A non-OpenAI value (an Anthropic budget) is ignored and the default applies.
 - **`temperature` is sent only where the row allows it.** The GPT-5.2 guide says temperature, top_p and logprobs are supported only on GPT-5.2 with effort `none`, and that GPT-5.1 and older GPT-5 models reject them. Where the documentation does not say a model accepts temperature, the row says `never`: leaving it out is always a valid request.
-- **Structured output** is listed as supported on every documented GPT-5 and GPT-6 model page, with no effort restriction. `withStructuredOutput` on these models uses `response_format: json_schema` (LangChain picks `jsonSchema` for any model not named `gpt-3*` / `gpt-4-*`), so the Chat Completions limit on function calling with GPT-6 Astra and GPT-6.1 Sol does not apply to it.
+- **Structured output** is listed as supported on every documented GPT-5 and GPT-6 model page, with no effort restriction. `withStructuredOutput` on these models asks for a JSON schema (LangChain picks `jsonSchema` for any model not named `gpt-3*` / `gpt-4-*`): `text.format` with `strict: true` on the Responses API, `response_format: json_schema` on Chat Completions. So the Chat Completions limit on function calling with GPT-6 Astra and GPT-6.1 Sol does not apply to it.
 - **Schemas given to `withStructuredOutput`** (any provider; the OpenAI client is the strict one, and refuses a nested `.optional()` without `.nullable()` before it sends the request): a field that may be empty is `.nullable()`, or `nullAsDefault` (`apps/api/src/common/schemas/null-as-default.ts`) when null or missing should read as a default. Never use `.optional()` or `.default()` alone. Never use one instance of an object that has such fields in two places of a schema: build a new one for each (as `pairSchema` in `cross-source/selection.ts` does). The client moves a repeated object into definitions, where a field that may be missing becomes `not: {}` and a reference to itself.
-- **Why a custom client:** `@langchain/openai` 1.2.x sends `reasoning` only when its own name check (`o<digit>` or `gpt-5*`) matches the client's model. That check misses GPT-6 and Azure clients (which carry no model name), so a configured effort was silently dropped. `createOpenAiChatModel` (`apps/api/src/llm/openai-chat-factory.ts`) passes `ExplicitReasoningCompletions` / `ExplicitReasoningResponses` subclasses into `ChatOpenAI`, which send the effort on both the Chat Completions (`reasoning_effort`) and Responses (`reasoning.effort`) paths.
+- **Why a custom client:** `@langchain/openai` 1.2.x sends `reasoning` only when its own name check (`o<digit>` or `gpt-5*`) matches the client's model. That check misses GPT-6 and Azure clients (which carry no model name), so a configured effort was silently dropped. `createOpenAiChatModel` (`apps/api/src/llm/openai-chat-factory.ts`) passes `ExplicitReasoningCompletions` / `ExplicitReasoningResponses` subclasses into `ChatOpenAI`, which send the effort on both the Chat Completions (`reasoning_effort`) and Responses (`reasoning.effort`) paths. The Responses client of every model is `CheckedResponses` or a subclass of it ([below](#the-api-openai-is-called-through-1562)).
 - **The temperature question (epic #108, F19).** Before DA2.9 the Data Agent built its structured-output model with no reasoning level, so `temperature: 0` was sent (LangChain copies `temperature` into every request). The GPT-5.2 guide says requests to GPT-5.1, GPT-5.2 at an effort other than `none`, or older GPT-5 models that include `temperature` raise an error, so on those models the Planner and SQL Builder calls were rejected and fell into fallbacks. A live check was not possible from the build environment (the API key available there had expired); the evidence is the vendor documentation and the LangChain source. DA2.9 no longer sends temperature to those models.
 
 ### OpenAI
 
 - **LangChain class**: `ChatOpenAI` (`@langchain/openai`)
 - **Authentication**: the provider's `apiKey`, sent as `Authorization: Bearer`
+- **API**: the Responses API by default, with a switch back to Chat Completions ([below](#the-api-openai-is-called-through-1562))
 - **Reasoning**: Built by `createOpenAiChatModel` from the capability table above: an explicit `reasoning: { effort }` on every request to a reasoning model, and `temperature` only where the model accepts it.
-- **No Responses API reply is stored at the provider** (OpenAI and Azure OpenAI). The Responses API stores responses unless told otherwise, so every client sets `zdrEnabled` and each request there carries `store: false`: with a reasoning summary, web search or function tools, and for a model name the library sends there by itself. Chat Completions requests carry no `store`; at OpenAI the project's API call logging setting (Data controls) then decides whether they are stored. `store: false` does not switch off the provider's own abuse monitoring logs, which [OpenAI documents](https://developers.openai.com/api/docs/guides/your-data) as kept for up to 30 days by default.
+- **No Responses API reply is stored at the provider** (OpenAI and Azure OpenAI). The Responses API stores responses unless told otherwise, so every client sets `zdrEnabled` and each request there carries `store: false`, whatever sent the call there. Chat Completions requests carry no `store`; at OpenAI the project's API call logging setting (Data controls) then decides whether they are stored. `store: false` does not switch off the provider's own abuse monitoring logs, which [OpenAI documents](https://developers.openai.com/api/docs/guides/your-data) as kept for up to 30 days by default.
 - **Default model**: `gpt-4o`
+
+### The API OpenAI is called through (#1562)
+
+Chat calls of the provider type `openai` go to the Responses API (`/v1/responses`): plain, structured, with function tools and with web search, streamed or not. This covers saved providers, the provider of the environment and the provider test. Embeddings are not chat calls and are not affected. Not verified against a real OpenAI account.
+
+**These stay on Chat Completions**, also with the switch on:
+
+| Calls | Why |
+|---|---|
+| The `no_reasoning` fallback of [tool-calling calls](#tool-calling-calls-848) | It exists for when function tools with an effort do not work; its request is as before |
+| `gpt-4o-search-preview`, `gpt-4o-mini-search-preview`, `gpt-5-search-api`, dated names included | These models have no Responses API (`CHAT_COMPLETIONS_ONLY` in `openai-chat-factory.ts`) |
+| The `openai` provider of the environment when `OPENAI_BASE_URL` names a host other than `openai.com` or `*.openai.com`, or cannot be read | A gateway need not have the Responses API. A saved provider always uses OpenAI's address |
+| Azure OpenAI, until #1563 | Its requests are as before |
+| Snowflake Cortex, Databricks, OpenAI-compatible servers | They are called as before and do not read the switch |
+
+Azure OpenAI, a gateway and a switched-off deployment choose the API as before #1562, so "off" is not Chat Completions for everything: web search, reasoning summaries, function tools with a reasoning effort and the model names the library itself sends to the Responses API (`*codex*`, `gpt-5.2-pro*`) still go there, where the address and API version allow it.
+
+- **Function tools** are sent with `strict: false` on this path. Without it the Responses API rewrites a tool's schema to a strict one where it can; Chat Completions reads an absent value as false. Structured replies keep `strict: true`.
+- **Failed and broken-off replies** (every Responses call, Azure OpenAI included, whatever the switch; `openai-responses-client.ts`):
+
+| What happens | How the call ends |
+|---|---|
+| `response.failed`, an `error` event, or a non-streamed reply with `status: failed` | An error with the provider's message and `code`, and the status Chat Completions would have given: 429 for `rate_limit_exceeded` and `insufficient_quota`, 500 for `server_error`, `server_is_overloaded` or no code, else 400. So retries, refused keys and too long prompts are decided as before; `insufficient_quota` is not retried |
+| The stream ends without a last event, and the caller did not stop it | A connection error, which is retried |
+| The reply is cut at the output limit | A reply that `outputLimitReached` recognises, with no parsed value, streamed or not |
+| A structured reply is refused | No parsed value, as on Chat Completions |
+
+- **Usage** is counted as before: input, cached input, output and reasoning tokens.
+
+**The switch** is the system setting `llm.openaiResponsesApi.enabled` ([SETTINGS.md](SETTINGS.md#llm-providers-llm-1562)), on by default: **Use the Responses API** in the section **OpenAI API** of Administration > LLM providers. Off, calls go through Chat Completions as before #1562. It is read from PostgreSQL each time a client is built (once for all phases of a run) and never kept in memory, so every server follows. A running answer or job keeps the clients it was built with; the next one uses the new value.
+
+**Output limit.** The default stays 16,000 ([Output-token limit](#output-token-limit-da61)). The limit, and the way reasoning tokens count against it, are the same as on Chat Completions. OpenAI's advice to reserve 25,000 tokens is for first experiments. Raise `dataAgent.llm.maxOutputTokens` (or `semanticModel.llm.maxOutputTokens`) when answers are cut.
 
 ### Anthropic
 
@@ -939,14 +972,15 @@ Newer OpenAI models refuse function tools together with a reasoning effort in Ch
 | Provider | `model` | `withoutReasoning` |
 |---|---|---|
 | OpenAI, an effort is sent | Responses API (`/v1/responses`) with `tools` and `reasoning.effort` | Chat Completions with `reasoning_effort: none` |
-| OpenAI, no effort (such as `gpt-4o`) | Chat Completions | none |
+| OpenAI, no effort (such as `gpt-4o`) | Responses API; Chat Completions with [the switch](#the-api-openai-is-called-through-1562) off | none |
 | Azure OpenAI, an effort is sent, API version `2025-03-01-preview` or later | Responses API at `${endpoint}/openai/responses?api-version=...`, the deployment as `model` | Chat Completions of the deployment with `reasoning_effort: none` |
 | Azure OpenAI, an earlier API version (the default `2024-02-01` too) | Chat Completions with the effort | Chat Completions of the deployment with `reasoning_effort: none` |
 | Anthropic, Snowflake Cortex, Databricks | as `getPhaseModels` | none |
 | OpenAI-compatible server | Chat Completions, with the effort only when `sendsReasoningEffort` is on | Then: the same without the effort |
 
 - The caller tries `withoutReasoning` once, when the first call fails with an error `isToolCallShapeError` (`apps/api/src/llm/tool-calling-errors.ts`) recognises. `none` is sent whatever the capability table says: leaving the effort out means the model's own default effort.
-- **Encrypted reasoning.** No Responses API reply is stored ([OpenAI](#openai)), so on that API these calls also send `include: ['reasoning.encrypted_content']`. The next turn sends back the encrypted reasoning, the function calls and their results, without item ids, so it also works for an organisation without storage. Use `invoke`: a streamed reply does not carry the encrypted reasoning.
+- With the switch on, OpenAI's function tools are sent `strict: false`.
+- **Encrypted reasoning.** No Responses API reply is stored ([OpenAI](#openai)), so on that API these calls with an effort also send `include: ['reasoning.encrypted_content']`. The next turn sends back the encrypted reasoning, the function calls and their results, without item ids, so it also works for an organisation without storage. Use `invoke`: a streamed reply does not carry the encrypted reasoning.
 - An Azure OpenAI deployment gets reasoning in the tool loop only after its provider's API version is raised in Administration.
 
 ### Reasoning summaries and the call time limit (DA5.1)
@@ -982,7 +1016,7 @@ The summary is shown as `llm_thinking` activity (throttled, latest 280 character
 - **Model maximums.** A provider refuses a request above the model's own maximum, so the limit is lowered to it for the models listed in `apps/api/src/llm/output-limit.ts` (for example 4,096 for `gpt-4-turbo`, 16,384 for `gpt-4o`, 8,192 for `claude-3-5-*`). A model that is not listed gets the setting: lower the setting when a provider refuses it. The table is not read for an OpenAI-compatible server, where a name says nothing.
 - **Stated window** (#1455). When an administrator stated the context window of a model, the limit is at most a quarter of it: 4,096 for 16,384 tokens, the default of 16,000 from 64,000 tokens on. Many servers refuse a prompt that is over the window together with the limit. A window under 1,024 tokens still gives 256. A window from the built-in table lowers nothing, and a limit of `0` stays none.
 - **Each step by its own model.** `LlmService.getChatModel` lowers the limit where the client is built (`outputTokenLimit`), by the model that client calls. An arm of a benchmark on a registered model uses the windows kept at its start. The provider test keeps its 2,000.
-- **A cut reply** is recognised by `outputLimitReached(message)`: `finish_reason: "length"`, `stop_reason: "max_tokens"` or `incomplete_details.reason: "max_output_tokens"`. `ExplicitReasoningResponses` passes on the last event of a cut streamed Responses reply, which the library drops together with the token usage.
+- **A cut reply** is recognised by `outputLimitReached(message)`: `finish_reason: "length"`, `stop_reason: "max_tokens"` or `incomplete_details.reason: "max_output_tokens"`. `CheckedResponses` passes on the last event of a cut streamed Responses reply, which the library drops together with the token usage, and does not let the client parse a cut non-streamed one, which would fail before the reason is seen.
 
 ### Type Aliases
 
@@ -1191,6 +1225,8 @@ await updateSettings({
 
 `/admin/settings/llm-providers` shows one card per provider, disabled ones too (`GET /api/llm/providers?scope=all`), and in each card the models of the provider (#1391). **Add provider** is the primary action of the page.
 
+Below the cards, the section **OpenAI API** (`OpenAiApiSetting.tsx`) holds the switch **Use the Responses API** ([above](#the-api-openai-is-called-through-1562)). It shows when a provider of type `openai` is saved, or none is saved at all, to a person with `system_settings:read`; without `system_settings:write` it is read-only.
+
 - **Provider:** name, type, address (own server), last test with its details, switch, test, edit, delete, **Add model**.
 - **Models:** a table from `md`, cards below it: name and description, "Who can use it" (**Everyone** for the default model and for one shared with everyone, **Some people** for `sharedWith` `some`, **Admins only** for `administrators`), switch, default (star), who can use it, edit, delete.
 - **Who can use it:** the chip and the row action open the Share dialog (`components/access/ShareDialog.tsx`, type `ai_model`, [access control](ACCESS-CONTROL.md#15-web-app-and-cli)) under "Who can use <model>?". After a change the chip follows without reading the providers again (`showSharedWith`).
@@ -1379,6 +1415,7 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/model-names.service.ts` | Display names of models and providers for AI usage |
 | `apps/api/src/llm/llm-providers.controller.ts` | REST endpoints for CRUD + test |
 | `apps/api/src/llm/model-capabilities.ts`, `openai-chat-factory.ts` | OpenAI capability table and client |
+| `apps/api/src/llm/openai-responses-client.ts` | The Responses client: how failed, broken-off, cut and refused replies end |
 | `apps/api/src/llm/phase-defaults.ts`, `model-windows.ts` | Per-phase effort defaults; context windows |
 | `apps/api/src/llm/pricing.ts` | Price table, `priceOf`, `costOfCall`, `costOfAnswer`, `priceOverrideSchema` (`benchmarks.prices`) |
 | `apps/api/src/llm/types/provider-config.types.ts` | TypeScript interfaces, `PROVIDER_TYPES`, `SENSITIVE_FIELDS`, `DEFAULT_MODELS`, `PROVIDER_DISPLAY_NAMES`, `TYPE_ALIASES` |
@@ -1399,6 +1436,7 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/web/src/components/admin/LlmModelDialog.tsx`, `LlmModelStepSettings.tsx`, `LlmModelFacts.tsx` | Add and edit a model, with its step settings, context window and prices |
 | `apps/web/src/components/admin/LlmProviderTestChecks.tsx` | The three checks of a test, for a provider and for a model |
 | `apps/web/src/components/admin/llmErrors.ts` | Error code to sentence |
+| `apps/web/src/components/admin/OpenAiApiSetting.tsx` | The switch between the Responses API and Chat Completions |
 | `apps/web/src/components/admin/AgentConfigSettings.tsx` | Per-agent, per-provider tuning panel |
 | `apps/web/src/pages/admin/LlmProvidersPage.tsx`, `AgentConfigPage.tsx` | Admin pages |
 | `apps/web/src/components/admin/DataAgentPhaseSettings.tsx` | Per-phase effort fields, and model fields for semantic models |
@@ -1467,6 +1505,7 @@ The models have specs of their own:
 Component tests (Vitest + React Testing Library + MSW) cover:
 
 - `LlmProviderSettings` (page, cards and model dialog): add after a failed and a passed test, a cleared result, changed steps, a refused switch, the default question with both names, a refused delete, a refused provider switch, "Test again", a kept and a dropped `lookupModel`, context window and prices, a proposed way of structured output, too many tests
+- `OpenAiApiSetting`: `__tests__/pages/admin/LlmProvidersOpenAiApi.test.tsx`
 - `LlmProviderDialog`: two providers of one type, an own server with an optional key, address rules, headers, stored secrets, the key again after a new address, a removed key and header, a proposed way of structured output, a taken name
 
 - `AskComposer`, `ChatInput`, `HomePage`, `DataAgentPage` and `useDataChat`: the plus menu and the list with mouse and keyboard, one and no model, the model sent with a question, a refused model, the notice

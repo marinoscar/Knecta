@@ -261,8 +261,9 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `aiUsage` | Token budgets and the retention of AI usage | [Token budgets](#token-budgets-aiusage-991) |
 | `changeHistory` | How long change history is kept, and how often a full copy is stored | [Change history](#change-history-changehistory-1171) |
 | `access` | Public chat links, and who creates connections | [Access switches](#access-switches-access-1382) |
+| `llm` | Which API OpenAI is called through | [LLM providers](#llm-providers-llm-1562) |
 
-`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs`, `aiUsage`, `changeHistory` and `access` are optional in the stored row and `GET` returns them filled with defaults.
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs`, `aiUsage`, `changeHistory`, `access` and `llm` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
@@ -810,6 +811,25 @@ The optional `access` block of system settings (`accessSettingsSchema` in `apps/
 { "access": { "publicChatLinks": { "enabled": true } } }
 ```
 
+### LLM providers (`llm`, #1562)
+
+The optional `llm` block of system settings (`llmSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds one switch. What it changes is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#the-api-openai-is-called-through-1562).
+
+| Key | Default | Type | Effect |
+|-----|---------|------|--------|
+| `openaiResponsesApi.enabled` | `true` | boolean | On, chat calls to OpenAI go to the Responses API. Off, they go through Chat Completions, as before #1562. Azure OpenAI and the other providers do not read it |
+
+- Administrators change it at Administration > LLM providers, in the section **OpenAI API**.
+- **At once:** it is read from the database each time a model client is built, never from a cache, so a change counts on every server. A running answer or job keeps the clients it started with.
+- PATCH merges the block. **A PUT that leaves out the block or the switch keeps the stored value**, so the way back is not undone silently.
+- A stored block that is invalid means the default, on.
+- After an update, check the switch: a server of an older version that saves settings while old and new servers run side by side drops the block, which switches it on again.
+- The audit row of a change (`system_settings:patch` or `system_settings:replace`) has `openaiResponsesApi: { from, to }`, only when it changed.
+
+```json
+{ "llm": { "openaiResponsesApi": { "enabled": false } } }
+```
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table by `SystemSettingsService`:
@@ -1059,7 +1079,7 @@ GET /api/system-settings
 }
 ```
 
-(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs`, `aiUsage`, `changeHistory` and `access` come back complete; the example is shortened.)
+(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs`, `aiUsage`, `changeHistory`, `access` and `llm` come back complete; the example is shortened.)
 
 **Response (403)**: callers without the permission.
 
@@ -1073,7 +1093,7 @@ PUT /api/system-settings
 
 **Permission**: `system_settings:write` (Admin only)
 
-`PUT` does not read `If-Match`. `ui` and `features` are required; an omitted optional block returns to its defaults (`auth.password.enabled` and the `access` switches keep the stored value).
+`PUT` does not read `If-Match`. `ui` and `features` are required; an omitted optional block returns to its defaults (`auth.password.enabled`, the `access` switches and `llm.openaiResponsesApi.enabled` keep the stored value).
 
 **Request Body**:
 ```json

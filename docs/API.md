@@ -1513,6 +1513,7 @@ Get system-wide settings.
   "auth": {},
   "semanticModel": {},
   "ontologyDoctor": {},
+  "llm": { "openaiResponsesApi": { "enabled": true } },
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "updatedBy": {
     "id": "uuid",
@@ -1530,6 +1531,7 @@ Get system-wide settings.
 | `features` | object | Boolean switches; only `webSearchEnabled` (default off) is read, other keys are accepted and kept |
 | `agentConfigs`, `notifications` | object | Optional. Per-agent model settings; notification channels |
 | `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor` | object | Settings blocks, returned with their defaults filled in |
+| `llm.openaiResponsesApi.enabled` | boolean | Default true: chat calls to OpenAI go to the Responses API; off, through Chat Completions ([SETTINGS.md](specs/SETTINGS.md#llm-providers-llm-1562)) |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
 | `updatedBy` | object | User who last updated settings |
 | `version` | number | Version number for optimistic concurrency control |
@@ -1539,7 +1541,7 @@ Get system-wide settings.
 #### PUT /system-settings
 **Requires:** `system_settings:write` permission (Admin only)
 
-Replace all system settings. `ui` and `features` are required; the other blocks are optional.
+Replace all system settings. `ui` and `features` are required; the other blocks are optional. A `PUT` without `llm` keeps the stored value. A change of `llm.openaiResponsesApi.enabled` (`PUT` or `PATCH`) is in the audit row as `openaiResponsesApi: { from, to }`.
 
 `auth.password.enabled` cannot be changed here or by `PATCH`: a value that differs from the stored one is refused with 400 `USE_SIGN_IN_METHOD_ROUTE`; an absent or equal value keeps the stored one. Use [`PUT /admin/auth/password-sign-in`](#put-adminauthpassword-sign-in).
 
