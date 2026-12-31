@@ -395,6 +395,24 @@ describeIfDb('Excel jobs (PostgreSQL, #1260)', () => {
       expect((await rowOf(jobId)).errorCode).toBe('interrupted');
     });
 
+    it('ends the check of a model document as interrupted, seen from another process (OSL.14)', async () => {
+      const a = api();
+      const wait = gate();
+      const reached = gate();
+      const { jobId } = await start(a, { kind: 'check', mode: 'merge', format: 'document', file: upload(), work: holdAt('look_up_tables', wait, reached) });
+      await reached.opened;
+      await kill(jobId);
+
+      const b = api(db2);
+      await b.runner.sweep(EXCEL_MODEL_JOB);
+      const view = await b.jobs.get(model(), jobId, user(), 'document');
+      expect(view.progress).toMatchObject({ kind: 'document_check', status: 'failed', errorCode: 'interrupted' });
+      expect(view.progress.steps.map((s) => s.key)).toEqual(['read_file', 'check_document', 'look_up_tables', 'compare']);
+      wait.open();
+      await sleep(200);
+      expect((await rowOf(jobId)).errorCode).toBe('interrupted');
+    });
+
     it('ends the job a shutdown gave back', async () => {
       const a = api();
       const wait = gate();

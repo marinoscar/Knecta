@@ -3166,6 +3166,8 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | POST | `/semantic-models/:id/excel/export` | `semantic_models:read` | 202: write the model as an Excel workbook in the background; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
 | POST | `/semantic-models/excel/check`, `/semantic-models/excel/import` | `semantic_models:write`, `connections:read` | 202: check a filled workbook, then create a new model from it; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
 | GET | `/semantic-models/excel/jobs/latest`, `.../excel/jobs/:jobId`; POST `.../excel/jobs/:jobId/cancel` | `semantic_models:read` | The caller's own jobs of new models from a workbook |
+| POST | `/semantic-models/document/check`, `/semantic-models/document/import`, `/semantic-models/:id/document/check`, `.../:id/document/import` | `semantic_models:write` (a new model also `connections:read`) | 202: check and import a YAML or JSON document in the background; see [Documents in the background](#yaml-and-json-documents-in-the-background-1536) |
+| GET | `.../document/jobs/latest`, `.../document/jobs/:jobId`; POST `.../cancel` (also under `/:id`) | `semantic_models:read` | The caller's own document jobs |
 | POST | `/semantic-models/:id/excel/check`, `.../excel/import` | `semantic_models:write` | 202: check an edited workbook, then apply it, in the background; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
 | GET | `/semantic-models/:id/excel/jobs/latest`, `.../jobs/:jobId`, `.../jobs/:jobId/file`; POST `.../jobs/:jobId/cancel` | `semantic_models:read` | The caller's own Excel jobs and the workbook of an export |
 | POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 or 0.3.0.dev0 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
@@ -3370,6 +3372,21 @@ All but the check and the import need `semantic_models:read` (a personal access 
 | POST | `/semantic-models/excel/jobs/:jobId/cancel` | `semantic_models:read`. 202; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
 
 A check writes nothing. A source of the file that has no connection yet is no failure: the check completes with `valid: false` and `unmapped: [{ key, datasets, databases }]`. `key` is the name to put in `sourceMap` (the `Source key` of the rows, or the database their `Source` names); `""` stands for the datasets that name neither, which go to `defaultSource`. A source that covers several databases and is mapped to one is reported the same way, as `severalDatabases: [{ key, databases }]` and the problem `SOURCE_SEVERAL_DATABASES`. The report has the same fields as the check of an existing model (`mode` `merge`, `outdated` null, every change `added`), plus `choices` (`{ name, sourceMap?, defaultSource? }` as asked) and, once the sources are resolved, `modelSources`, `sourceMapping` and `databasesChanged` as in the dry run of an import from a file. The import repeats every check and creates the model, all or nothing, with one change-history version; its job view has `semanticModelId`, and its report adds `modelVersion` and `needsReview`. Steps: `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare` (check); `read_file`, `check_document`, `look_up_tables`, `save` (import). Job codes add `import_refused` (also a name taken or a connection gone meanwhile). Audited `semantic_model.created_from_file` with `format: "xlsx"`, ids and counts only.
+
+#### YAML and JSON documents in the background (#1536)
+
+What `POST /semantic-models/:id/import` and `POST /semantic-models/import` do, as two steps of background jobs, for files up to 10 MB (and 1,500,000 values). The routes above stay as they are.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| POST | `/semantic-models/:id/document/check` | `semantic_models:write`, level `edit`. multipart: `file` (`.yaml`, `.yml`, `.json`), `mode` (`merge` default, `replace`), `sourceMap?` (JSON text, as in the import). 202 `{ jobId, progress }`. 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 over 10 per user per minute |
+| POST | `/semantic-models/:id/document/import` | The same access. `{ "checkJobId", "acceptOutdated"? }`. 202. 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED`, `MODEL_VERSION_STALE`, `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 429 |
+| GET, GET, POST | `/semantic-models/:id/document/jobs/latest?kind=check\|import`, `.../jobs/:jobId`, `.../jobs/:jobId/cancel` | `semantic_models:read`. The caller's own jobs; 404 `EXCEL_JOB_NOT_FOUND`; cancel 202, 409 `EXCEL_JOB_NOT_RUNNING` |
+| POST | `/semantic-models/document/check` | `semantic_models:write` and `connections:read`. multipart: `name`, `file` or `checkJobId`, `sourceMap?`, `defaultSource?` (JSON text, as in the import of a new model). 202. As `excel/check` |
+| POST | `/semantic-models/document/import` | Both permissions. `{ "checkJobId", "name"?, "sourceMap"?, "defaultSource"? }`. 202. As `excel/import` of a new model; the job view has `semanticModelId` |
+| GET, GET, POST | `/semantic-models/document/jobs/latest?kind=`, `.../jobs/:jobId`, `.../jobs/:jobId/cancel` | `semantic_models:read`. The caller's own jobs of new models |
+
+The job view, the report, the steps and the codes are in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#yaml-and-json-documents-of-a-semantic-model-osl14-1536). Job codes: `document_unreadable`, `document_too_complex`, `document_process_stopped`, `document_too_slow`, `source_unavailable`, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. An import writes what the route writes: the same stored model, one change-history version, audited `semantic_model.imported` (or `created_from_file`) with `format` `yaml` or `json`.
 
 #### POST /semantic-models/import
 

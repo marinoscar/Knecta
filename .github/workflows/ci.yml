@@ -1018,7 +1018,7 @@ jobs:
 
       - name: Run the Excel import specs
         if: matrix.part == 2
-        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel-(import|new-model)\.pg' 'ontology-excel-import\.pg' 'ontology-starter\.pg'
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel-(import|new-model)\.pg' 'ontology-excel-import\.pg' 'ontology-starter\.pg' 'semantic-model-document-jobs\.pg'
         working-directory: apps/api
         env:
           EXCEL_IMPORT_IT_DATABASE: excel_import

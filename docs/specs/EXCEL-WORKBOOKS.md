@@ -540,6 +540,7 @@ Percent comes from the weights.
 | `export` | `read_content` (25), `write_workbook` (65), `store_file` (10) |
 | `check`, semantic model | `read_file` (30), `check_rows` (20), `check_document` (15), `look_up_tables` (25), `compare` (10) |
 | `check`, ontology | the same without `look_up_tables` |
+| `check`, semantic model documents | `read_file` (25), `check_document` (25), `look_up_tables` (40, counts datasets), `compare` (10) |
 | `check`, ontology documents | `read_file` (30), `check_document` (40), `check_links` (15), `compare` (15) |
 | `import`, semantic model | `read_file` (20), `check_document` (20), `look_up_tables` (20), `save` (40) |
 | `import`, ontology | `read_file` (20), `check_document` (20), `save` (40), `update_graph` (20) |
@@ -635,6 +636,24 @@ The same jobs, in `excel_jobs` with `format: 'document'` (`xlsx` for workbooks);
 | `GET .../business/document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `ontologies:read` | | as for a workbook |
 
 `GET /api/jobs/mine` links them with `?document=<jobId>`.
+
+### YAML and JSON documents of a semantic model (OSL.14, #1536)
+
+The same jobs and format (`format: 'document'`), one file in `excel_job_contents.file`, parsed in the forked process (`.yaml` with the core schema, so a date-like text stays a text; `.json` strictly). Code: `semantic-models/document/`. The check and the import call `SemanticModelInterchangeService.importDocument` and, for a new model, `ModelFromFileService.createFromRead`, as `POST :id/import` and `POST import` do, with hooks for the steps, the progress and the stop. So the rules, the stored model, history and audit (`format` `yaml` or `json`) are those of the routes: added and changed elements go back to review. A job takes a document of at most 1,500,000 values (a request 200,000).
+
+| Route | Permission | Body | Answer |
+|---|---|---|---|
+| `POST /api/semantic-models/:id/document/check` | `semantic_models:write`, level `edit` | multipart: `file` (.yaml, .yml, .json; 10 MB), `mode?`, `sourceMap?` (JSON text) | 202; 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 |
+| `POST /api/semantic-models/:id/document/import` | the same | `{ checkJobId, acceptOutdated? }` | 202; the refusals of `excel/import` |
+| `GET .../:id/document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `semantic_models:read`, level `use` | | as for a workbook |
+| `POST /api/semantic-models/document/check` | `semantic_models:write`, `connections:read` | multipart: `name`, `file` or `checkJobId`, `sourceMap?`, `defaultSource?` | 202; as `excel/check` |
+| `POST /api/semantic-models/document/import` | the same | `{ checkJobId, name?, sourceMap?, defaultSource? }` | 202; as `excel/import` of a new model |
+| `GET .../document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `semantic_models:read` | | the caller's own jobs of new models |
+
+- **Report**: that of a workbook, with `kind: 'semantic_model'`, `outdated: null`, `file` `{ name, exportedAt: null, version: null, sameSubject: false, rows: datasets }`. `changes` are the diff of the import with `title`, the workbook's `sheet` and column names in `fields` (`Other details` when nothing a sheet shows differs) and `row: null`. `problems` are its problems and warnings with `sheet`, `row`, `column` null and also `source`, `pointer`, `element`. It adds `specVersion`, `lossy`, `fixedIssues`, `modelChanged`, `documentChanged`; `modelSourceMap` (the check's `sourceMap`, which the import uses); `unmapped` when a dataset has no source (existing model: map each `key` to a source key of the model in `sourceMap` and check again; datasets listed under `""` name no database, and `sourceMap` cannot place them, so the file has to say which source they read).
+- **Not refused but reported** by a check (`valid: false`): `IMPORT_SOURCE_UNMAPPED`, `SOURCE_SEVERAL_DATABASES`, `OSSIE_VERSION_UNSUPPORTED`, `CONNECTION_ACCESS_REQUIRED` and every document problem.
+- **A connection that does not answer** a table listing within 3 minutes ends the job `source_unavailable`; its report names it in `unavailable: [{ connectionId, connectionName }]`. A listing that fails at once is, as in the routes, `inconclusive`.
+- **Stop**: any time before `save`, also while a table listing waits.
 
 ### The report of a check
 

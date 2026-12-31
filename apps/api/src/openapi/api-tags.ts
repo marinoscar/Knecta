@@ -33,6 +33,7 @@ const TABLE = {
 
   SEMANTIC_MODELS: tag('Semantic models', 'Models', 'List, read, change and delete semantic models, and compare one with the live catalog.'),
   MODEL_DOCUMENTS: tag('Semantic models', 'Import and export', 'Read, import, export and validate a semantic model as an Ossie document.'),
+  MODEL_DOCUMENT_JOBS: tag('Semantic models', 'Files in the background', 'Check and import a YAML or JSON document as a background job (#1536).'),
   MODEL_RUNS: tag(
     'Semantic models',
     'Generation runs',
