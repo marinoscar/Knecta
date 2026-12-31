@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { tools } from '@langchain/openai';
+import { resolveLlmSettings } from '../common/schemas/settings.schema';
 import { LlmService } from './llm.service';
 import { LlmProviderService } from './llm-provider.service';
 
@@ -16,7 +17,7 @@ describe('web search on Azure OpenAI', () => {
     'llm.azure.deployment': 'prod-gpt',
     'llm.azure.apiVersion': '2025-04-01-preview',
   };
-  const service = (stored: object | null, environment: Record<string, string> = {}, enabled = true) =>
+  const service = (stored: object | null, environment: Record<string, string> = {}, enabled?: boolean) =>
     new LlmService(
       { get: (key: string) => environment[key] } as unknown as ConfigService,
       {
@@ -25,7 +26,7 @@ describe('web search on Azure OpenAI', () => {
         getModelFacts: async () => [],
       } as unknown as LlmProviderService,
       undefined,
-      { getLlmSettings: async () => ({ openaiResponsesApi: { enabled: true }, azureOpenaiResponsesApi: { enabled } }) } as any,
+      { getLlmSettings: async () => resolveLlmSettings(enabled === undefined ? undefined : { azureOpenaiResponsesApi: { enabled } }) } as any,
     );
   const DB = { apiKey: 'az-key', endpoint: ENDPOINT, deployment: 'prod-gpt' };
 
@@ -55,7 +56,7 @@ describe('web search on Azure OpenAI', () => {
   afterEach(() => fetchSpy.mockRestore());
 
   it.each(
-    [true, false].flatMap((enabled) => [
+    [true, false, undefined].flatMap((enabled) => [
       [`a stored provider, switch ${enabled}`, () => service(DB, {}, enabled)] as const,
       [`a stored provider with a dated API version without the Responses API, switch ${enabled}`, () => service({ ...DB, apiVersion: '2024-02-01' }, {}, enabled)] as const,
       [`the environment, switch ${enabled}`, () => service(null, ENV, enabled)] as const,
@@ -72,14 +73,14 @@ describe('web search on Azure OpenAI', () => {
     expect(reply.content).toEqual([expect.objectContaining({ type: 'text', text: 'Found it.' })]);
   });
 
-  it('with the switch off, a call without the tool stays on Chat Completions of the deployment', async () => {
-    const model: any = await service({ ...DB, apiVersion: '2025-04-01-preview' }, {}, false).getChatModel('azure_openai');
+  it.each([undefined, false])('with the switch off (%s), a call without the tool stays on Chat Completions of the deployment', async (enabled) => {
+    const model: any = await service({ ...DB, apiVersion: '2025-04-01-preview' }, {}, enabled).getChatModel('azure_openai');
     await model.invoke('hi');
     expect(requests[0].url).toMatch(/\/openai\/deployments\/prod-gpt\/chat\/completions\?api-version=2025-04-01-preview$/);
   });
 
-  it('with the switch off, function tools with an effort keep the dated Responses address (#848)', async () => {
-    const { model } = await service({ ...DB, apiVersion: '2025-04-01-preview', deployment: 'gpt-5' }, {}, false).getToolCallingModel(
+  it.each([undefined, false])('with the switch off (%s), function tools with an effort keep the dated Responses address (#848)', async (enabled) => {
+    const { model } = await service({ ...DB, apiVersion: '2025-04-01-preview', deployment: 'gpt-5' }, {}, enabled).getToolCallingModel(
       'azure_openai',
       { reasoningLevel: 'low' },
       'research_scope',

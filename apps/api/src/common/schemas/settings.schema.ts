@@ -1345,8 +1345,8 @@ export const llmSettingsSchema = z.object({
     .default({}),
   azureOpenaiResponsesApi: z
     .object({
-      /** Off: calls to Azure OpenAI go to the deployment address with the saved API version, as before #1563. */
-      enabled: z.boolean().default(true),
+      /** Off: calls to Azure OpenAI go to the deployment address with the saved API version, as before #1563. Off by default. */
+      enabled: z.boolean().default(false),
     })
     .default({}),
 });
@@ -1361,7 +1361,7 @@ export const llmSettingsPatchSchema = z.object({
 
 export type LlmSettingsPatch = z.infer<typeof llmSettingsPatchSchema>;
 
-/** Resolve a stored (possibly missing or partial) `llm` block to full settings. */
+/** Resolve a stored (possibly missing or partial) `llm` block to full settings: OpenAI on and Azure OpenAI off unless stated, both so for a block that cannot be read. */
 export function resolveLlmSettings(raw: unknown): LlmSettings {
   const parsed = llmSettingsSchema.safeParse(raw ?? {});
   return parsed.success ? parsed.data : llmSettingsSchema.parse({});

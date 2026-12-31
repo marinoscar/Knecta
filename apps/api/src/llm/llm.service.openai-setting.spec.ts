@@ -105,12 +105,15 @@ describe('the setting for the API OpenAI is called through (#1562)', () => {
     const first = server(db);
     const second = server(db);
     const state = async () => [usesResponses(await second.llm.getChatModel('openai')), usesResponses(await second.llm.getChatModel('azure'))];
+    // Nothing stored: OpenAI on, Azure OpenAI off
+    expect(await state()).toEqual([true, false]);
+    await first.turn(true, 'azureOpenaiResponsesApi');
     expect(await state()).toEqual([true, true]);
+    await first.turn(false);
+    expect(await state()).toEqual([false, true]);
+    await first.turn(true);
     await first.turn(false, 'azureOpenaiResponsesApi');
     expect(await state()).toEqual([true, false]);
-    await first.turn(false);
-    await first.turn(true, 'azureOpenaiResponsesApi');
-    expect(await state()).toEqual([false, true]);
 
     second.read.mockClear();
     await second.llm.getPhaseModels('azure_openai', { phases: { router: { reasoningLevel: 'low' }, sql: { reasoningLevel: 'high' } } });
@@ -122,14 +125,14 @@ describe('the setting for the API OpenAI is called through (#1562)', () => {
     afterEach(() => {
       globalThis.fetch = realFetch;
     });
-    const test = async (enabled: boolean, answer: () => Promise<Response>) => {
+    const test = async (enabled: boolean | undefined, answer: () => Promise<Response>) => {
       const urls: string[] = [];
       globalThis.fetch = (async (url: any) => {
         urls.push(String(url));
         return answer();
       }) as typeof fetch;
       const { llm, turn } = server();
-      await turn(enabled, 'azureOpenaiResponsesApi');
+      if (enabled !== undefined) await turn(enabled, 'azureOpenaiResponsesApi');
       const result = await runProviderChecks(llm.getProviderTestModels('azure_openai', CONFIGS.azure_openai, undefined, { maxRetries: 0 }), (text) => text.replaceAll('sk-secret', '***'));
       return { url: urls[0], ...result };
     };
@@ -155,8 +158,11 @@ describe('the setting for the API OpenAI is called through (#1562)', () => {
       expect((await test(true, answer)).message).not.toContain('v1 address');
     });
 
-    it('goes to the deployment address with the switch off, and says nothing of v1', async () => {
-      const { url, message } = await test(false, notFound);
+    it.each([
+      ['nothing stored', undefined],
+      ['the switch off', false],
+    ])('goes to the deployment address with %s, and says nothing of v1', async (_name, enabled) => {
+      const { url, message } = await test(enabled, notFound);
       expect(url).toBe('https://x.openai.azure.com/openai/deployments/prod/chat/completions?api-version=2025-04-01-preview');
       expect(message).not.toContain('v1 address');
     });

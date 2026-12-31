@@ -187,10 +187,11 @@ describe('the usage of the models LlmService builds (#989)', () => {
   });
 
   it.each([
-    ['openai', 'completions'],
-    ['azure_openai', 'responses'],
-  ])('%s: the Responses API reports the same, streamed or not', async (provider, fallback) => {
-    const { model, withoutReasoning } = await service().getToolCallingModel(provider, { model: 'gpt-5.2', reasoningLevel: 'low' }, 'research_scope');
+    ['openai', 'by default', undefined, 'completions'],
+    ['azure_openai', 'by default', undefined, 'completions'],
+    ['azure_openai', 'at its v1 address (#1563)', true, 'responses'],
+  ])('%s: the Responses API reports the same, streamed or not, %s', async (provider, _name, responsesApi, fallback) => {
+    const { model, withoutReasoning } = await service().getToolCallingModel(provider, { model: 'gpt-5.2', reasoningLevel: 'low' }, 'research_scope', { responsesApi });
     await startAiUsage(context, async () => {
       await model.bindTools!([TOOL]).invoke(PROMPT);
       await drain(await model.stream(PROMPT));

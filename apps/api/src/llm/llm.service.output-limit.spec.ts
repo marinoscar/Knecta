@@ -20,20 +20,22 @@ describe('output-token limit in the request', () => {
     } as unknown as LlmProviderService,
   );
 
-  it.each([
-    ['openai', 'max_output_tokens'],
-    ['azure_openai', 'max_output_tokens'],
-    ['anthropic', 'max_tokens'],
-    ['snowflake_cortex', 'max_completion_tokens'],
-    ['databricks', 'max_tokens'],
-  ])('%s sends %s, also from a bound model, and nothing extra without a limit', async (provider, name) => {
+  // The third entry: the switch of Azure OpenAI (#1563), undefined for the default
+  it.each<[string, string, boolean | undefined]>([
+    ['openai', 'max_output_tokens', undefined],
+    ['azure_openai', 'max_completion_tokens', undefined],
+    ['azure_openai', 'max_output_tokens', true],
+    ['anthropic', 'max_tokens', undefined],
+    ['snowflake_cortex', 'max_completion_tokens', undefined],
+    ['databricks', 'max_tokens', undefined],
+  ])('%s sends %s, also from a bound model, and nothing extra without a limit (switch %s)', async (provider: string, name: string, responsesApi: boolean | undefined) => {
     const other = name === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens';
-    const model: any = await service.getChatModel(provider, undefined, { maxOutputTokens: 16000 });
+    const model: any = await service.getChatModel(provider, undefined, { maxOutputTokens: 16000, responsesApi });
     expect(model.invocationParams({})[name]).toBe(16000);
     expect(model.invocationParams({})[other]).toBeUndefined();
     if (provider !== 'anthropic') {
       expect(model.withConfig({ stop: ['x'] }).invocationParams({})[name]).toBe(16000);
-      const unlimited: any = await service.getChatModel(provider, undefined, { maxOutputTokens: 0 });
+      const unlimited: any = await service.getChatModel(provider, undefined, { maxOutputTokens: 0, responsesApi });
       expect(unlimited.invocationParams({}).max_tokens).toBeUndefined();
       expect(unlimited.invocationParams({}).max_completion_tokens).toBeUndefined();
       expect(unlimited.invocationParams({}).max_output_tokens).toBeUndefined();

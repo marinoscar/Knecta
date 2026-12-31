@@ -221,9 +221,9 @@ describe('BenchmarksService.start', () => {
   });
 
   it.each([
-    ['no stored block', undefined, true, true],
-    ['the switch off', { openaiResponsesApi: { enabled: false } }, false, true],
-    ['the Azure OpenAI switch off', { azureOpenaiResponsesApi: { enabled: false } }, true, false],
+    ['no stored block', undefined, true, false],
+    ['the switch off', { openaiResponsesApi: { enabled: false } }, false, false],
+    ['the Azure OpenAI switch on', { azureOpenaiResponsesApi: { enabled: true } }, true, true],
   ])('keeps the APIs OpenAI and Azure OpenAI were called through in the snapshot: %s (#1562, #1563)', async (_name, llm, openai, azure) => {
     const d = deps();
     d.settings.getSettings.mockResolvedValue({ ...(await d.settings.getSettings()), llm });

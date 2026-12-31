@@ -322,7 +322,7 @@ describe.each([
   });
 });
 
-describe('the other providers, and Azure OpenAI with its own switch off, send the same with the switch on and off (#1562, #1563)', () => {
+describe('the other providers, and Azure OpenAI with its own switch off, send the same with the switch on and off, and without settings (#1562, #1563)', () => {
   const CALLED = ['plain', 'stream', 'structured', 'structuredStream', 'tools'] as const;
   const MESSAGES = [{ role: 'system', content: 's' }, USER];
 
@@ -409,7 +409,8 @@ describe('the other providers, and Azure OpenAI with its own switch off, send th
   ];
 
   describe.each(PROVIDERS)('%s', (_name, type, saved, expected) => {
-    it.each([true, false])('switch %s', async (enabled) => {
+    // undefined: no settings service, so the default
+    it.each([true, false, undefined])('switch %s', async (enabled) => {
       const llm = service(saved(), type, enabled, type.startsWith('azure') ? false : enabled);
       const wanted = expected();
       const got: Record<string, Sent> = {};
@@ -433,7 +434,6 @@ describe('Azure OpenAI with its switch on', () => {
     ['saved, no API version', V1, 'prod', () => service(SAVED, 'azure_openai', false, true)],
     ['saved, 2024-02-01', V1, 'prod', () => service({ ...SAVED, apiVersion: '2024-02-01' }, 'azure_openai', false, true)],
     ['saved, 2025-03-01-preview', V1, 'prod', () => service({ ...SAVED, apiVersion: '2025-03-01-preview' }, 'azure_openai', false, true)],
-    ['saved, without a settings service', V1, 'prod', () => service(SAVED, 'azure_openai', undefined)],
     ['environment, no API version', ENV_V1, 'gpt-5.2', () => service(null, 'azure_openai', false, true, version())],
     ['environment, 2024-02-01', ENV_V1, 'gpt-5.2', () => service(null, 'azure_openai', false, true, version('2024-02-01'))],
     ['environment, 2025-03-01-preview', ENV_V1, 'gpt-5.2', () => service(null, 'azure_openai', false, true, version('2025-03-01-preview'))],

@@ -11,6 +11,7 @@
 import { Logger } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'crypto';
 import type { Client } from 'pg';
+import { resolveLlmSettings } from '../src/common/schemas/settings.schema';
 import { AccessService } from '../src/access/access.service';
 import { LlmModelsService } from '../src/llm/llm-models.service';
 import { ModelAccessService } from '../src/llm/model-access.service';
@@ -36,6 +37,8 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
   const sent: Array<{ url: string; body: any }> = [];
   const refuseTools = new Set<string>();
   let dataAgent: Record<string, unknown> = {};
+  /** The stored `llm` block of the system settings. */
+  let llmBlock: unknown;
   /** Runs once, while the fake provider answers. */
   let duringTest: (() => Promise<unknown>) | null = null;
   let db: Client;
@@ -51,7 +54,7 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
     const prisma = new PrismaService();
     const providers = new LlmProviderService(prisma, config);
     const settings = { getSettings: async () => ({ agentConfigs: { dataAgent } }) } as any;
-    const llm = new LlmService(config, providers);
+    const llm = new LlmService(config, providers, undefined, { getLlmSettings: async () => resolveLlmSettings(llmBlock) } as any);
     return { prisma, providers, llm, access: new ModelAccessService(prisma, new AccessService(prisma)), models: new LlmModelsService(prisma, providers, llm, settings, new AccessService(prisma)) };
   }
 
@@ -109,8 +112,8 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
       const work = duringTest;
       duringTest = null;
       await work?.();
-      const model = body.model;
-      // Provider types `openai` (#1562) and `azure_openai` (#1563) call the Responses API
+      const model = /deployments\/([^/]+)/.exec(String(url))?.[1] ?? body.model;
+      // Provider type `openai` calls the Responses API (#1562); Azure OpenAI Chat Completions, unless switched on (#1563)
       const responses = String(url).endsWith('/responses');
       const structured = responses ? body.text?.format?.type === 'json_schema' : body.response_format;
       const text = structured ? '{"ok":true}' : body.tools && !refuseTools.has(model) ? null : body.tools ? 'no tools here' : 'hello';
@@ -145,6 +148,7 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
     logged.length = 0;
     refuseTools.clear();
     dataAgent = {};
+    llmBlock = undefined;
     duringTest = null;
     // The limit of tests is per person
     userId = await person();
@@ -277,11 +281,15 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
       expect((await a.models.list(id)).map((m) => m.lastTestedAt)).toEqual([null, null]);
     });
 
-    it('sends an Azure OpenAI test to the deployment, also that of a step', async () => {
+    it.each([
+      ['by default at its own address', undefined, (deployment: string) => [`https://azure.example.com/openai/deployments/${deployment}/chat/completions?api-version=2024-02-01`, expect.any(String)]],
+      ['switched on at the v1 address (#1563)', { azureOpenaiResponsesApi: { enabled: true } }, (deployment: string) => ['https://azure.example.com/openai/v1/responses', deployment]],
+    ])('sends an Azure OpenAI test to the deployment, also that of a step, %s', async (_name, stored, request) => {
+      llmBlock = stored;
       const { id } = await provider('Azure', { type: 'azure_openai', config: { apiKey: KEY, endpoint: 'https://azure.example.com', deployment: 'prod', model: 'gpt-4o' } });
       await a.models.create(id, { model: 'small', name: 'S' } as any, userId);
       await a.models.testUnsaved(id, { model: 'other', steps: { router: { model: 'small' } } }, userId);
-      expect(sent.map(({ url, body }) => [url, body.model])).toEqual(['other', 'small', 'other'].map((model) => ['https://azure.example.com/openai/v1/responses', model]));
+      expect(sent.map(({ url, body }) => [url, body.model])).toEqual(['other', 'small', 'other'].map(request));
     });
 
     it('a model that failed or was not tested cannot be switched on, nor chosen as the default', async () => {

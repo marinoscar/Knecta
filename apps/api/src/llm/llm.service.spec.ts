@@ -128,6 +128,34 @@ describe('LlmService', () => {
           configuration: {
             organization: null,
             project: null,
+            baseURL: 'https://test.openai.azure.com/openai/deployments/gpt-4o',
+            defaultQuery: { 'api-version': '2024-02-01' },
+            defaultHeaders: { 'api-key': 'test-azure-key' },
+          },
+          temperature: 0,
+          zdrEnabled: true,
+          // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
+          responses: expect.any(CheckedResponses),
+        });
+      });
+
+      it('should create it for the v1 address of azure when switched on (#1563)', async () => {
+        mockConfigService.get.mockImplementation((key: string) => {
+          if (key === 'llm.azure.apiKey') return 'test-azure-key';
+          if (key === 'llm.azure.endpoint') return 'https://test.openai.azure.com';
+          if (key === 'llm.azure.deployment') return 'gpt-4o';
+          if (key === 'llm.azure.apiVersion') return '2024-02-01';
+          return undefined;
+        });
+
+        await service.getChatModel('azure', undefined, { responsesApi: true });
+
+        expect(ChatOpenAI).toHaveBeenCalledWith({
+          apiKey: 'test-azure-key',
+          maxRetries: 3,
+          configuration: {
+            organization: null,
+            project: null,
             baseURL: 'https://test.openai.azure.com/openai/v1',
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
@@ -236,13 +264,13 @@ describe('LlmService', () => {
           configuration: {
             organization: null,
             project: null,
-            baseURL: 'https://test.openai.azure.com/openai/v1',
+            baseURL: 'https://test.openai.azure.com/openai/deployments/gpt-4o-mini',
+            defaultQuery: { 'api-version': '2024-02-01' },
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
-          modelName: 'gpt-4o-mini',
           temperature: 0,
           zdrEnabled: true,
-          useResponsesApi: true,
+          // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
           responses: expect.any(CheckedResponses),
         });
       });
@@ -429,10 +457,10 @@ describe('LlmService', () => {
           configuration: {
             organization: null,
             project: null,
-            baseURL: 'https://test.openai.azure.com/openai/v1',
+            baseURL: 'https://test.openai.azure.com/openai/deployments/o1',
+            defaultQuery: { 'api-version': '2024-02-01' },
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
-          modelName: 'o1',
           reasoning: { effort: 'high' },
           }),
         );

@@ -153,8 +153,9 @@ export interface ChatClientOptions {
   /**
    * Whether OpenAI (#1562) or Azure OpenAI (#1563) is called through the
    * Responses API; the other providers do not read it. Absent: `getChatModel`
-   * reads the system setting, `getChatModelFromConfig` takes the default (on).
-   * Set by code that builds several clients, so that one reading holds for all.
+   * reads the system setting, `getChatModelFromConfig` takes the default (on
+   * for OpenAI, off for Azure OpenAI). Set by code that builds several clients,
+   * so that one reading holds for all.
    */
   responsesApi?: boolean;
 }
@@ -353,7 +354,7 @@ export class LlmService {
       ...(own ? this.ownServerTest(own, agentConfig, client) : {}),
       connection: async () => {
         const options = await this.withOpenAiApi(type, { ...client, reasoningSummary: false });
-        azureV1 = options?.responsesApi ?? true;
+        azureV1 = options?.responsesApi ?? false;
         return this.getChatModelFromConfig(type, config, options, named);
       },
       structuredOutput: async () => {
@@ -550,9 +551,9 @@ export class LlmService {
 
   /**
    * The model of one Data Agent phase for binding function tools (#848). With
-   * a reasoning effort, OpenAI and Azure OpenAI (switched back: where the API
-   * version has it) use the Responses API: Chat Completions refuses tools with an effort on
-   * newer models. Call it with `invoke`: a streamed reply does not carry the
+   * a reasoning effort, OpenAI and Azure OpenAI (at the deployment address: where
+   * the API version has it) use the Responses API: Chat Completions refuses
+   * tools with an effort on newer models. Call it with `invoke`: a streamed reply does not carry the
    * reasoning the next turn sends back. Structured calls keep the model of
    * `getPhaseModels`.
    */
@@ -865,10 +866,10 @@ export class LlmService {
   }
 
   /**
-   * An Azure OpenAI client, saved or of the environment. By default every call
-   * goes to the v1 Responses address, whatever API version is saved (#1563).
-   * With `llm.azureOpenaiResponsesApi.enabled` off, calls go to the deployment
-   * address with the API version, as before.
+   * An Azure OpenAI client, saved or of the environment. By default calls
+   * go to the deployment address with the API version. With
+   * `llm.azureOpenaiResponsesApi.enabled` on (#1563) every call goes to the v1
+   * Responses address, whatever API version is saved.
    */
   private createAzureModel(
     azure: {
@@ -906,7 +907,7 @@ export class LlmService {
       temperature: config?.temperature,
       effortIsDefault: config?.effortIsDefault,
     };
-    if (client?.responsesApi ?? true) {
+    if (client?.responsesApi ?? false) {
       return this.recordingUsage('azure_openai', model, createOpenAiChatModel({
         fields: { ...fields, ...v1Fields },
         azureV1: true,
