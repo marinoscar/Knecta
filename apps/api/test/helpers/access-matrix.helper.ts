@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import { ACCESS_KEY, type AccessDeclaration } from '../../src/access/access.guard';
 import { normalizeAppUrl, mcpResourceUri } from '../../src/oauth/oauth.constants';
+import { PACKAGE_STEPS } from '../../src/ontologies/package/ontology-package-import.job';
 import { authoringDocument } from '../../src/semantic-models/elements/__tests__/authoring-fixtures';
 import { bootOntologyAccess, type OntologyAccessApp, type Person as BasePerson } from './access-ontologies.helper';
 import { memoryStorage } from './access-connections.helper';
@@ -58,6 +59,7 @@ export interface Own {
   importRunId: string;
   newModelJobId: string;
   newDocumentJobId: string;
+  packageImportId: string;
 }
 
 export interface World extends Own {
@@ -307,7 +309,7 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
       })
     ).id;
 
-  /** What is its person's only: a draft, a chat, a preference, a data import and a job of a new model. */
+  /** What is its person's only: a draft, a chat, a preference, a data import, a job of a new model and a package import. */
   async function owned(named: (what: string) => string, connectionId: string, ontologyId?: string): Promise<Own> {
     const draft = await prisma.semanticModelDraft.create({
       data: {
@@ -333,7 +335,17 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
     const importRun = await prisma.dataImportRun.create({ data: { importId: imported.id, status: 'completed', createdByUserId: ownerId } });
     const newModelJobId = await excelJob(named, { newModelName: named('newmodel') });
     const newDocumentJobId = await excelJob(named, { newModelName: named('newdocument') }, 'document');
-    const own = { draftId: draft.id, importId: imported.id, importRunId: importRun.id, newModelJobId, newDocumentJobId };
+    const packageImport = await prisma.ontologyPackageImport.create({
+      data: {
+        userId: ownerId,
+        status: 'completed',
+        fileName: `${named('package')}.knecta.zip`,
+        ontologyName: named('packageontology'),
+        steps: PACKAGE_STEPS.read.initial() as never,
+        finishedAt: new Date(),
+      },
+    });
+    const own = { draftId: draft.id, importId: imported.id, importRunId: importRun.id, newModelJobId, newDocumentJobId, packageImportId: packageImport.id };
     if (!ontologyId) return { ...own, chatId: '', messageId: '', preferenceId: '' };
     const chat = await prisma.dataChat.create({ data: { name: named('chat'), ontologyId, ownerId } });
     const message = await prisma.dataChatMessage.create({ data: { chatId: chat.id, role: 'assistant', content: named('answer'), metadata: {} } });
@@ -520,6 +532,7 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
         mine.importRunId,
         mine.newModelJobId,
         mine.newDocumentJobId,
+        mine.packageImportId,
         modelJobId,
         modelDocumentJobId,
         ontologyJobId,

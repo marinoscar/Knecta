@@ -186,6 +186,14 @@ const LEVELS: Record<string, Level> = {
  */
 const IN_SERVICE = ['GET /ontologies', 'POST /ontologies', 'GET /semantic-models/:id/ontologies'];
 
+/** A package import is its uploader's only: `access-matrix.pg.integration.spec.ts` and `ontology-package-import.pg.integration.spec.ts`. */
+const OWN_PACKAGE = [
+  'POST /ontologies/packages',
+  'GET /ontologies/packages/:packageId',
+  'DELETE /ontologies/packages/:packageId',
+  ...['check', 'import', 'continue', 'cancel'].map((action) => `POST /ontologies/packages/:packageId/${action}`),
+];
+
 /** Only so that the route gets as far as it can; the access check comes before any of it is read. */
 const QUERY: Record<string, Record<string, string>> = {
   'GET /ontologies/:id/graph/search': { q: 'pedido' },
@@ -282,7 +290,7 @@ describeAccessPg('Access on every ontology route (#1380)', () => {
   };
 
   it('has a level here for every mounted route, and no route that is not mounted', () => {
-    expect(mounted()).toEqual([...Object.keys(LEVELS), ...IN_SERVICE].sort());
+    expect(mounted()).toEqual([...Object.keys(LEVELS), ...IN_SERVICE, ...OWN_PACKAGE].sort());
   });
 
   it.each(Object.entries(LEVELS))('%s needs %s', async (route, level) => {
