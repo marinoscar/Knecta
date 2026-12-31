@@ -1,13 +1,14 @@
 /**
- * Import of a workbook (#1266, mocks 04 to 08): choose the file, check it,
- * look at every change, import. The check and the import are background jobs
+ * Import of a workbook (#1266, mocks 04 to 08) or of a YAML or JSON file
+ * (OSL.8): choose the file, check it, look at every change, import. The check and the import are background jobs
  * held by the page, so closing this window stops nothing.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
   Button,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -22,11 +23,13 @@ import {
   useTheme,
 } from '@mui/material';
 import TableChartIcon from '@mui/icons-material/TableChartOutlined';
+import DocumentIcon from '@mui/icons-material/DescriptionOutlined';
 import { CATCHES_UP, ConnectionNotice, ErrorBanner, formatDayMonth, RelativeTime, StepProgressCard, useConfirm, useDisplayTimeZone } from '../../ui';
 import {
   downloadExcelTemplate,
   startExcelCheck,
   startExcelImport,
+  type DataLinkChoice,
   type ExcelImportMode,
   type ExcelJob,
   type ExcelReport,
@@ -34,7 +37,6 @@ import {
 } from '../../services/excelWorkbooks';
 import { sourceCheckSentence } from '../../services/semanticModelInterchange';
 import {
-  codeText,
   TEMPLATE_EXAMPLES,
   currentStepTitle,
   errorText,
@@ -50,10 +52,11 @@ import {
 import { affectLabel, ImportImpactNotice } from '../semantic-models/interchange/ImportImpact';
 import { AddedByDomain, ConceptReport, ConnectedWarnings, isAllNew, splitConnected } from './ConceptReport';
 import { OutdatedNotice, ProblemList, ReportChanges, ReportFile, ReportTotals, problemsTitle } from './ExcelReport';
-import type { ExcelSubject } from './excelSubject';
+import { DataLinksSection, defaultDataLinks, hasLinkChoice, rememberLinkChoice } from './DataLinks';
+import { WORKBOOK_WORDS, type ExcelSubject } from './excelSubject';
 import type { ExcelJobHandle } from './useExcelJob';
 import { FileDropArea } from '../common/FileDropArea';
-import { MAX_WORKBOOK_BYTES } from '../ontologies/fileRules';
+import { MAX_IMPORT_BYTES, MAX_WORKBOOK_BYTES, tooLargeText } from '../ontologies/fileRules';
 
 export { MAX_WORKBOOK_BYTES };
 
@@ -82,10 +85,14 @@ export interface ExcelImportDialogProps {
   fresh: boolean;
   /** The version the page shows. */
   currentVersion?: number;
+  /** A file chosen before the window opened: it is checked at once, in Merge. */
+  initialFile?: File | null;
   newSubject?: NewSubjectForm;
   onClose: () => void;
-  /** "YAML or JSON". */
+  /** "YAML or JSON", from the workbook's window. */
   onYaml?: () => void;
+  /** "Excel workbook", from the window of a YAML or JSON file. */
+  onExcel?: () => void;
   /** "Export this model first" and "Export the current version". */
   onExport?: () => void;
   /** The result of this check was shown: it needs no reminder on the page. */
@@ -95,11 +102,14 @@ export interface ExcelImportDialogProps {
 const errorsOf = (job: ExcelJob) => (job.report?.problems ?? []).filter((p) => p.severity === 'error');
 /** Answered by the source question, not by a change of the file. */
 const isSeveral = (p: { code: string }) => p.code === 'SOURCE_SEVERAL_DATABASES';
+/** A job that ends this soon shows its result with no progress card. */
+const QUICK_MS = 1000;
 
-export function ExcelImportDialog({ open, subject, check, importJob, fresh, currentVersion, newSubject, onClose, onYaml, onExport, onSeen }: ExcelImportDialogProps) {
+export function ExcelImportDialog({ open, subject, check, importJob, fresh, currentVersion, initialFile, newSubject, onClose, onYaml, onExcel, onExport, onSeen }: ExcelImportDialogProps) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const confirm = useConfirm();
+  const titleId = useId();
   const timeZone = useDisplayTimeZone();
   const [picking, setPicking] = useState(fresh);
   const [file, setFile] = useState<File | null>(null);
@@ -107,6 +117,19 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const words = subject.words ?? WORKBOOK_WORDS;
+  const [linksFile, setLinksFile] = useState<File | null>(null);
+  const [linkChoice, setLinkChoice] = useState<{ jobId: string; choice: DataLinkChoice } | null>(null);
+  /** A job was just started here: its card waits a second. */
+  const [holding, setHolding] = useState(false);
+  const holdTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(holdTimer.current), []);
+  const hold = () => {
+    if (!words.quick) return;
+    window.clearTimeout(holdTimer.current);
+    setHolding(true);
+    holdTimer.current = window.setTimeout(() => setHolding(false), QUICK_MS);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -119,7 +142,11 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const imported = importJob.job;
   /** The import of this check, running or failed: a completed one closes the window (the page does). */
   const importing = imported && (isExcelLive(imported) || imported.progress.status === 'failed') && (!job || imported.progress.startedAt >= job.progress.startedAt) ? imported : null;
-  const view: 'pick' | 'importing' | 'checking' | 'failed' | 'report' = importing && !picking ? 'importing' : picking || !job || job.progress.status === 'cancelled' ? 'pick' : isExcelLive(job) ? 'checking' : job.progress.status === 'completed' && job.report ? 'report' : 'failed';
+  const shownView: 'pick' | 'importing' | 'checking' | 'failed' | 'report' = importing && !picking ? 'importing' : picking || !job || job.progress.status === 'cancelled' ? 'pick' : isExcelLive(job) ? 'checking' : job.progress.status === 'completed' && job.report ? 'report' : 'failed';
+
+  // Only live work is held back: a job that has ended is shown at once
+  const held = holding && (shownView === 'checking' || (shownView === 'importing' && isExcelLive(importing)));
+  const view = !held ? shownView : shownView === 'checking' ? 'pick' : 'report';
 
   const seenId = open && (view === 'report' || view === 'failed') ? job!.jobId : null;
   useEffect(() => {
@@ -129,18 +156,21 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const choose = (f: File | undefined) => {
     if (!f) return;
     setError(null);
-    if (!/\.xlsx$/i.test(f.name)) {
+    const problem = words.problem(f, subject.codeWords);
+    if (problem) {
       setFile(null);
-      setError('Choose an .xlsx file.');
-      return;
-    }
-    if (f.size > MAX_WORKBOOK_BYTES) {
-      setFile(null);
-      setError(codeText('workbook_too_large', subject.codeWords));
+      setError(problem);
       return;
     }
     setFile(f);
     newSubject?.onFile?.(f);
+  };
+
+  const chooseLinks = (f: File | undefined) => {
+    if (!f) return;
+    const problem = words.problem(f, subject.codeWords);
+    setError(problem);
+    setLinksFile(problem ? null : f);
   };
 
   const act = async (work: () => Promise<unknown>) => {
@@ -157,10 +187,25 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
 
   const runCheck = (input: { file?: File; checkJobId?: string }) =>
     act(async () => {
-      await check.start(() => startExcelCheck(subject.routes, { ...input, ...(subject.isNew ? newSubject?.request(input.checkJobId ? job?.report?.choices : undefined) : { mode }) }));
+      // The API counts the two files together
+      if (linksFile && input.file && input.file.size + linksFile.size > MAX_IMPORT_BYTES) throw new Error(tooLargeText('The two files together'));
+      hold();
+      await check.start(() => startExcelCheck(subject.routes, { ...input, ...(linksFile ? { mappingFile: linksFile } : {}), ...(subject.isNew ? newSubject?.request(input.checkJobId ? job?.report?.choices : undefined) : { mode }) }));
       setPicking(false);
       setAccepted(false);
     });
+
+  const sentFile = useRef<File | null>(null);
+  useEffect(() => {
+    if (!open || !initialFile || sentFile.current === initialFile) return;
+    sentFile.current = initialFile;
+    const problem = words.problem(initialFile, subject.codeWords);
+    setFile(problem ? null : initialFile);
+    setError(problem);
+    if (!problem) void runCheck({ file: initialFile });
+    // Once for each file handed in
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialFile]);
 
   const back = () => {
     setPicking(true);
@@ -174,13 +219,22 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const asks = !!report?.unmapped?.length || !!report?.severalDatabases?.length;
   const problems = report?.problems ?? [];
   const invalid = !!report && (!report.valid || errorsOf(job!).length > 0);
-  const nothing = !!report && !invalid && sum.total === 0 && !subject.isNew;
+  const links = report?.dataLinks;
+  const chosen = links ? (linkChoice && linkChoice.jobId === job!.jobId ? linkChoice.choice : defaultDataLinks(links)) : null;
+  // Taking the links of another model changes something even when the rest does not
+  const linksAdd = !!links && chosen === 'use_fitting' && defaultDataLinks(links) === 'leave_out' && hasLinkChoice(links);
+  const offersLinks = hasLinkChoice(links);
+  const nothing = !!report && !invalid && sum.total === 0 && !subject.isNew && !offersLinks;
+  const unchanged = !!report && !invalid && sum.total === 0 && offersLinks && !linksAdd;
+  const losing = report?.losingData ?? [];
+  // A document has no sheets and rows to point at
+  const changes = words.kind === 'yaml' ? (report?.changes ?? []).map((c) => ({ ...c, sheet: '' })) : report?.changes ?? [];
   const warnings = problems.filter((p) => p.severity === 'warning');
   const concepts = subject.concepts;
   // An ontology with no concept yet takes the whole file (mock 04)
   const allNew = !!concepts && !!report && !invalid && !nothing && isAllNew(report);
   // Of an ontology: a concept that has data already is said on its own, with the way to it
-  const { connected, notes } = splitConnected(concepts ? report?.changes ?? [] : [], warnings, !!concepts);
+  const { connected, notes } = splitConnected(concepts ? changes : [], warnings, !!concepts);
   const outdated = report?.outdated ?? null;
   const version = outdated?.currentVersion ?? currentVersion;
   const rowErrors = report ? errorsOf(job!).filter((p) => !(asks && isSeveral(p))) : [];
@@ -200,9 +254,18 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
       });
       if (!ok) return;
     }
-    await act(() =>
-      importJob.start(() => startExcelImport(subject.routes, { checkJobId: job.jobId, ...(outdated ? { acceptOutdated: true } : {}), ...(subject.isNew ? newSubject?.request(report.choices) : {}) })),
-    );
+    await act(async () => {
+      hold();
+      const started = await importJob.start(() =>
+        startExcelImport(subject.routes, {
+          checkJobId: job.jobId,
+          ...(outdated ? { acceptOutdated: true } : {}),
+          ...(offersLinks ? { dataLinks: chosen! } : {}),
+          ...(subject.isNew ? newSubject?.request(report.choices) : {}),
+        }),
+      );
+      if (offersLinks) rememberLinkChoice(started, chosen!);
+    });
   };
 
   const stop = async (handle: ExcelJobHandle, what: 'check' | 'import') => {
@@ -220,15 +283,15 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const saveStarted = !!importing?.progress.steps.some((s) => s.key === 'save' && s.state !== 'waiting');
 
   return (
-    <Dialog open={open} onClose={onClose} fullScreen={fullScreen} maxWidth="md" fullWidth aria-labelledby="excel-import-title">
-      <DialogTitle id="excel-import-title" sx={{ overflowWrap: 'anywhere' }}>
+    <Dialog open={open} onClose={onClose} fullScreen={fullScreen} maxWidth="md" fullWidth aria-labelledby={titleId}>
+      <DialogTitle id={titleId} sx={{ overflowWrap: 'anywhere' }}>
         {title}
       </DialogTitle>
       <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {view === 'pick' && (
           <>
-            {onYaml && (
-              <ToggleButtonGroup exclusive value="excel" onChange={(_e, v) => v === 'yaml' && onYaml()} aria-label="Kind of file" sx={{ alignSelf: 'flex-start', '& .MuiToggleButton-root': { minHeight: 44, px: 2, textTransform: 'none' } }}>
+            {(words.kind === 'excel' ? onYaml : onExcel) && (
+              <ToggleButtonGroup exclusive value={words.kind} onChange={(_e, v) => v && v !== words.kind && (v === 'yaml' ? onYaml : onExcel)?.()} aria-label="Kind of file" sx={{ alignSelf: 'flex-start', '& .MuiToggleButton-root': { minHeight: 44, px: 2, textTransform: 'none' } }}>
                 <ToggleButton value="excel">Excel workbook</ToggleButton>
                 <ToggleButton value="yaml">YAML or JSON</ToggleButton>
               </ToggleButtonGroup>
@@ -237,13 +300,41 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             <FileDropArea
               layout="centered"
               testId="excel-drop-zone"
-              icon={<TableChartIcon color="success" aria-hidden sx={{ fontSize: 36 }} />}
-              title={file ? file.name : 'Drop your workbook here'}
-              hint="An .xlsx file of at most 10 MB"
-              accept=".xlsx"
-              inputLabel="Excel workbook file"
+              icon={
+                words.kind === 'excel' ? <TableChartIcon color="success" aria-hidden sx={{ fontSize: 36 }} /> : <DocumentIcon color="primary" aria-hidden sx={{ fontSize: 36 }} />
+              }
+              title={file ? file.name : words.dropTitle}
+              hint={words.dropHint}
+              accept={words.accept}
+              inputLabel={words.inputLabel}
               onFile={choose}
             />
+            {words.linksFile && (
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5 }}>
+                <Button component="label" variant="outlined" color="inherit" sx={{ minHeight: 44 }}>
+                  Add a data links file
+                  <input
+                    hidden
+                    type="file"
+                    accept={words.accept}
+                    aria-label="Data links file (optional)"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0];
+                      e.target.value = '';
+                      chooseLinks(picked);
+                    }}
+                  />
+                </Button>
+                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                  {linksFile ? linksFile.name : 'Optional: the data links exported with the ontology.'}
+                </Typography>
+                {linksFile && (
+                  <Button onClick={() => setLinksFile(null)} sx={{ minHeight: 44 }}>
+                    Remove
+                  </Button>
+                )}
+              </Box>
+            )}
             {!subject.isNew && (
               <Box>
                 <Typography id="excel-mode-label" component="h3" variant="subtitle2" sx={{ mb: 1 }}>
@@ -271,7 +362,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             )}
             <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2 }}>
               <Typography variant="body2" color="text.secondary">
-                No workbook yet?
+                {words.none}
               </Typography>
               {onExport && !subject.isNew && (
                 <Link component="button" type="button" variant="body2" onClick={onExport} sx={{ minHeight: 44 }}>
@@ -279,10 +370,10 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                 </Link>
               )}
               <Link component="button" type="button" variant="body2" onClick={() => void act(() => downloadExcelTemplate(subject.routes))} sx={{ minHeight: 44 }}>
-                Download a blank template
+                {words.templateLink}
               </Link>
             </Box>
-            {subject.concepts && (
+            {words.kind === 'excel' && subject.concepts && (
               <Typography variant="body2" color="text.secondary">
                 {TEMPLATE_EXAMPLES}
               </Typography>
@@ -292,10 +383,10 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
 
         {view === 'checking' && (
           <StepProgressCard
-            label="Check of the workbook"
+            label={`Check of the ${words.noun}`}
             notice={check.failing ? <ConnectionNotice>This does not stop the check. {CATCHES_UP}</ConnectionNotice> : undefined}
             lastUpdateAt={check.lastSuccessAt}
-            title="Checking your workbook"
+            title={`Checking your ${words.noun}`}
             status={stepOf(job!.progress)}
             statusDetail={currentStepTitle(job!.progress, subject.stepWords)}
             statusExtra={file ? ` · ${file.name}` : null}
@@ -309,10 +400,10 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
 
         {view === 'importing' && (
           <StepProgressCard
-            label="Excel import"
+            label={words.importLabel}
             notice={importJob.failing ? <ConnectionNotice>This does not stop the import. {CATCHES_UP}</ConnectionNotice> : undefined}
             lastUpdateAt={importJob.lastSuccessAt}
-            title={isExcelLive(importing) ? 'Importing your workbook' : 'The import did not finish'}
+            title={isExcelLive(importing) ? `Importing your ${words.noun}` : 'The import did not finish'}
             status={isExcelLive(importing) ? stepOf(importing!.progress) : jobFailureText(importing!.progress, subject.codeWords)}
             statusDetail={isExcelLive(importing) ? currentStepTitle(importing!.progress, subject.stepWords) : null}
             tone={isExcelLive(importing) ? null : 'error'}
@@ -329,6 +420,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
         {report && (
           <>
             <ReportFile
+              document={words.kind === 'yaml'}
               name={report.file.name}
               line={
                 <>
@@ -343,7 +435,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                       </>
                     )
                   )}
-                  {report.file.rows != null && ` · ${plural(report.file.rows, 'row')}`}
+                  {report.file.rows != null && ` · ${plural(report.file.rows, words.kind === 'yaml' ? 'concept' : 'row')}`}
                 </>
               }
               action={
@@ -363,20 +455,25 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                 <>
                   <Alert severity="error">
                     <Typography sx={{ fontWeight: 600 }}>{problemsTitle(rowErrors, rowErrorsTotal)}</Typography>
-                    <Typography variant="body2">{`Fix them in Excel, save, and choose the file again. Nothing was changed in Knecta.`}</Typography>
+                    <Typography variant="body2">{words.fix}</Typography>
                   </Alert>
-                  <ProblemList problems={rowErrors} total={rowErrorsTotal} label="Rows to fix" />
+                  <ProblemList problems={rowErrors} total={rowErrorsTotal} label={words.kind === 'yaml' ? 'Problems to fix' : 'Rows to fix'} fileLabel={words.kind === 'yaml' ? 'The file' : undefined} />
                 </>
               ) : null
             ) : nothing ? (
-              <Alert severity="info">This workbook changes nothing.</Alert>
+              <Alert severity="info">{`This ${words.noun} changes nothing.`}</Alert>
             ) : (
               <>
                 {outdated && <OutdatedNotice outdated={outdated} noun={subject.noun} accepted={accepted} onAccept={setAccepted} />}
-                {allNew ? (
+                {losing.length > 0 && (
+                  <Alert severity="warning" variant="outlined">
+                    {`${plural(losing.length, 'concept that is removed has', 'concepts that are removed have')} data here: ${losing.join(', ')}.`}
+                  </Alert>
+                )}
+                {unchanged && !allNew ? null : allNew ? (
                   <AddedByDomain report={report} />
                 ) : concepts ? (
-                  <ConceptReport changes={report.changes ?? []} total={report.changesTotal ?? report.changes?.length ?? 0} />
+                  <ConceptReport changes={changes} total={report.changesTotal ?? changes.length} />
                 ) : (
                   <>
                     <ReportTotals totals={sum} />
@@ -386,9 +483,10 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                 )}
               </>
             )}
+            {links && chosen && !invalid && <DataLinksSection key={job!.jobId} links={links} choice={chosen} onChoice={(choice) => setLinkChoice({ jobId: job!.jobId, choice })} />}
             {sourceNote && sourceNote.severity !== 'success' && !asks && <Alert severity={sourceNote.severity}>{sourceNote.text}</Alert>}
             {concepts && <ConnectedWarnings connected={connected} hrefOf={concepts.href} />}
-            {notes.length > 0 && !nothing && <ProblemList problems={notes} total={notes.length} label="Notes" />}
+            {notes.length > 0 && !nothing && <ProblemList problems={notes} total={notes.length} label="Notes" fileLabel={words.kind === 'yaml' ? 'The file' : undefined} />}
           </>
         )}
         <ErrorBanner error={error} />
@@ -396,17 +494,22 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
         <Typography variant="body2" color="text.secondary" sx={{ mr: 'auto', px: 1 }}>
           {view === 'pick' && 'Nothing is saved until you have seen the changes.'}
-          {report && !nothing && invalid && !asks && 'Import is off until every row is fixed.'}
+          {report && !nothing && invalid && !asks && `Import is off until every ${words.kind === 'yaml' ? 'problem' : 'row'} is fixed.`}
           {report && !invalid && !nothing && outdated && !accepted && 'Tick the box to import.'}
           {allNew && !(outdated && !accepted) && 'The ontology is created and empty until you import.'}
-          {report && !invalid && !nothing && !allNew && !(outdated && !accepted) && (concepts ? 'Saved together, as one version.' : subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
+          {report && !invalid && !nothing && !unchanged && !allNew && !(outdated && !accepted) && (concepts ? 'Saved together, as one version.' : subject.isNew || version == null ? `All ${n(sum.total)} are saved together.` : `All ${n(sum.total)} are saved together, as version ${version + 1}.`)}
           {view === 'importing' && saveStarted && isExcelLive(importing) && 'Saving cannot be stopped.'}
         </Typography>
 
         {view === 'pick' && (
           <>
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="contained" disabled={!file || busy || (newSubject && !newSubject.ready)} onClick={() => void runCheck({ file: file! })}>
+            <Button
+              variant="contained"
+              disabled={!file || busy || held || (newSubject && !newSubject.ready)}
+              startIcon={held ? <CircularProgress size={16} color="inherit" /> : undefined}
+              onClick={() => void runCheck({ file: file! })}
+            >
               Check the file
             </Button>
           </>
@@ -460,8 +563,13 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                 Choose another file
               </Button>
             )}
-            <Button variant="contained" disabled={invalid || busy || (!!outdated && !accepted)} onClick={() => void runImport()}>
-              {invalid ? 'Import' : allNew ? 'Import everything' : affectLabel(impact) ?? `Import ${plural(sum.total, 'change')}`}
+            <Button
+              variant="contained"
+              disabled={invalid || busy || held || unchanged || (!!outdated && !accepted)}
+              startIcon={held ? <CircularProgress size={16} color="inherit" /> : undefined}
+              onClick={() => void runImport()}
+            >
+              {invalid ? 'Import' : allNew ? 'Import everything' : affectLabel(impact) ?? (sum.total === 0 && offersLinks ? 'Import the data links' : `Import ${plural(sum.total, 'change')}`)}
             </Button>
           </>
         )}

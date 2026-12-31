@@ -3,11 +3,12 @@
  * the business. It is chosen once and stays, so nothing is chosen beforehand
  * unless there is only one, and the dialog says what happens to the concepts.
  */
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState, useContext } from 'react';
 import { Close as CloseIcon, WarningAmber as WarningIcon } from '@mui/icons-material';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, Radio, RadioGroup, Skeleton, TextField, Typography, alpha, type Theme } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 
+import { AuthContext } from '../../../contexts/AuthContext';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { getSemanticModels } from '../../../services/api';
 import { connectSemanticModel } from '../../../services/connectData';
@@ -17,6 +18,7 @@ import type { Ontology, SemanticModel } from '../../../types';
 import { EmptyState, ErrorBanner, useBreakpoint } from '../../../ui';
 import { CHOOSE_MODEL } from '../DataSteps';
 import { countOf, listOf } from './connectText';
+import { fileModelName } from '../fileModelName';
 
 /** With more models, whether one is reviewed is asked for the chosen one only. */
 const ASK_ALL_REVIEWS = 20;
@@ -37,6 +39,9 @@ export interface ConnectDataDialogProps {
 export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConnected, onOutOfDate }: ConnectDataDialogProps) {
   const { isPhone } = useBreakpoint();
   const { hasPermission } = usePermissions();
+  const userId = useContext(AuthContext)?.user?.id;
+  // The model the last imported file was made for (OSL.8)
+  const named = open && userId ? fileModelName(userId, ontologyId)?.trim().toLowerCase() : undefined;
   const mayCreate = hasPermission('semantic_models:generate') && hasPermission('connections:read');
   const titleId = useId();
   const [models, setModels] = useState<SemanticModel[] | null>(null);
@@ -149,7 +154,7 @@ export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConne
         {models && models.length > 0 && (
           <RadioGroup aria-label="Semantic model" value={chosen} onChange={(e) => setChosen(e.target.value)} sx={{ gap: 1, flexWrap: 'nowrap', maxHeight: models.length > 5 ? { sm: 320 } : undefined, overflowY: { sm: 'auto' }, p: 0.25 }}>
             {shown.map((m) => (
-              <ModelCard key={m.id} model={m} on={m.id === chosen} reviewed={reviewed[m.id] === true} disabled={saving} />
+              <ModelCard key={m.id} model={m} on={m.id === chosen} reviewed={reviewed[m.id] === true} named={!!named && m.name.trim().toLowerCase() === named} disabled={saving} />
             ))}
           </RadioGroup>
         )}
@@ -209,7 +214,7 @@ function tablesText(model: SemanticModel): string {
   return `${countOf(model.tableCount, 'table')}${from.length > 0 ? ` from ${listOf(from)}` : ''}`;
 }
 
-function ModelCard({ model, on, reviewed, disabled }: { model: SemanticModel; on: boolean; reviewed: boolean; disabled: boolean }) {
+function ModelCard({ model, on, reviewed, named, disabled }: { model: SemanticModel; on: boolean; reviewed: boolean; named: boolean; disabled: boolean }) {
   return (
     <Box
       component="label"
@@ -238,7 +243,12 @@ function ModelCard({ model, on, reviewed, disabled }: { model: SemanticModel; on
           {tablesText(model)}
         </Typography>
       </Box>
-      {reviewed && <Chip size="small" variant="outlined" color="success" label="Reviewed" />}
+      {(named || reviewed) && (
+        <Box component="span" sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'flex-end', gap: 0.5, flex: 'none' }}>
+          {named && <Chip size="small" variant="outlined" color="primary" label="Named in your file" />}
+          {reviewed && <Chip size="small" variant="outlined" color="success" label="Reviewed" />}
+        </Box>
+      )}
     </Box>
   );
 }

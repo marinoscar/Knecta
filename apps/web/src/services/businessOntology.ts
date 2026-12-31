@@ -782,27 +782,6 @@ export interface MappingWriteResult extends ConceptMappingResponse {
   layerVersion: number;
 }
 
-export interface ImportRequest {
-  mode: 'replace' | 'merge';
-  dryRun?: boolean;
-  /** Ossie ontology document: YAML or JSON text. */
-  ontology: string;
-  /** Optional Ossie mapping document: YAML or JSON text. */
-  mapping?: string | null;
-}
-
-export interface ImportResult {
-  dryRun: boolean;
-  added: string[];
-  changed: string[];
-  removed: string[];
-  /** What the import changes of the domains, by name (#1291). */
-  domains?: { added: string[]; changed: string[]; removed: string[] };
-  problems: BusinessProblem[];
-  valid: boolean;
-  layerVersion: number;
-}
-
 export type ExportFormat = 'yaml' | 'json';
 export type ExportPart = 'ontology' | 'mapping';
 
@@ -917,11 +896,6 @@ export function recomposeConcept(ontologyId: string, name: string, input: Concep
 /** Replace the concept mapping. 409 when `version` is stale, 422 with `details.problems`. */
 export function putConceptMapping(ontologyId: string, name: string, mapping: Record<string, unknown>, version?: number): Promise<MappingWriteResult> {
   return api.put<MappingWriteResult>(`${base(ontologyId)}/concepts/${enc(name)}/mapping`, mapping, ifMatch(version));
-}
-
-/** Import an Ossie ontology (and mapping) document; `dryRun` returns the diff and writes nothing. */
-export function importBusiness(ontologyId: string, request: ImportRequest): Promise<ImportResult> {
-  return api.post<ImportResult>(`${base(ontologyId)}/import`, request);
 }
 
 /** The starter ontology file (#1294): the examples of the Excel template, to edit and import. */

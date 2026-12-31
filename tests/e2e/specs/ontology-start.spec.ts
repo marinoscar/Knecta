@@ -72,10 +72,11 @@ const conceptNames = async (request: APIRequestContext, id: string) =>
 const ontologiesNamed = async (request: APIRequestContext, name: string) =>
   (await read<{ items: Array<{ id: string; name: string }> }>(request, '/ontologies?pageSize=100')).items.filter((o) => o.name === name);
 
+/** The exported ontology, without the time of the export: everything else is the ontology's. */
 const exportedYaml = async (request: APIRequestContext, id: string) => {
   const response = await request.get(`/api/ontologies/${id}/business/export?part=ontology&format=yaml`, { headers: bearer() });
   expect(response.status()).toBe(200);
-  return response.text();
+  return (await response.text()).replace(/^\s*exported_at:.*$/m, '');
 };
 
 /** An export without the one value that differs between two exports of the same ontology. */
@@ -176,7 +177,6 @@ async function changedWorkbook(template: string, name: string): Promise<string> 
 
 const newDialog = (page: Page) => page.getByRole('dialog', { name: 'New ontology' });
 const importDialog = (page: Page, name: string) => page.getByRole('dialog', { name: `Import into ${name}` });
-const yamlDialog = (page: Page) => page.getByRole('dialog', { name: 'Import business model' });
 const idOf = (page: Page) => new URL(page.url()).pathname.split('/')[2];
 
 /** Ontologies > New ontology > From a file. */
@@ -343,11 +343,14 @@ for (const format of ['YAML', 'JSON'] as const) {
     const id = idOf(page);
 
     // The page opens the check by itself
-    const check = yamlDialog(page);
-    await expect(check.getByTestId('import-preview')).toContainText(/Dry run: [1-9]\d* added, 0 changed, 0 removed/);
+    const check = importDialog(page, name);
+    const everything = check.getByRole('button', { name: 'Import everything' });
+    await expect(everything).toBeEnabled();
+    await expect(check.getByRole('region', { name: 'What will be added' })).toContainText('Sales');
     expect(await conceptNames(page.request, id)).toEqual([]);
-    await check.getByRole('button', { name: 'Import', exact: true }).click();
+    await everything.click();
     await expect(check).toBeHidden();
+    await expect(page.getByRole('region', { name: 'File import' }).or(page.getByLabel('File import', { exact: true })).getByText(/^Imported \d+ changes?$/)).toBeVisible();
     await expect.poll(() => conceptNames(page.request, id)).toEqual(['Customer', 'Product', 'SalesOrder']);
     expect(Object.keys(await domainCounts(page.request, id))).toContain('Sales');
     await expectDomainsOnScreen(page, id, await domainCounts(page.request, id));

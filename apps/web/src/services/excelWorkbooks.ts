@@ -2,7 +2,8 @@
  * Excel export, check and import (epic #1257, docs/specs/EXCEL-WORKBOOKS.md).
  * Every route is under a base path, so the same calls serve a semantic model
  * (`/semantic-models/:id/excel`), a new model (`/semantic-models/excel`) and
- * a business ontology (`/ontologies/:id/business/excel`).
+ * a business ontology (`/ontologies/:id/business/excel`, and
+ * `/ontologies/:id/business/document` for its YAML or JSON file).
  *
  * The export, check and import are background jobs: their `GET` is the source
  * of truth, and a 404 means the job is no longer kept (24 hours).
@@ -34,6 +35,26 @@ export const ontologyExcelRoutes = (ontologyId: string): ExcelRoutes => ({
   template: '/ontologies/excel/template',
   templateName: 'knecta-ontology-template.xlsx',
 });
+
+/** An ontology's YAML or JSON file: the same jobs under `document`, with a starter file as its template. */
+export const ontologyFileRoutes = (ontologyId: string): ExcelRoutes => ({
+  base: `/ontologies/${ontologyId}/business/document`,
+  template: '/ontologies/business/template?format=yaml',
+  templateName: 'knecta-ontology-starter.yaml',
+});
+
+/** What an import does with data links that fit; of another semantic model they are left out unless asked. */
+export type DataLinkChoice = 'use_fitting' | 'leave_out';
+
+export interface DataLinkReport {
+  state: 'none_in_file' | 'no_model' | 'same' | 'other' | 'unknown';
+  file: { name: string; version: number | null } | null;
+  here: { name: string; version: number } | { hidden: true } | null;
+  concepts: number;
+  links: number;
+  fit: number;
+  notFitting: { concept: string; column: string; value: string; reason: string }[];
+}
 
 export interface ExcelRowChange {
   kind: string;
@@ -101,6 +122,9 @@ export interface ExcelReport {
   problems?: ExcelRowProblem[];
   problemsTotal?: number;
   sources?: SourceCheck | null;
+  /** Of an ontology: the data links of the file, and with Replace the removed concepts that have data. */
+  dataLinks?: DataLinkReport;
+  losingData?: string[];
   /** Of a semantic model: what the file takes from its ontologies. A new model and older jobs have none. */
   impact?: ImportImpact;
   /** A new model only: what the check was asked. */
@@ -153,13 +177,13 @@ export const startExcelExport = (routes: ExcelRoutes): Promise<ExcelJobStarted> 
 
 export const cancelExcelJob = (routes: ExcelRoutes, jobId: string): Promise<ExcelJobStarted> => api.post(`${routes.base}/jobs/${jobId}/cancel`);
 
-export const startExcelImport = (routes: ExcelRoutes, body: { checkJobId: string; acceptOutdated?: boolean } & NewModelExcelFields): Promise<ExcelJobStarted> =>
+export const startExcelImport = (routes: ExcelRoutes, body: { checkJobId: string; acceptOutdated?: boolean; dataLinks?: DataLinkChoice } & NewModelExcelFields): Promise<ExcelJobStarted> =>
   api.post(`${routes.base}/import`, body);
 
 /** Upload a file, or name an earlier check whose file is read again (`checkJobId`). */
 export async function startExcelCheck(
   routes: ExcelRoutes,
-  input: { file?: File; checkJobId?: string; mode?: ExcelImportMode } & NewModelExcelFields,
+  input: { file?: File; mappingFile?: File; checkJobId?: string; mode?: ExcelImportMode } & NewModelExcelFields,
 ): Promise<ExcelJobStarted> {
   const form = new FormData();
   // Fields before the file: a streaming reader of the body sees them first
@@ -169,6 +193,7 @@ export async function startExcelCheck(
   if (input.sourceMap) form.append('sourceMap', JSON.stringify(input.sourceMap));
   if (input.defaultSource) form.append('defaultSource', JSON.stringify(input.defaultSource));
   if (input.file) form.append('file', input.file);
+  if (input.mappingFile) form.append('mappingFile', input.mappingFile);
   const endpoint = `${routes.base}/check`;
   const response = await uploadWithSession(api, endpoint, form, () => undefined);
   if (!response.ok) throw await errorFromResponse(response);

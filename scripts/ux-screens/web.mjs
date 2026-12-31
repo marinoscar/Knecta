@@ -4092,6 +4092,56 @@ const EXCEL_ONTOLOGY_SHOTS = [
   }),
 ];
 
+// #1511: the same window over a YAML or JSON file, with its data links.
+const xlFileJob = (kind, jobId, report, status = 'completed') => ({
+  jobId, kind, file: null, report: status === 'completed' ? report : null,
+  progress: xlProgress(`document_${kind}`, status, (kind === 'check' ? ['read_file', 'check_document', 'check_links', 'compare'] : ['read_file', 'check_document', 'save', 'update_graph'])
+    .map((k, i) => (status === 'completed' || i === 0 ? xlStep(k, 'done') : xlStep(k, i === 1 ? 'running' : 'waiting', i === 1 ? { done: 2, total: 4 } : {})))),
+});
+const fileChange = (concept, change) => ({ kind: 'concept', key: concept, change, fields: change === 'changed' ? ['Description'] : [], changedSince: false, concept, title: concept, row: null, sheet: 'Concepts' });
+const FILE_NOT_FITTING = [
+  { concept: 'Certification', column: 'Data field', value: 'certifications.expiry', reason: 'unknown_field' },
+  { concept: 'Audit finding', column: 'Data table', value: 'audit_findings', reason: 'unknown_table' },
+];
+const FILE_ALL_LINKS = [
+  ['Certification', 'Data table', 'certifications'], ['Certification', 'Data field', 'certifications.expiry'], ['Audit finding', 'Data table', 'audit_findings'],
+  ['Audit finding', 'Data field', 'audit_findings.severity'], ['Site visit', 'Data table', 'site_visits'], ['Site visit', 'Data relationship', 'site_visits_supplier'],
+].map(([concept, column, value]) => ({ concept, column, value, reason: 'no_model' }));
+const fileReport = (dataLinks) => ({
+  kind: 'ontology', mode: 'merge', valid: true, outdated: null, losingData: [],
+  file: { name: 'supplier-concepts.yaml', exportedAt: ago(60 * 26), version: 4, sameSubject: true, rows: 4 },
+  counts: { concept: xlCounts(3, 1, 0, 0) },
+  changes: [fileChange('Certification', 'added'), fileChange('Audit finding', 'added'), fileChange('Site visit', 'added'), fileChange('Supplier', 'changed')],
+  changesTotal: 4, problems: [], problemsTotal: 0, dataLinks,
+});
+const FILE_NO_MODEL = fileReport({
+  state: 'no_model', file: { name: 'Procurement', version: 13 }, here: null, concepts: 3, links: 6, fit: 0,
+  notFitting: FILE_ALL_LINKS,
+});
+const FILE_OTHER = fileReport({
+  state: 'other', file: { name: 'Procurement test', version: 4 }, here: { name: 'Procurement', version: 13 }, concepts: 3, links: 6, fit: 4, notFitting: FILE_NOT_FITTING,
+});
+const fileShot = (name, ontology, job, extra, rest = BUSINESS_FIRST.respond) =>
+  xlOntologyShot(name, `/ontologies/${ontology}?document=${job.jobId}`, {
+    name: `ontology-file-${name}`,
+    respond: (method, path, body) => (method === 'GET' && new RegExp(`/document/jobs/${job.jobId}$`).test(path) ? job : rest(method, path, body)), ...extra,
+  });
+const ONTOLOGY_FILE_SHOTS = [
+  {
+    name: 'ontology-file-pick', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 2500, respond: BUSINESS_FIRST.respond, dialog: true,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Import business model');
+      await p.getByRole('button', { name: 'YAML or JSON' }).click();
+      await p.waitForTimeout(500);
+    },
+  },
+  fileShot('checking', 'o-supply', xlFileJob('check', 'f-r', null, 'running'), { dialog: true }),
+  fileShot('no-model', 'o-new', xlFileJob('check', 'f-n', FILE_NO_MODEL), { dialog: true }),
+  // These two name the model of the ontology: it is a connected one here
+  fileShot('other-model', 'o-supply', xlFileJob('check', 'f-o', FILE_OTHER), { dialog: true }, CONNECT_DATA.respond('connected')),
+  fileShot('imported', 'o-supply', xlFileJob('import', 'f-i', { ...FILE_OTHER, modelVersion: 5 }), {}, CONNECT_DATA.respond('connected')),
+];
+
 // #1293: the preview of a filled workbook on an ontology with no concept
 // (mock 04 of docs/ux/mocks/ontology-start-and-domains/).
 const WD_ONTOLOGY = { id: 'o-ws', name: 'Workplace safety', description: null, semanticModelId: null, semanticModel: null, status: 'ready', nodeCount: 0, relationshipCount: 0, errorMessage: null, dataAgentEnabled: true, createdByUserId: me.id, createdAt: ago(5), updatedAt: ago(5), sourceModelVersion: null, build: null, deletion: null };
@@ -5507,6 +5557,7 @@ const SHOTS = [
   },
   ...EXCEL_SHOTS,
   ...EXCEL_ONTOLOGY_SHOTS,
+  ...ONTOLOGY_FILE_SHOTS,
   // ACC.9 (#1383): owner and access in the lists, the Share dialog, and a model without its connection.
   ...accessShots({ ago, page, adminPermissions: ADMIN_PERMISSIONS, smField, smExt, smRow, smCounts, concept, link, answerCard: answerCardChatDetail }),
 ];

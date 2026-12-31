@@ -63,6 +63,18 @@ Before you use **Replace**, make sure the file is complete: a row you deleted or
 
 **After the import** there is one new version in the change history, from which you can restore. In a semantic model, new items wait for review, and a changed join or formula must be checked again.
 
+## A YAML or JSON file of an ontology
+
+The same window takes the ontology as an Ossie file: choose **Import business model**, then **YAML or JSON**. Choose the file, and **Add a data links file** if you have one (10 MB together), then **Merge** or **Replace** and **Check the file**. Nothing is saved until you confirm, and the check goes on if you close the window. To get such a file, use **Export** and one of **Ontology (YAML or JSON)** or **Data links (YAML or JSON)**.
+
+**Data links** say which table and column hold a concept's data. They fit only the semantic model they were written for:
+
+| The file | What happens |
+|---|---|
+| Names the ontology's semantic model | Links that fit are imported; the others are listed |
+| Names another one, or none that Knecta knows | You choose **Leave them out** or **Use the ones that fit** |
+| Is imported into an ontology without a semantic model | No link is imported. Choose a semantic model, then connect the data: the model your file named is marked |
+
 ## What is not in the file
 
 What has no column stays as it is in Knecta, for example unique keys, sample values, metrics that belong to one dataset, rules, calculated concepts and relationships between three or more concepts. The generation context, review status and verified queries are not in the file either. One exception: editing an **Expression** or **Formula** removes its versions in other SQL dialects, and the preview warns you.

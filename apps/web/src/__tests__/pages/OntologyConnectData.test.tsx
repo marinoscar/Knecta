@@ -260,11 +260,11 @@ describe('Connect data', () => {
     const header = connect.closest('header') as HTMLElement;
     await user.click(within(header).getByRole('button', { name: 'Export' }));
     const items = within(await screen.findByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent);
-    expect(items).toEqual(['Excel workbookEdit it in Excel, then import it again', 'Export to RDF']);
+    expect(items).toEqual(['Excel workbookEdit it in Excel, then import it again', 'Ontology (YAML)', 'Ontology (JSON)', 'Data links (YAML)', 'Data links (JSON)', 'Export to RDF']);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
-    // Import asks which file first; YAML or JSON is today's dialog
+    // Import asks which file first; YAML or JSON is the same window
     await user.click(within(header).getByRole('button', { name: 'More' }));
     const more = await screen.findByRole('menu');
     expect(within(more).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Import business model', 'Rebuild', 'Delete']);
@@ -272,7 +272,9 @@ describe('Connect data', () => {
     const first = await screen.findByRole('dialog');
     expect(within(first).getByRole('button', { name: 'Excel workbook' })).toHaveAttribute('aria-pressed', 'true');
     await user.click(within(first).getByRole('button', { name: 'YAML or JSON' }));
-    expect(await screen.findByRole('dialog', { name: 'Import business model' })).toBeInTheDocument();
+    const second = await screen.findByRole('dialog', { name: 'Import into Supplier management' });
+    await waitFor(() => expect(within(second).getByRole('button', { name: 'YAML or JSON' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(second).toHaveTextContent('Drop your file here');
   });
 
   it.each([true, false])('leads from the notice about concepts without a mapping to the matches: may read semantic models %s', async (may) => {
