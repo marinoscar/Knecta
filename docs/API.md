@@ -5074,6 +5074,20 @@ One `.knecta.zip` with the ontology, its data links and its semantic model; the 
 
 `progress.kind` is `package_export`; steps `read_content`, `read_model` (skipped `not_needed` without a model), `write_package`, `store_file`. Job codes: `package_too_large`, `package_model_no_access` (access lost while it ran), `subject_deleting`, `interrupted`, `internal`. In [`GET /jobs/mine`](#work-in-progress) the type is `package_export` and `href` is `/ontologies/:id?package=:jobId`. A job and its file are deleted 24 hours after it ended.
 
+**Import (OSL.11).** A package becomes a new semantic model and a new ontology. All routes need `ontologies:write`, `semantic_models:write` and `connections:read`; only the person who uploaded a package sees it (404 `PACKAGE_NOT_FOUND`). Each `POST` answers 202 with the package view; poll `GET` while `status` is `running`.
+
+| Method | Path | Answer and errors |
+|---|---|---|
+| POST | `/ontologies/packages` | multipart `file` (`.zip`, 20 MB). Starts the read job. 400 `PACKAGE_UNREADABLE`; 409 `PACKAGE_LIMIT` (5 stored, `details.max`); 413; 429 `RATE_LIMITED` over 10 per user per minute |
+| GET | `/ontologies/packages/:packageId` | The view |
+| POST | `.../:packageId/check` | `{ ontologyName, modelName?, sourceMap? }` (`modelName` required with a semantic model; `sourceMap` as for a new model from a file, keyed by `sourceNames[].name`). 404 for a connection without `use`; 409 `PACKAGE_JOB_RUNNING`, `PACKAGE_NOT_READ`, `PACKAGE_FILE_GONE`, `PACKAGE_IMPORT_STARTED`, `SEMANTIC_MODEL_NAME_TAKEN`, `ONTOLOGY_NAME_TAKEN` |
+| POST | `.../:packageId/import` | After a passed check. 409 `PACKAGE_NOT_CHECKED`, `PACKAGE_JOB_RUNNING`, `PACKAGE_FILE_GONE`; 429 `TOKEN_BUDGET_EXCEEDED` |
+| POST | `.../:packageId/continue` | A stopped import goes on. 409 `PACKAGE_NOT_STOPPED`, `PACKAGE_JOB_RUNNING`, `PACKAGE_FILE_GONE`; 429 `TOKEN_BUDGET_EXCEEDED` |
+| POST | `.../:packageId/cancel` | Read and check stop at once; an import stops after the running step. 409 `PACKAGE_NOT_RUNNING` |
+| DELETE | `.../:packageId` | 204; forgets the file, keeps what was made. 409 `PACKAGE_JOB_RUNNING` |
+
+The view: `{ packageId, fileName, hasFile, phase: read|check|import, status: running|completed|failed|cancelled|stopped, errorCode, progress, manifest, sourceNames, problems, links, choices, check, linksLeftOut, semanticModelId, ontologyId, canContinue, createdAt, updatedAt }`. In [`GET /jobs/mine`](#work-in-progress) the type is `ontology_package` and `href` is `/ontologies/import/:packageId`. The codes of a job are in [`ONTOLOGY.md`](specs/ONTOLOGY.md#package-import-osl11-1514).
+
 #### A concept as a form (BF.3)
 
 Three routes read and write a concept the way a person describes it, without the Ossie shape: `POST /ontologies/:id/business/concepts/compose`, and `GET` and `PUT /ontologies/:id/business/concepts/:name/compose`. One request is one write and one version of the [change history](#business-layer-change-history).

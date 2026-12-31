@@ -27,6 +27,11 @@ import { OntologyExcelImportService } from './business/excel/ontology-excel-impo
 import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
 import { OntologyPackageController } from './package/ontology-package.controller';
 import { OntologyPackageService } from './package/ontology-package.service';
+import { OntologyPackageImportController } from './package/ontology-package-import.controller';
+import { OntologyPackageImportService } from './package/ontology-package-import.service';
+import { OntologyPackageImportTask } from './package/ontology-package-import.task';
+import { PackageProcess } from './package/package-process';
+import { SemanticModelsModule } from '../semantic-models/semantic-models.module';
 import { BusinessOntologyService } from './business/business-ontology.service';
 import { BusinessItemsReader } from './business/business-items';
 import { BusinessOntologyReadService } from './business/business-ontology-read.service';
@@ -54,10 +59,11 @@ import { BusinessHistoryService } from './business/history/business-history.serv
 // DomainSuggestionService (SMQ.20) is not exported either: only the business
 // controller reaches it, and it makes the one model call of this module
 // (LlmModule imports PrismaModule and SettingsModule only, so there is no import cycle).
+// SemanticModelsModule gives the package import (OSL.11) its new models from a file; it does not import this module.
 // MappingSuggestionService (BF.9) likewise: only the business controller reaches it. It calls no model.
 @Module({
-  imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule, ExcelJobsModule, SemanticModelSourcesModule],
-  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController, OntologyDataLinkController, ModelOntologiesController, OntologyPackageController],
+  imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule, ExcelJobsModule, SemanticModelSourcesModule, SemanticModelsModule],
+  controllers: [OntologyPackageImportController, OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController, OntologyDataLinkController, ModelOntologiesController, OntologyPackageController],
   providers: [
     OntologiesService,
     NeoOntologyService,
@@ -86,6 +92,9 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     OntologyExcelImportService,
     OntologyDocumentImportService,
     OntologyPackageService,
+    OntologyPackageImportService,
+    OntologyPackageImportTask,
+    PackageProcess,
     OntologyBuildService,
     DeletionPreviewService,
     OntologyDeletionStore,

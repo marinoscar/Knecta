@@ -38,6 +38,14 @@ const NO_ITEM: Readonly<Record<string, string>> = {
   'DELETE /data-imports/runs/:runId': 'a run of an own import',
   'POST /data-imports/runs/:runId/cancel': 'a run of an own import',
   'POST /data-imports/runs/:runId/stream': 'a run of an own import',
+  // OSL.11 (#1514): a package makes new items; only its uploader reaches it, and `use` on each chosen connection is asked in the service
+  'POST /ontologies/packages': 'a new package of the caller',
+  'GET /ontologies/packages/:packageId': 'an own package',
+  'POST /ontologies/packages/:packageId/check': 'an own package; use on each chosen connection, else 404',
+  'POST /ontologies/packages/:packageId/import': 'an own checked package; the job asks use on its connections again',
+  'POST /ontologies/packages/:packageId/continue': 'an own stopped import; the job asks use on its connections again',
+  'POST /ontologies/packages/:packageId/cancel': 'an own package',
+  'DELETE /ontologies/packages/:packageId': 'an own package',
   'GET /semantic-models/excel/template': 'a blank workbook',
   // A draft and a job of a model that does not exist yet have no grants: only the person who made them reaches them
   'DELETE /semantic-models/drafts/:id': 'an own draft',
