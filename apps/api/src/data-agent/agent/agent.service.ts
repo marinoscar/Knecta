@@ -1,3 +1,4 @@
+import { isModelUnavailableMessage } from '../../llm/anthropic-chat';
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ANSWER_INTERRUPTED, AnswerEndedError, CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
 import { type AnswerEndStatus, AnswerStoppedError, refuseWhenStopped, throwIfStopped, untilStopped } from '../answer-end';
@@ -1226,7 +1227,9 @@ export class DataAgentAgentService {
         const message =
           result.error === 'business_layer_unavailable'
             ? 'The research could not start: the business model of this ontology could not be read. No data was queried.'
-            : 'The research could not start: no usable research plan was written, even after a retry. No data was queried.';
+            : isModelUnavailableMessage(result.error)
+              ? `The research could not start. ${result.error!.replace('Research scope failed: ', '')} No data was queried.`
+              : 'The research could not start: no usable research plan was written, even after a retry. No data was queried.';
         this.logger.warn(`Research run failed at scope for message ${messageId}: ${result.error ?? 'unknown'}`);
         await this.dataAgentService.updateAssistantMessage(
           messageId,

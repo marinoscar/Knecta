@@ -128,8 +128,9 @@ describe('LlmService per-phase models', () => {
   });
 
   describe('Anthropic', () => {
-    it('keeps thinking off for structured-output phases and applies it elsewhere', async () => {
+    it('keeps thinking off for structured-output phases of a model without structured outputs and applies it elsewhere', async () => {
       const { models, info } = await service.getPhaseModels('anthropic', {
+        model: 'claude-sonnet-4-5',
         reasoningLevel: 'adaptive',
         phases: {
           planner: { reasoningLevel: 'adaptive' },
@@ -143,7 +144,16 @@ describe('LlmService per-phase models', () => {
       expect((models.explainer as ChatAnthropic).thinking).toEqual({ type: 'enabled', budget_tokens: 4096 });
       expect(info.explainer.reasoningEffort).toBe('4096');
       // The provider-level (Navigator) model keeps the provider setting
-      expect((models.default as ChatAnthropic).thinking).toEqual({ type: 'adaptive' });
+      expect((models.default as ChatAnthropic).thinking).toEqual({ type: 'enabled', budget_tokens: 4096 });
+    });
+
+    it('takes the configured level for structured-output phases of a model with structured outputs', async () => {
+      const { models, info } = await service.getPhaseModels('anthropic', { reasoningLevel: 'adaptive' });
+      for (const phase of ['planner', 'sql', 'research_scope'] as const) {
+        expect((models[phase] as ChatAnthropic).thinking).toEqual({ type: 'adaptive' });
+        expect(info[phase].reasoningEffort).toBe('adaptive');
+      }
+      expect((models.router as ChatAnthropic).thinking?.type ?? 'disabled').toBe('disabled');
     });
   });
 

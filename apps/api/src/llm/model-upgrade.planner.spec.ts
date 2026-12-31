@@ -26,7 +26,7 @@ describe('planProviderModel (#1387)', () => {
   it.each<[ProviderType, Record<string, unknown>, string, string]>([
     ['openai', { model: 'gpt-5.2' }, 'gpt-5.2', 'OpenAI gpt-5.2'],
     ['openai', {}, 'gpt-4o', 'OpenAI gpt-4o'],
-    ['anthropic', {}, 'claude-sonnet-4-5-20250929', 'Anthropic claude-sonnet-4-5-20250929'],
+    ['anthropic', {}, 'claude-sonnet-5-6', 'Anthropic claude-sonnet-5-6'],
     ['azure_openai', { ...AZURE, deployment: 'prod', model: 'gpt-5.5' }, 'prod', 'Azure OpenAI prod'],
     ['snowflake_cortex', { model: '' }, 'claude-3-7-sonnet', 'Snowflake Cortex claude-3-7-sonnet'],
     ['databricks', { endpoint: 'llama', model: 'ignored' }, 'llama', 'Databricks llama'],
@@ -65,8 +65,8 @@ describe('planProviderModel (#1387)', () => {
     expect(planProviderModel('openai', { model: 'gpt-5.2' }, { openai: agent })!.steps).toEqual({});
   });
 
-  it('writes no effort for the structured steps of Anthropic, which send none', () => {
-    const { steps } = planProviderModel('anthropic', { model: 'claude-x' }, { anthropic: { reasoningLevel: '2048' } })!;
+  it('writes no effort for the structured steps of a Claude model without structured outputs, which send none', () => {
+    const { steps } = planProviderModel('anthropic', { model: 'claude-sonnet-4-5' }, { anthropic: { reasoningLevel: '2048' } })!;
     expect(steps).toEqual({ research_investigate: { reasoningLevel: '2048' } });
   });
 

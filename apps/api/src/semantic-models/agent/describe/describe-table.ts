@@ -9,6 +9,7 @@
  * code and listed for review, never dropped. Field names the model invents
  * are discarded and counted.
  */
+import { replyRefused } from '../../../llm/output-limit';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { isRefusedKey } from '../../../llm/provider-failure';
 import { extractJson, extractTokenUsage } from '../utils';
@@ -75,6 +76,7 @@ function textOf(content: unknown): string {
 
 /** The answer a raw message carries: a tool call's arguments, else JSON in its text. */
 export function candidateFromRaw(raw: any): unknown {
+  if (replyRefused(raw)) return null;
   const call = raw?.tool_calls?.[0];
   if (call && call.args && typeof call.args === 'object') return call.args;
   return extractJson(textOf(raw?.content));

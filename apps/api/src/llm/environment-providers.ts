@@ -20,7 +20,7 @@ export function environmentProviders(config: Pick<ConfigService, 'get'>): LLMPro
     providers.push({
       name: 'anthropic',
       enabled: true,
-      model: config.get<string>('llm.anthropic.model') || 'claude-sonnet-4-5-20250929',
+      model: config.get<string>('llm.anthropic.model') || 'claude-sonnet-5-6',
       isDefault: defaultProvider === 'anthropic',
     });
   }

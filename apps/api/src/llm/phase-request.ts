@@ -4,6 +4,7 @@
  * model (`model-upgrade.planner.ts`, #1387) uses the same rules, so there is
  * one copy of them.
  */
+import { getAnthropicCapability, resolveAnthropicRequest, takesLowEffortForQuickSteps } from './anthropic-capabilities';
 import type { DataAgentModelPhase, ModelStepConfig } from '../common/types/agent-phases';
 import type { LlmModelConfig, PhaseModelConfig, PhaseModelInfo } from './llm.service';
 import { getOpenAiCapability, lowestEffort, resolveOpenAiRequest } from './model-capabilities';
@@ -156,6 +157,9 @@ export function resolvePhaseRequest(
       ? Math.min(1, Math.round(((configured ?? 0) + temperatureBoost) * 100) / 100)
       : configured;
   const openAiLike = providerType === 'openai' || providerType === 'azure_openai';
+  const claude = providerType === 'anthropic' ? getAnthropicCapability(modelName) : null;
+  // A Claude model whose thinking cannot be switched off thinks little on quick steps
+  const quickClaudeEffort = claude && takesLowEffortForQuickSteps(claude) ? 'low' : undefined;
 
   let reasoningLevel: string | undefined;
   let effortIsDefault = false;
@@ -179,18 +183,18 @@ export function resolvePhaseRequest(
         }
         break;
       case 'lowest':
-        reasoningLevel = openAiLike ? lowestEffort(getOpenAiCapability(modelName)) : undefined;
+        reasoningLevel = openAiLike ? lowestEffort(getOpenAiCapability(modelName)) : quickClaudeEffort;
         effortIsDefault = true;
         break;
       case 'low':
-        reasoningLevel = openAiLike ? 'low' : undefined;
+        reasoningLevel = openAiLike ? 'low' : quickClaudeEffort;
         effortIsDefault = true;
         break;
     }
   }
 
-  // Anthropic: forced tool calls (structured output) conflict with thinking.
-  if (providerType === 'anthropic' && phase !== 'default' && rules.structuredOutputPhases.has(phase)) {
+  // Claude models without structured outputs answer through a forced tool call, which refuses thinking
+  if (claude && !claude.structuredOutputs && phase !== 'default' && rules.structuredOutputPhases.has(phase)) {
     reasoningLevel = undefined;
   }
 
@@ -213,14 +217,9 @@ function describeRequest(providerType: string, modelName: string, config: LlmMod
     return { model: modelName, reasoningEffort: req.effort ?? null, temperature: req.temperature };
   }
   if (providerType === 'anthropic') {
-    const level = config.reasoningLevel;
-    const budget = parseInt(level ?? '', 10);
-    const thinking = level === 'adaptive' || (!isNaN(budget) && budget >= 1024);
-    return {
-      model: modelName,
-      reasoningEffort: thinking ? (level as string) : null,
-      temperature: thinking ? undefined : (config.temperature ?? 0),
-    };
+    const { thinking, effort, temperature } = resolveAnthropicRequest(modelName, config.reasoningLevel, config.temperature);
+    const sent = thinking?.type === 'enabled' ? String(thinking.budget_tokens) : thinking?.type === 'adaptive' ? 'adaptive' : null;
+    return { model: modelName, reasoningEffort: effort ?? sent, temperature };
   }
   // Snowflake Cortex, Databricks: no effort control is sent.
   return { model: modelName, reasoningEffort: null, temperature: config.temperature ?? 0 };

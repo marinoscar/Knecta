@@ -2,7 +2,6 @@ import { Injectable, BadRequestException, HttpException, Optional } from '@nestj
 import { ConfigService } from '@nestjs/config';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { ChatOpenAI } from '@langchain/openai';
-import { ChatAnthropic } from '@langchain/anthropic';
 import { AiUsageCallbackHandler } from '../ai-usage/ai-usage-callback';
 import { AiUsageRecorder } from '../ai-usage/ai-usage-recorder';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
@@ -21,7 +20,8 @@ import {
   type ToolCallingMode,
 } from './openai-chat-factory';
 import { AZURE_V1_ADVICE, azureV1Fields, isAzureV1Unanswered } from './azure-v1';
-import { anthropicLimitFields, outputTokenLimit } from './output-limit';
+import { createAnthropicChatModel } from './anthropic-chat';
+import { outputTokenLimit } from './output-limit';
 import { credentialsOf, rememberCredentials } from './credential-redaction';
 import type { ProviderTestModels } from './provider-test';
 import { environmentProviders } from './environment-providers';
@@ -715,43 +715,17 @@ export class LlmService {
           runtimeConfig?.model ||
           defaultModel ||
           DEFAULT_MODELS.anthropic;
-        const temperature = runtimeConfig?.temperature ?? 0;
-
-        let thinkingEnabled = false;
-        if (runtimeConfig?.reasoningLevel) {
-          if (runtimeConfig.reasoningLevel === 'adaptive') {
-            thinkingEnabled = true;
-          } else {
-            const budget = parseInt(runtimeConfig.reasoningLevel, 10);
-            if (!isNaN(budget) && budget >= 1024) thinkingEnabled = true;
-          }
-        }
-
-        const opts: any = {
-          anthropicApiKey: apiKey,
-          modelName: model,
+        return this.recordingUsage('anthropic', model, createAnthropicChatModel({
+          apiKey,
+          model,
           maxRetries,
-          clientOptions: { baseURL: ANTHROPIC_BASE_URL, authToken: null, ...(timeout ? { timeout } : {}) },
-        };
-        // Only set temperature if thinking is NOT enabled
-        if (!thinkingEnabled) opts.temperature = temperature;
-        if (thinkingEnabled) {
-          if (runtimeConfig?.reasoningLevel === 'adaptive') {
-            opts.thinking = { type: 'adaptive', ...summarizedThinking(client) };
-          } else {
-            opts.thinking = {
-              type: 'enabled',
-              budget_tokens: parseInt(
-                runtimeConfig?.reasoningLevel ?? '',
-                10,
-              ),
-              ...summarizedThinking(client),
-            };
-          }
-        }
-        const limit = anthropicLimitFields(limitOf(model), opts.thinking, timeout);
-        Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
-        return this.recordingUsage('anthropic', model, new ChatAnthropic(opts));
+          clientOptions: { baseURL: ANTHROPIC_BASE_URL, authToken: null },
+          reasoningLevel: runtimeConfig?.reasoningLevel,
+          temperature: runtimeConfig?.temperature,
+          limit: limitOf(model),
+          timeoutMs: timeout,
+          reasoningSummary: client?.reasoningSummary === true,
+        }));
       }
 
       case 'azure_openai': {
@@ -970,40 +944,18 @@ export class LlmService {
         const model =
           config?.model ||
           this.configService.get<string>('llm.anthropic.model') ||
-          'claude-sonnet-4-5-20250929';
-        const temperature = config?.temperature ?? 0;
-
-        let thinkingEnabled = false;
-        if (config?.reasoningLevel) {
-          if (config.reasoningLevel === 'adaptive') {
-            thinkingEnabled = true;
-          } else {
-            const budget = parseInt(config.reasoningLevel, 10);
-            if (!isNaN(budget) && budget >= 1024) thinkingEnabled = true;
-          }
-        }
-
-        const opts: any = {
-          anthropicApiKey: apiKey,
-          modelName: model,
+          DEFAULT_MODELS.anthropic;
+        return this.recordingUsage('anthropic', model, createAnthropicChatModel({
+          apiKey,
+          model,
           maxRetries,
-          clientOptions: { authToken: null, ...(timeout ? { timeout } : {}) },
-        };
-        if (!thinkingEnabled) opts.temperature = temperature;
-        if (thinkingEnabled) {
-          if (config?.reasoningLevel === 'adaptive') {
-            opts.thinking = { type: 'adaptive', ...summarizedThinking(client) };
-          } else {
-            opts.thinking = {
-              type: 'enabled',
-              budget_tokens: parseInt(config?.reasoningLevel ?? '', 10),
-              ...summarizedThinking(client),
-            };
-          }
-        }
-        const limit = anthropicLimitFields(limitOf(model), opts.thinking, timeout);
-        Object.assign(opts, limit, { clientOptions: { ...opts.clientOptions, ...limit.clientOptions } });
-        return this.recordingUsage('anthropic', model, new ChatAnthropic(opts));
+          clientOptions: { authToken: null },
+          reasoningLevel: config?.reasoningLevel,
+          temperature: config?.temperature,
+          limit: limitOf(model),
+          timeoutMs: timeout,
+          reasoningSummary: client?.reasoningSummary === true,
+        }));
       }
 
       case 'azure': {
@@ -1033,17 +985,6 @@ export class LlmService {
         );
     }
   }
-}
-
-/**
- * `thinking.display: "summarized"` when reasoning summaries are asked for
- * (DA5.1). Anthropic's thinking documentation: thinking blocks hold no text
- * unless `display` is `"summarized"`; the summary costs nothing extra.
- * Structured-output phases keep thinking off (forced tool calls), so they
- * never get one.
- */
-function summarizedThinking(client?: ChatClientOptions): { display?: 'summarized' } {
-  return client?.reasoningSummary ? { display: 'summarized' } : {};
 }
 
 /** An output-token limit as the `maxTokens` field of the OpenAI clients (DA6.1); nothing without a limit. */

@@ -749,7 +749,7 @@ describe('LlmProviderService', () => {
 
       const providers = await service.getEnabledProviders();
 
-      expect(providers[0].model).toBe('claude-sonnet-4-5-20250929');
+      expect(providers[0].model).toBe('claude-sonnet-5-6');
     });
 
     it('serves subsequent calls from the provider list cache', async () => {

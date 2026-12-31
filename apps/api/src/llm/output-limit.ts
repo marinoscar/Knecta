@@ -92,6 +92,17 @@ export function outputLimitReached(message: unknown): boolean {
   );
 }
 
+/**
+ * Whether a structured reply must not be used although the call succeeded: a
+ * Claude model refused it, or could not keep to the schema (#1569).
+ */
+export function replyRefused(message: unknown): boolean {
+  const m = message as { response_metadata?: any; additional_kwargs?: any } | null | undefined;
+  return [m?.response_metadata, m?.additional_kwargs].some(
+    (meta) => meta?.stop_reason === 'refusal' || meta?.stop_reason === 'schema_enforcement_failed',
+  );
+}
+
 /** The OpenAI client throws, without the reply, when a parsed structured reply was cut at the limit. */
 export function isOutputLimitError(error: unknown): boolean {
   return error instanceof Error && /length limit was reached/.test(error.message);

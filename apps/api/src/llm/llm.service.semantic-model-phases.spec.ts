@@ -65,14 +65,15 @@ describe('LlmService semantic model phases', () => {
     expect(config.temperature).toBe(0.9);
   });
 
-  it('keeps thinking off for the structured relationships call on Anthropic', async () => {
+  it('keeps thinking off for the structured relationships call on a model without structured outputs', async () => {
     const { models, info } = await service.getSemanticModelPhaseModels('anthropic', {
+      model: 'claude-sonnet-4-5',
       reasoningLevel: 'adaptive',
       phases: { relationships: { reasoningLevel: '4096' } },
     });
     expect((models.relationships as ChatAnthropic).thinking?.type ?? 'disabled').toBe('disabled');
     expect(info.relationships.reasoningEffort).toBeNull();
-    expect((models.describe as ChatAnthropic).thinking).toEqual({ type: 'adaptive' });
+    expect((models.describe as ChatAnthropic).thinking).toEqual({ type: 'enabled', budget_tokens: 4096 });
   });
 
   describe('suggest phase (SMS.2)', () => {
@@ -102,8 +103,8 @@ describe('LlmService semantic model phases', () => {
       expect(params(model).temperature).toBeUndefined();
     });
 
-    it('keeps thinking off for the structured suggest call on Anthropic, so the temperature is sent', async () => {
-      const { info } = await service.resolveSemanticModelPhaseConfig('anthropic', { reasoningLevel: 'adaptive' }, 'suggest', {
+    it('keeps thinking off for the structured suggest call on a model without structured outputs, so the temperature is sent', async () => {
+      const { info } = await service.resolveSemanticModelPhaseConfig('anthropic', { model: 'claude-sonnet-4-5', reasoningLevel: 'adaptive' }, 'suggest', {
         temperatureBoost: 0.4,
       });
       expect(info.reasoningEffort).toBeNull();
