@@ -1,3 +1,4 @@
+import { webSearchRefused } from '../tools';
 /**
  * DA4.14 (#347): the research report node, with the real DataAgentTracer and
  * a stub streaming model. Slots are placed by code, a typed unsupported
@@ -408,6 +409,23 @@ describe('research report node (DA4.14)', () => {
     expect(outside).toContain('Segment shares shifted');
     expect(main).not.toContain('Segment shares shifted');
     expect(report.findings[0].statement).not.toContain('Segment shares');
+  });
+
+  it('a refused web search gives no outside context and no second call', async () => {
+    const bound = {
+      invoke: jest.fn(async () => {
+        throw Object.assign(new Error('web search is blocked'), { status: 403 });
+      }),
+    };
+    const llm = { stream: jest.fn(async () => streamOf(GOOD)), invoke: jest.fn(), bindTools: jest.fn(() => bound) };
+    const tool = { type: 'web_search' };
+    const { report, caveats } = await createResearchReportNode({ llm, emit, tracer, webSearchTool: tool })(input());
+
+    expect(webSearchRefused(tool)).toBe(true);
+    expect(llm.invoke).not.toHaveBeenCalled();
+    expect(report.outsideContext).toBeNull();
+    expect(report.answer).not.toContain('## Outside context');
+    expect(caveats).not.toContain('Outside context could not be fetched.');
   });
 
   it('nothing confirmed or inconclusive: a cannotAnswer written in code, no model call', async () => {

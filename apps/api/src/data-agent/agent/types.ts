@@ -733,7 +733,12 @@ export interface AnswerModelRecord {
   provider: string;
 }
 
+/** Why an answer that wanted web search had none. */
+export type WebSearchCode = 'web_search_unsupported' | 'web_search_refused';
+
 export interface DataAgentMessageMetadata {
+  /** Set only when web search was on for the chat and the answer had none. */
+  webSearch?: { code: WebSearchCode };
   toolCalls: TrackedToolCall[];
   tokensUsed: { prompt: number; completion: number; total: number };
   datasetsUsed: string[];

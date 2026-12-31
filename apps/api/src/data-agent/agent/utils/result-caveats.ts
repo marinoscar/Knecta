@@ -1,4 +1,4 @@
-import { AnswerCheckMetadata, CannotAnswerArtifact, ConversationUse, JoinPlanArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { AnswerCheckMetadata, CannotAnswerArtifact, ConversationUse, JoinPlanArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, WebSearchCode, VerificationReport, VerificationStatus } from '../types';
 import type { MetricConformanceOutcome, DatasetsOnlyOutcome, SourceChangesOutcome } from '../evidence/types';
 import { combineCaveats } from '../combine/combine-caveats';
 import { requirementCaveats } from './question-requirements';
@@ -233,6 +233,26 @@ export function sourceChangesCaveats(outcome: SourceChangesOutcome | null | unde
   const more = outcome.matched.length - MAX_CHANGED_NAMES;
   const names = `${outcome.matched.slice(0, MAX_CHANGED_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   return [`The Ontology Doctor reports a breaking problem on data this question needs, so it was not used: ${names} (${outcome.findingCodes.join(', ')}).`];
+}
+
+const WEB_SEARCH_CAVEATS: Record<WebSearchCode, string> = {
+  web_search_unsupported: 'Web search is on, but the provider of this model has no web search, so the web was not searched for this answer.',
+  web_search_refused: 'Web search is on, but the provider of this model refused it, so the web was not searched for this answer.',
+};
+
+/**
+ * Why an answer that wanted web search had none, or null: web search was not
+ * wanted, or nothing stood in its way (the model may still choose not to search).
+ */
+export function webSearchNotUsed(wanted: boolean, tool: object | null, refused: boolean): WebSearchCode | null {
+  if (!wanted) return null;
+  if (!tool) return 'web_search_unsupported';
+  return refused ? 'web_search_refused' : null;
+}
+
+/** The caveat of `webSearchNotUsed`. */
+export function webSearchCaveats(code: WebSearchCode | null): string[] {
+  return code ? [WEB_SEARCH_CAVEATS[code]] : [];
 }
 
 /** The caveat of an answer that did not use all of the conversation (#1107). */

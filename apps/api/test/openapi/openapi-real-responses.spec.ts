@@ -2107,6 +2107,8 @@ describe('Real responses match the API reference', () => {
       const shown = answers.slice(0, -1).flatMap(({ data }) => data.models ?? data.providers?.flatMap((p: any) => p.models) ?? [data]);
       expect(shown.map((m: any) => m.sharedWith)).toEqual(Array(7).fill('administrators'));
       expect(answers.at(-1)!.data.models[0]).not.toHaveProperty('sharedWith');
+      expect(answers.at(-1)!.data.models[0]).toMatchObject({ webSearch: expect.any(Boolean) });
+      expect(answers.at(-1)!.data).toMatchObject({ defaultWebSearch: expect.any(Boolean) });
       await matches('delete', `${models}/{modelId}`, 204, { params });
 
       const works = async (reply: object) => ({ invoke: async () => ({ content: 'hello' }), withStructuredOutput: () => ({ invoke: async () => ({ raw: {}, parsed: { ok: true } }) }), bindTools: () => ({ invoke: async () => reply }) });

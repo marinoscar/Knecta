@@ -6,7 +6,7 @@ import { ProviderNotAvailableException } from './provider-ref';
 /** Whether a question finds something to answer with (#1394), with the real `LlmService` and what each answer depends on given. */
 describe('AvailableModelsService', () => {
   const PERSON = { id: 'user-1', roles: ['contributor'] };
-  const MODEL = { id: 'm', name: 'Fast', description: null, provider: { id: 'p', name: 'Main' }, isDefault: false };
+  const MODEL = { id: 'm', name: 'Fast', description: null, provider: { id: 'p', name: 'Main' }, isDefault: false, webSearch: true };
 
   interface World {
     models?: object[];
@@ -23,7 +23,8 @@ describe('AvailableModelsService', () => {
     };
     const decide = jest.fn().mockResolvedValue(choice);
     const llm = new LlmService({ get: (key: string) => environment[key] } as any, providers as any);
-    return { providers, decide, of: () => new AvailableModelsService({ usableModels: async () => models } as any, { decide } as any, llm).of(PERSON) };
+    const service = () => new AvailableModelsService({ usableModels: async () => models } as any, { decide } as any, llm);
+    return { providers, decide, of: () => service().of(PERSON), withWebSearch: () => service().withWebSearch(PERSON) };
   };
   const available = async (world: World) => (await make(world).of()).available;
   const OPENAI = { 'llm.openai.apiKey': 'k' };
@@ -57,5 +58,17 @@ describe('AvailableModelsService', () => {
     expect((await world.of()).available).toBe(false);
     world.providers.getDecryptedConfig.mockRejectedValue(new Error('no connection'));
     await expect(world.of()).rejects.toThrow('no connection');
+  });
+
+  it.each([
+    ['the model the question runs on, from its provider', { models: [MODEL], choice: { model: { id: 'm' }, ref: null } }, true],
+    ['a model that cannot', { models: [{ ...MODEL, webSearch: false }], choice: { model: { id: 'm' }, ref: null } }, false],
+    ['the environment, with OpenAI', { environment: OPENAI }, true],
+    ['the environment, with Azure', { environment: { 'llm.defaultProvider': 'azure', 'llm.azure.apiKey': 'k', 'llm.azure.endpoint': 'https://x', 'llm.azure.deployment': 'd' } }, true],
+    ['a stored Azure provider without a registered model', { stored: { azure_openai: { apiKey: 'k', endpoint: 'https://x', deployment: 'd' } }, defaultType: 'azure_openai' }, true],
+    ['a stored Databricks provider', { stored: { databricks: { host: 'h', token: 't', endpoint: 'e' } }, defaultType: 'databricks' }, false],
+    ['nothing that answers', {}, false],
+  ] as [string, World, boolean][])('defaultWebSearch: %s', async (_name, world, expected) => {
+    expect((await make(world).withWebSearch()).defaultWebSearch).toBe(expected);
   });
 });

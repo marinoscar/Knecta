@@ -100,6 +100,12 @@ export interface OpenAiChatModelInput {
   toolCalling?: ToolCallingMode;
   /** Azure OpenAI: the fields that differ on the Responses API (its address has no deployment in it). */
   responsesFields?: Record<string, any>;
+  /**
+   * Azure OpenAI: the fields that differ on a call that goes to the Responses
+   * API because a built-in tool is bound (web search, `azureBuiltInToolFields`).
+   * Such a call keeps no state on the server.
+   */
+  builtInToolFields?: Record<string, any>;
 }
 
 export type ToolCallingMode = 'reasoning' | 'no_reasoning';
@@ -144,6 +150,23 @@ export function azureResponsesFields(
 }
 
 /**
+ * The `builtInToolFields` of an Azure OpenAI client. Built-in tools are served
+ * by the v1 API only (Microsoft Learn, "Web search with the Responses API"):
+ * `<endpoint>/openai/v1/responses`, with no dated `api-version`, and the
+ * deployment in the body as `model`.
+ */
+export function azureBuiltInToolFields(
+  fields: Record<string, any>,
+  azure: { endpoint: string; deployment: string },
+): Record<string, any> {
+  const { defaultQuery: _apiVersion, ...configuration } = fields.configuration ?? {};
+  return {
+    modelName: azure.deployment,
+    configuration: { ...configuration, baseURL: `${azure.endpoint.replace(/\/+$/, '')}/openai/v1` },
+  };
+}
+
+/**
  * Build a ChatOpenAI for OpenAI or Azure OpenAI that always carries an
  * explicit effort for reasoning models and never carries a temperature the
  * model rejects (see model-capabilities.ts).
@@ -176,6 +199,11 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
     fields.responses = new ExplicitReasoningResponses(fields);
   } else if (fields.maxTokens !== undefined && takesMaxCompletionTokens(fields)) {
     fields.completions = new MaxCompletionTokensCompletions(fields);
+  }
+
+  // `ChatOpenAI` sends a call with a built-in tool to `responses`, whatever its other calls use
+  if (input.builtInToolFields && !responsesForTools) {
+    fields.responses = new ExplicitReasoningResponses({ ...fields, ...input.builtInToolFields, zdrEnabled: true });
   }
 
   return { model: new ChatOpenAI(fields), settings };

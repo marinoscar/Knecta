@@ -145,11 +145,12 @@ export class LlmModelsController {
   @ApiOperation({
     summary: 'List the models you may use',
     description: 'Models that are on, of providers that are on, in order: the default one, those shared with you, a group of yours or everyone, and for an administrator all of them. ' +
-      '`available` says whether a question of yours would be answered: it can be true with no model in the list, when a provider without a registered model answers.',
+      '`available` says whether a question of yours would be answered: it can be true with no model in the list, when a provider without a registered model answers. ' +
+      '`webSearch` says whether a model can search the web, `defaultWebSearch` whether what answers a question without a model from the list can.',
   })
   @ApiBareData(AvailableLlmModelsSchema, { description: 'The models' })
   async available(@CurrentUser() user: RequestUser | AuthenticatedUser) {
-    return { data: await this.availableModels.of('permissions' in user ? user : toRequestUser(user)) };
+    return { data: await this.availableModels.withWebSearch('permissions' in user ? user : toRequestUser(user)) };
   }
 
   @Put('default-model')

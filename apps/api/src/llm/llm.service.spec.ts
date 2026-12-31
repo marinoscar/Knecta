@@ -126,6 +126,8 @@ describe('LlmService', () => {
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
           temperature: 0,
+          // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
+          responses: expect.anything(),
         });
       });
     });
@@ -225,6 +227,8 @@ describe('LlmService', () => {
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
           temperature: 0,
+          // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
+          responses: expect.anything(),
         });
       });
     });

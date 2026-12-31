@@ -14,6 +14,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { bindWebSearch, offersWebSearch } from '../tools';
 import { traceErrorText } from '../../../llm/credential-redaction';
 
 /** A report for checks that could not be evaluated. It does not trigger a revision. */
@@ -213,7 +214,7 @@ export function createVerifierNode(
   metricConformanceEnabled: boolean = false,
 ) {
   // Bind web search (server-side) once at node creation time.
-  const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
+  const invoker = bindWebSearch(llm, webSearchTool);
 
   /** The LLM-written Python check over the full results (written to files in the sandbox). */
   const runLlmVerification = async (
@@ -228,7 +229,7 @@ export function createVerifierNode(
     for (const r of state.stepResults ?? []) if (r.partOf !== undefined) delete resultData[r.stepId];
     const resultFiles: Record<number, string> = {};
     for (const id of Object.keys(resultData)) resultFiles[Number(id)] = `step_${id}.json`;
-    const prompt = buildVerifierPrompt(plan, stepResults, webSearchTool !== null, {
+    const prompt = buildVerifierPrompt(plan, stepResults, offersWebSearch(webSearchTool), {
       acceptanceChecks,
       resultFiles,
       codeCheckSummary: codeChecks.filter((c) => c.outcome !== 'not_applicable').map((c) => c.message),

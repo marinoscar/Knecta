@@ -527,23 +527,23 @@ describeAccessPg('The model of a question, on PostgreSQL (#1393)', () => {
 
     it('only the environment, with a key: yes, with no word of it', async () => {
       await prisma.llmProvider.deleteMany();
-      expect(await answering()).toEqual({ models: [], available: true });
+      expect(await answering()).toEqual({ models: [], available: true, defaultWebSearch: true });
       expect((await send(await newChat())).status).toBe(201);
     });
 
     it('a provider that waits for its upgrade: yes; one whose configuration cannot be read: no, though the environment has a key', async () => {
       await prisma.llmProvider.deleteMany();
       const { id } = await former({ apiKey: 'sk-x', model: 'x' });
-      expect(await answering()).toEqual({ models: [], available: true });
+      expect(await answering()).toEqual({ models: [], available: true, defaultWebSearch: true });
       await prisma.llmProvider.delete({ where: { id } });
       await former(null);
-      expect(await answering()).toEqual({ models: [], available: false });
+      expect(await answering()).toEqual({ models: [], available: false, defaultWebSearch: false });
     });
 
     it('is not stopped by a default that is gone, and reports nothing', async () => {
       await setDefault('other');
       await prisma.llmProvider.deleteMany();
-      expect(await answering()).toEqual({ models: [], available: true });
+      expect(await answering()).toEqual({ models: [], available: true, defaultWebSearch: true });
       expect((await prisma.userSettings.findUniqueOrThrow({ where: { userId: ana.id } })).defaultModelName).toBe('The other model');
     });
   });
