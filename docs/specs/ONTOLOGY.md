@@ -990,7 +990,7 @@ A query dataset (#674) has no `knecta:source`. It has `knecta:sourceKind "query"
 **Library:** n3 (Node.js RDF serializer)
 
 **Frontend Integration:**
-- "Export to RDF" on the ontology detail page, in the header's "Export" menu, after "Excel workbook"
+- "RDF" in the window that **Export** opens in the header of the ontology detail page ([Package](#package-osl10-1513))
 - Visible when ontology status is `ready`
 - Downloads `.ttl` file with ontology name
 
@@ -1823,6 +1823,12 @@ interface PackageManifest {
 **The job.** `POST /api/ontologies/:id/package/export` starts a job of format `package` on the row and service of the Excel jobs (`ontologies:read` and `semantic_models:read`; level `use` on the ontology and on its model). Steps: `read_content` 20, `read_model` 40 (counts tables; skipped `not_needed` without a model), `write_package` 30, `store_file` 10. The ontology, mapping and model are read in one repeatable-read transaction, so they belong together. It can be stopped at any step; a job whose process stopped is `interrupted`. The file is kept 24 hours. A package over 20 MB, or 60 MB unpacked, ends the job with `package_too_large`, as an import would refuse it.
 
 **Access.** A person who may not use the model is 403 `PACKAGE_MODEL_NO_ACCESS`, without its name, at the start and again at each download. Only the person who started a job sees it (404). 409 `ONTOLOGY_DELETING`. At most 10 per person per minute, over all servers. Audit `ontology.package_exported`: ids, versions, `concepts`, `tables`, `bytes`. No MCP tool, OAuth code or Data Agent code reaches it.
+
+**Web** (`components/ontologies/package/`). **Export** in the ontology's header opens the window "Export <name>" with four choices: **Complete package** (the default), **Excel workbook**, **Separate files** (the ontology, the data links and the semantic model, each as YAML or JSON) and **RDF** (only with a data graph). "In the package" states the ontology's version and concepts, the data links, the semantic model with its version, tables and connections, and what is not included. For a model the person may not use, or a role without `semantic_models:read`, the package is off with the reason and Excel workbook is selected. **Prepare package** closes the window (the button is busy for a job that ends within about a second) and the Excel export card, with the package's words, shows the steps and **Stop** on the page, then **Download** with "In the package" and "Not included". The page finds the job again after a reload, and a "work in progress" link (`?package=<jobId>`) opens it, also a card that was closed. There it is named "Preparing a package".
+
+![The Export window](../ux/screenshots/web-package-export-desktop-dark.png)
+
+![The package is ready](../ux/screenshots/web-package-ready-desktop-dark.png)
 
 ### Domain suggestions (SMQ.20)
 

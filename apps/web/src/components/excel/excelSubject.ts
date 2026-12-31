@@ -3,6 +3,8 @@
  * business ontology differ only in this: the routes, the words and where the
  * history of a version is.
  */
+import type { ReactNode } from 'react';
+import type { ExcelJob } from '../../services/excelWorkbooks';
 import { modelExcelRoutes, newModelExcelRoutes, ontologyExcelRoutes, ontologyFileRoutes, type ExcelRoutes } from '../../services/excelWorkbooks';
 import { businessHistoryPaths, modelHistoryPaths } from '../history/historyPaths';
 import { fileProblem } from '../ontologies/fileRules';
@@ -65,6 +67,21 @@ export const DOCUMENT_WORDS: FileWords = {
   quick: true,
 };
 
+/** What the card of an export says, for a file that is no Excel workbook (#1513, a package). */
+export interface ExportWords {
+  /** The card's accessible name. */
+  label: string;
+  preparing: string;
+  stopBody: string;
+  /** After "You can leave this page or close the browser." */
+  waits: string;
+  ready: string;
+  stopped: string;
+  failed: string;
+  /** Rows under a finished export, and no sentence about editing it. */
+  details: (job: ExcelJob) => ReactNode;
+}
+
 export interface ExcelSubject {
   routes: ExcelRoutes;
   /** "model", "ontology": the word in the sentences. */
@@ -77,6 +94,8 @@ export interface ExcelSubject {
   versionPath?: (version: number) => string;
   /** The kind of file; an Excel workbook when absent. */
   words?: FileWords;
+  /** Of an export that makes something else than a workbook. */
+  exportWords?: ExportWords;
   stepWords?: Record<string, ExcelStepWords>;
   /** Sentences of codes that differ from the semantic model's. */
   codeWords?: Record<string, string>;

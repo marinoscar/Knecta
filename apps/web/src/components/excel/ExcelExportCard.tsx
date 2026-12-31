@@ -25,6 +25,8 @@ const LABEL = 'Excel export';
 
 export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownload }: ExcelExportCardProps) {
   const confirm = useConfirm();
+  const words = subject.exportWords;
+  const label = words?.label ?? LABEL;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { progress } = job;
@@ -44,7 +46,7 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
   const stop = async () => {
     const ok = await confirm({
       title: 'Stop the export?',
-      body: 'No workbook is made. You can export again at any time.',
+      body: words?.stopBody ?? 'No workbook is made. You can export again at any time.',
       confirmLabel: 'Stop',
       cancelLabel: 'Keep going',
       destructive: true,
@@ -55,10 +57,10 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
   if (isExcelLive(job)) {
     return (
       <StepProgressCard
-        label={LABEL}
+        label={label}
         notice={jobs.failing ? <ConnectionNotice>This does not stop the export. {CATCHES_UP}</ConnectionNotice> : undefined}
         lastUpdateAt={jobs.lastSuccessAt}
-        title="Preparing your Excel workbook"
+        title={words?.preparing ?? 'Preparing your Excel workbook'}
         status={stepOf(progress)}
         statusDetail={currentStepTitle(progress, subject.stepWords)}
         statusExtra={` · ${elapsedText(progress)}`}
@@ -73,7 +75,7 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
               {' '}
               or close the browser
             </Box>
-            . The workbook waits here for you for 24 hours.
+            . {words?.waits ?? 'The workbook'} waits here for you for 24 hours.
           </>
         }
         actions={
@@ -91,8 +93,8 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
     const { name, size, version, availableUntil } = job.file;
     return (
       <DoneCard
-        label={LABEL}
-        title="Your workbook is ready"
+        label={label}
+        title={words?.ready ?? 'Your workbook is ready'}
         line={[name, formatSize(size), version === null ? null : `version ${version}`].filter(Boolean).join(' · ')}
         second={
           <>
@@ -100,9 +102,11 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
           </>
         }
         footer={
-          <>
-            Edit the white cells and look at the Check column. Then come back and choose <strong>Import</strong>. You see every change before anything is saved.
-          </>
+          words ? undefined : (
+            <>
+              Edit the white cells and look at the Check column. Then come back and choose <strong>Import</strong>. You see every change before anything is saved.
+            </>
+          )
         }
         actions={
           <>
@@ -115,6 +119,7 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
           </>
         }
       >
+        {words?.details(job)}
         <ErrorBanner error={error} />
       </DoneCard>
     );
@@ -123,9 +128,9 @@ export function ExcelExportCard({ subject, job, jobs, onClose, onRetry, onDownlo
   const stopped = progress.status === 'cancelled';
   return (
     <StepProgressCard
-      label={LABEL}
-      title={stopped ? 'The export was stopped' : 'The workbook could not be made'}
-      status={stopped ? 'No workbook was made.' : jobFailureText(progress, subject.codeWords)}
+      label={label}
+      title={stopped ? 'The export was stopped' : (words?.failed ?? 'The workbook could not be made')}
+      status={stopped ? (words?.stopped ?? 'No workbook was made.') : jobFailureText(progress, subject.codeWords)}
       tone={stopped ? 'warning' : 'error'}
       percentLabel="Progress of the export"
       steps={progressSteps(progress, subject.stepWords)}

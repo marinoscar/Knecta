@@ -1760,7 +1760,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 - After an import that left links out, the card of the finished import says so once, with **Choose a semantic model** or **Connect data**.
 - **Connect data** marks the semantic model the last imported file named: "Named in your file" (kept in the browser, per person and ontology).
 
-**Export** of an ontology offers **Ontology (YAML)**, **Ontology (JSON)**, **Data links (YAML)** and **Data links (JSON)** after **Excel workbook**.
+**Export** of an ontology opens a window, not a menu (`components/ontologies/package/ExportOntologyDialog.tsx`, #1513): radio cards **Complete package**, **Excel workbook**, **Separate files** (YAML and JSON buttons for the ontology, the data links and the semantic model) and **RDF**, with the footer button naming what happens. A choice the person may not use is off and says why. It is full screen below `sm`. The package is followed by the export card with its own words.
 
 **All views.**
 
@@ -3316,7 +3316,13 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `excel-imported` | `/semantic-models/m-1?excel=x-3` (import done) | desktop, phone | light, dark |
 | `excel-ontology-empty` | `/ontologies/o-new` (an ontology without concepts) | desktop, phone | light, dark |
 | `excel-ontology-first-import` | `/ontologies/o-ws` (the first import of an empty ontology) | desktop, phone | dark |
-| `excel-ontology-export-menu` | `/ontologies/o-supply` (the Export menu with Excel) | desktop, phone | light, dark |
+| `excel-ontology-export-menu` | `/ontologies/o-supply` (the Export window) | desktop, phone | light, dark |
+| `package-export` | `/ontologies/o-supply` (the Export window, complete package) | desktop, phone | light, dark |
+| `package-export-hidden-model` | `/ontologies/o-supply` (a semantic model the person cannot use) | desktop, phone | light, dark |
+| `package-export-files` | `/ontologies/o-supply` (separate files) | desktop, phone | light, dark |
+| `package-running` | `/ontologies/o-supply?package=p-1` (preparing the package) | desktop, phone | light, dark |
+| `package-ready` | `/ontologies/o-supply?package=p-1` (package ready to download) | desktop, phone | light, dark |
+| `package-failed` | `/ontologies/o-supply?package=p-1` (the package could not be made) | desktop, phone | light, dark |
 | `excel-ontology-import-pick` | `/ontologies/o-new` (choosing the workbook to import) | desktop, phone | light, dark |
 | `excel-ontology-import-checking` | `/ontologies/o-supply?excel=o-k` (checking the workbook) | desktop, phone | light, dark |
 | `excel-ontology-import-preview` | `/ontologies/o-supply?excel=o-k` (the changes found) | desktop, phone | light, dark |
