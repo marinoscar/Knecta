@@ -11,6 +11,7 @@ import { LlmModelDialog } from './LlmModelDialog';
 import { LlmProviderCard, type LlmProviderCardActions } from './LlmProviderCard';
 import { LlmProviderDialog } from './LlmProviderDialog';
 import { llmErrorText, type LlmErrorSubject } from './llmErrors';
+import { OpenAiApiSetting } from './OpenAiApiSetting';
 
 export interface LlmProviderSettingsProps {
   /** "Add provider" of the page header was pressed. */
@@ -120,6 +121,8 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
   };
 
   const loadingFirst = isLoading && providers.length === 0;
+  // With no saved provider the environment may name OpenAI; after a failed load nothing is known.
+  const mayUseOpenAi = providers.length === 0 ? !isLoading && !error : providers.some((p) => p.type === 'openai');
   return (
     <>
       <ErrorBanner error={error} onRetry={refresh} />
@@ -139,6 +142,8 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
           ))}
         </Stack>
       )}
+
+      {mayUseOpenAi && <OpenAiApiSetting />}
 
       {(adding || editing) && (
         <LlmProviderDialog

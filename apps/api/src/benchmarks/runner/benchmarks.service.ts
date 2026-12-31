@@ -68,7 +68,7 @@ import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
 import { OwnOntologySuiteService, type OntologySuiteStart } from '../own-ontology/own-ontology-suite.service';
 import type { TrialSuiteTarget } from '../trials/trial-executor.service';
 import { armTrialTimeoutSeconds, snapshotResearchMaxDuration } from './trial-timeout';
-import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
+import { resolveDataAgentSettings, resolveLlmSettings } from '../../common/schemas/settings.schema';
 
 export const LIVE_BENCHMARK_STATUSES = ['queued', 'running'] as const;
 export const TERMINAL_BENCHMARK_STATUSES = ['completed', 'cancelled', 'failed'] as const;
@@ -282,6 +282,8 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       dataAgent: settings.dataAgent ?? null,
       agentConfigs: { dataAgent: (settings.agentConfigs as any)?.dataAgent ?? {} },
       benchmarks: { prices: bs.prices ?? [], healthMaxErrorRate: bs.healthMaxErrorRate, ...(modelPrices.length > 0 ? { modelPrices } : {}) },
+      // #1562: the API OpenAI was called through; each trial reads the setting of its time
+      llm: resolveLlmSettings(settings.llm),
       // #1395: the registered models of the arms as they are now; no credential and no address
       ...(Object.keys(models).length > 0 ? { models } : {}),
     };

@@ -152,7 +152,7 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     await create();
     const { windows } = (buildAgentGraph as jest.Mock).mock.calls[0][6];
     for (const [phase, limit] of [['describe', 4_096], ['metrics', 4_096], ['verifier', 16_000]] as const) {
-      expect(modelsPassed()[phase].invocationParams({}).max_completion_tokens).toBe(limit);
+      expect(modelsPassed()[phase].invocationParams({}).max_output_tokens).toBe(limit);
       expect(windows[phase].outputTokens).toBe(limit);
     }
   });

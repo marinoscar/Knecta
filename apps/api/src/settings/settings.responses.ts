@@ -364,6 +364,11 @@ export const SystemSettingsSchema = component(
       }),
       contributorsCreateConnections: z.boolean().describe('On: Contributors create connections and test new settings, not only administrators.'),
     }),
+    llm: z.object({
+      openaiResponsesApi: z.object({
+        enabled: z.boolean().describe('On: every chat call to OpenAI uses the Responses API. Off: only what needs it does, such as web search; the rest goes through Chat Completions. The other providers do not read it.'),
+      }),
+    }),
     updatedAt: dateTime(),
     updatedBy: z.object({
       id: z.string(),

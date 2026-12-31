@@ -1,8 +1,5 @@
-import {
-  ChatOpenAI,
-  ChatOpenAICompletions,
-  ChatOpenAIResponses,
-} from '@langchain/openai';
+import { ChatOpenAI, ChatOpenAICompletions } from '@langchain/openai';
+import { CheckedResponses } from './openai-responses-client';
 import { resolveOpenAiRequest, OpenAiRequestSettings } from './model-capabilities';
 
 /**
@@ -40,28 +37,9 @@ export class ExplicitReasoningCompletions extends MaxCompletionTokensCompletions
   }
 }
 
-export class ExplicitReasoningResponses extends ChatOpenAIResponses {
+export class ExplicitReasoningResponses extends CheckedResponses {
   protected override _getReasoningParams(options?: any): any {
     return explicitReasoning(this, options);
-  }
-
-  /**
-   * The library drops the last event of a streamed reply that was cut
-   * (`response.incomplete`), and with it the reason and the token usage. It
-   * is passed on as the completed event it knows; the text format is left
-   * out, so the library does not parse the cut JSON (DA6.1, #845).
-   */
-  override async completionWithRetry(request: any, requestOptions?: any): Promise<any> {
-    const result: any = await super.completionWithRetry(request, requestOptions);
-    return request?.stream ? withIncompleteAsCompleted(result) : result;
-  }
-}
-
-async function* withIncompleteAsCompleted(events: AsyncIterable<any>): AsyncGenerator<any> {
-  for await (const event of events) {
-    yield event?.type === 'response.incomplete'
-      ? { ...event, type: 'response.completed', response: { ...event.response, text: undefined } }
-      : event;
   }
 }
 
@@ -98,6 +76,13 @@ export interface OpenAiChatModelInput {
    * says, since leaving it out means the model's own default effort.
    */
   toolCalling?: ToolCallingMode;
+  /**
+   * #1562: send every call through the Responses API (system setting
+   * `llm.openaiResponsesApi.enabled`). Passed for the provider type `openai`
+   * only. `no_reasoning` and the models without that API stay on Chat
+   * Completions. Absent or false: the library's own choice, as above.
+   */
+  responsesApi?: boolean;
   /** Azure OpenAI: the fields that differ on the Responses API (its address has no deployment in it). */
   responsesFields?: Record<string, any>;
   /**
@@ -109,6 +94,12 @@ export interface OpenAiChatModelInput {
 }
 
 export type ToolCallingMode = 'reasoning' | 'no_reasoning';
+
+/**
+ * The search models OpenAI serves on Chat Completions only, dated names
+ * included: `gpt-4o-search-preview`, `gpt-4o-mini-search-preview`, `gpt-5-search-api`.
+ */
+const CHAT_COMPLETIONS_ONLY = /^(gpt-4o(-mini)?-search-preview|gpt-5-search-api)(-\d|$)/;
 
 /**
  * Function tools on the Responses API. Nothing is stored there (`zdrEnabled`
@@ -181,6 +172,8 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
   const withoutReasoning = input.toolCalling === 'no_reasoning' && resolved.effort !== undefined;
   const settings: OpenAiRequestSettings = withoutReasoning ? { effort: 'none' } : resolved;
   const responsesForTools = input.toolCalling === 'reasoning' && settings.effort !== undefined;
+  const everyCall =
+    input.responsesApi === true && input.toolCalling !== 'no_reasoning' && !CHAT_COMPLETIONS_ONLY.test((input.fields.modelName ?? '').trim().toLowerCase());
 
   const fields: Record<string, any> = {
     ...input.fields,
@@ -193,18 +186,22 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
       ? { reasoning: { effort: settings.effort, ...(input.reasoningSummary && !withoutReasoning ? { summary: 'auto' } : {}) } }
       : {}),
     ...(responsesForTools ? { ...TOOL_RESPONSES_FIELDS, ...(input.responsesFields ?? {}) } : {}),
+    ...(everyCall ? { useResponsesApi: true } : {}),
   };
 
   if (settings.effort) {
     fields.completions = new ExplicitReasoningCompletions(fields);
-    fields.responses = new ExplicitReasoningResponses(fields);
   } else if (fields.maxTokens !== undefined && takesMaxCompletionTokens(fields)) {
     fields.completions = new MaxCompletionTokensCompletions(fields);
   }
 
+  // Without `strict`, the Responses API rewrites a tool's schema to a strict one
+  // where it can; Chat Completions reads it as false. A caller's own `strict` wins
+  const responsesOnly = everyCall ? { ...fields, supportsStrictToolCalling: false } : fields;
+  fields.responses = settings.effort ? new ExplicitReasoningResponses(responsesOnly) : new CheckedResponses(responsesOnly);
   // `ChatOpenAI` sends a call with a built-in tool to `responses`, whatever its other calls use
   if (input.builtInToolFields && !responsesForTools) {
-    fields.responses = new ExplicitReasoningResponses({ ...fields, ...input.builtInToolFields, zdrEnabled: true });
+    fields.responses = new ExplicitReasoningResponses({ ...responsesOnly, ...input.builtInToolFields });
   }
 
   return { model: new ChatOpenAI(fields), settings };

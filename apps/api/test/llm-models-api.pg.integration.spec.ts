@@ -17,6 +17,7 @@ import { ModelAccessService } from '../src/llm/model-access.service';
 import { LlmProviderService } from '../src/llm/llm-provider.service';
 import { LlmService } from '../src/llm/llm.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { json, responseObject } from './helpers/openai-wire';
 import { startModelServer, structuredReply } from './helpers/model-server.stub';
 import { createFreshDatabase, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/auth-pg.helper';
 
@@ -109,15 +110,27 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
       duringTest = null;
       await work?.();
       const model = body.model ?? /deployments\/([^/]+)/.exec(String(url))?.[1];
-      const message = body.response_format
-        ? { content: '{"ok":true}' }
-        : body.tools
-          ? refuseTools.has(model)
-            ? { content: 'no tools here' }
-            : { tool_calls: [{ id: 't', type: 'function', function: { name: 'echo', arguments: '{"text":"hello"}' } }] }
-          : { content: 'hello' };
-      const reply = { id: 'c', object: 'chat.completion', created: 1, model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: null, ...message } }] };
-      return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
+      // Provider type `openai` calls the Responses API (#1562); Azure, here, Chat Completions
+      const responses = String(url).endsWith('/responses');
+      const structured = responses ? body.text?.format?.type === 'json_schema' : body.response_format;
+      const text = structured ? '{"ok":true}' : body.tools && !refuseTools.has(model) ? null : body.tools ? 'no tools here' : 'hello';
+      const call = { name: 'echo', arguments: '{"text":"hello"}' };
+      const reply = responses
+        ? responseObject('', {
+            model,
+            output:
+              text === null
+                ? [{ type: 'function_call', id: 'fc', call_id: 't', status: 'completed', ...call }]
+                : [{ type: 'message', id: 'msg', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }],
+          })
+        : {
+            id: 'c',
+            object: 'chat.completion',
+            created: 1,
+            model,
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: text, ...(text === null ? { tool_calls: [{ id: 't', type: 'function', function: call }] } : {}) } }],
+          };
+      return json(reply);
     });
     await createFreshDatabase(DATABASE);
     migrateDatabase(DATABASE);

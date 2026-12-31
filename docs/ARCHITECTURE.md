@@ -865,7 +865,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 }
 ```
 
-Optional blocks: `agentConfigs`, `notifications`, `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`. Keys and defaults are in [SETTINGS](specs/SETTINGS.md).
+Optional blocks: `agentConfigs`, `notifications`, `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `llm`. Keys and defaults are in [SETTINGS](specs/SETTINGS.md).
 
 ### Access control tables
 

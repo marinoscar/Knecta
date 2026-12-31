@@ -1086,7 +1086,7 @@ Every Data Agent model call has a maximum number of output tokens, `dataAgent.ll
 
 - **Recorded.** `outputLimitReached` (`apps/api/src/llm/output-limit.ts`) reads the reason the provider gives for the end of the reply. `DataAgentTracer` sets `outputLimit: true` on the collected trace of a cut reply. The mark is not on the stored trace row.
 - **A cut structured reply is asked for once more** (DA6.2, #846), whatever `LLM_MAX_RETRIES` is, with `llm_retry` reason `output_limit`: part of a structured reply is never used. Cut again, the call fails with "The model's reply was cut at the output limit while ...", and the step does what it does for any failed call, without asking again (the Router escalates to the Planner). A cut text is used, with the caveat below.
-- **Known gap.** A reply from OpenAI's Responses API that is not streamed, has a JSON schema and is cut fails inside the client while it reads the text, before the reason for the end can be seen. It is not marked, and is retried like any other failed request (`error`). The Data Agent streams its structured calls, so this needs `dataAgent.activity.enabled` off or a model that cannot stream.
+- **Cut replies of the Responses API** (#1562). A cut reply is marked whether it is streamed or not, also a structured one, and ends like any other cut reply. A failed or broken-off one is an error ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#the-api-openai-is-called-through-1562)).
 - **Shown.** When the shown text of an answer (Explainer or Deep research report, a rewrite and outside context included) was cut, the message has the caveat "The answer was cut at the output limit." (`outputLimitCaveats`, `utils/result-caveats.ts`). A text replaced by the result rows does not.
 
 ### Interrupted answers (#819)

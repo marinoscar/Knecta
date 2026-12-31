@@ -237,6 +237,71 @@ function completion(res, body, { content = null, toolCalls }) {
   res.end('data: [DONE]\n\n');
 }
 
+// The Responses API, which provider type `openai` calls (#1562). A request is
+// turned into what `answerChat` reads, and its answer into a Responses reply or
+// event stream, so the answers above are the only ones.
+
+function chatRequest(body) {
+  const messages = [];
+  for (const item of body.input) {
+    if (item.type === 'function_call') {
+      const call = { id: item.call_id, type: 'function', function: { name: item.name, arguments: item.arguments } };
+      const last = messages.at(-1);
+      if (last?.tool_calls) last.tool_calls.push(call);
+      else messages.push({ role: 'assistant', content: null, tool_calls: [call] });
+    } else if (item.type === 'function_call_output') {
+      messages.push({ role: 'tool', tool_call_id: item.call_id, content: item.output });
+    } else if (item.type === undefined || item.type === 'message') {
+      messages.push({ role: item.role, content: item.content });
+    }
+  }
+  const format = body.text?.format;
+  return {
+    model: body.model,
+    messages,
+    tools: body.tools?.filter((t) => t.type === 'function').map((t) => ({ type: 'function', function: { name: t.name, parameters: t.parameters } })),
+    tool_choice: body.tool_choice?.type === 'function' ? { type: 'function', function: { name: body.tool_choice.name } } : body.tool_choice,
+    response_format: format?.type === 'json_schema' ? { type: 'json_schema', json_schema: { name: format.name, schema: format.schema } } : undefined,
+  };
+}
+
+function response(res, body, { content = null, toolCalls }) {
+  const id = `resp_${randomUUID()}`;
+  const output = toolCalls
+    ? toolCalls.map((c, index) => ({ type: 'function_call', id: `fc_${index}`, call_id: `call_${index}`, name: c.name, arguments: JSON.stringify(c.args), status: 'completed' }))
+    : [{ type: 'message', id: `msg_${randomUUID()}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: content ?? '', annotations: [] }] }];
+  const reply = {
+    id,
+    object: 'response',
+    created_at: Math.floor(Date.now() / 1000),
+    model: body.model,
+    status: 'completed',
+    error: null,
+    incomplete_details: null,
+    output,
+    usage: {
+      input_tokens: USAGE.prompt_tokens,
+      output_tokens: USAGE.completion_tokens,
+      total_tokens: USAGE.total_tokens,
+      input_tokens_details: { cached_tokens: 0 },
+      output_tokens_details: { reasoning_tokens: 0 },
+    },
+  };
+  if (!body.stream) return sendJson(res, reply);
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+  const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  send({ type: 'response.created', response: { ...reply, status: 'in_progress', output: [], usage: null } });
+  output.forEach((item, output_index) => {
+    const call = item.type === 'function_call';
+    send({ type: 'response.output_item.added', output_index, item: { ...item, status: 'in_progress', ...(call ? { arguments: '' } : { content: [] }) } });
+    if (call) send({ type: 'response.function_call_arguments.delta', output_index, item_id: item.id, delta: item.arguments });
+    else send({ type: 'response.output_text.delta', output_index, item_id: item.id, content_index: 0, delta: item.content[0].text });
+    send({ type: 'response.output_item.done', output_index, item });
+  });
+  send({ type: 'response.completed', response: reply });
+  res.end();
+}
+
 function embedding(text, base64) {
   const seed = createHash('sha256').update(String(text)).digest();
   const vector = Array.from({ length: 1536 }, (_, i) => (seed[i % 32] - 128) / 128 + (i % 7) / 100);
@@ -406,11 +471,13 @@ export async function startStubs({ modelPort, s3Port, proxyPort, postgres, resea
           usage: { prompt_tokens: input.length, total_tokens: input.length },
         });
       }
-      if (url.pathname.endsWith('/chat/completions')) {
-        const answer = answerChat(body, research, unexpected);
+      // Chat Completions stays for OpenAI-compatible providers and the #848 fallback
+      const responses = url.pathname.endsWith('/responses');
+      if (responses || url.pathname.endsWith('/chat/completions')) {
+        const answer = answerChat(responses ? chatRequest(body) : body, research, unexpected);
         await gate.pass(answer.gate);
         if (res.destroyed) return undefined;
-        return completion(res, body, answer);
+        return (responses ? response : completion)(res, body, answer);
       }
       unexpected.push(`${req.method} ${url.pathname}`);
       return sendJson(res, { error: { message: 'not stubbed' } }, 404);

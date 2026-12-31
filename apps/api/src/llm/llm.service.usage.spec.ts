@@ -16,6 +16,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PhaseTracker } from '../semantic-models/agent/report/phase-tracker';
 import { LlmProviderService } from './llm-provider.service';
 import { LlmService } from './llm.service';
+import { extractTextContent } from '../data-agent/agent/utils/content-extractor';
 
 /**
  * One usage row per chat model call (#989). The installed clients run as they
@@ -62,7 +63,8 @@ let usageReported = true;
 function reply(url: string, body: any): Response {
   if (url.endsWith('/messages')) return anthropicReply(body);
   if (url.includes('/responses')) {
-    const message = { type: 'message', id: 'msg', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: ANSWER, annotations: [] }] };
+    const text = { type: 'message', id: 'msg', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: ANSWER, annotations: [] }] };
+    const message = body.tools ? { type: 'function_call', id: 'fc', call_id: 'call', name: 'extract', arguments: ANSWER, status: 'completed' } : text;
     const response = { id: 'resp', object: 'response', model: body.model, status: 'completed', output: [message], ...(usageReported ? { usage: RESPONSES_USAGE } : {}) };
     if (!body.stream) return json(response);
     return events([
@@ -257,7 +259,7 @@ describe('the usage of the models LlmService builds (#989)', () => {
     create.mockRejectedValue(new Error('no database'));
     const model = service().getChatModelFromConfig('openai', CONFIGS.openai);
     const answer = await startAiUsage(context, () => model.invoke(PROMPT));
-    expect(answer.content).toBe(ANSWER);
+    expect(extractTextContent(answer.content)).toBe(ANSWER);
     expect(create).toHaveBeenCalledTimes(1);
   });
 

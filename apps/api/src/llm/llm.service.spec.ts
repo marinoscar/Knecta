@@ -4,6 +4,7 @@ import { BadRequestException } from '@nestjs/common';
 import { LlmService } from './llm.service';
 import { LlmProviderService } from './llm-provider.service';
 import { ChatOpenAI } from '@langchain/openai';
+import { CheckedResponses } from './openai-responses-client';
 import { ChatAnthropic } from '@langchain/anthropic';
 
 jest.mock('@langchain/openai');
@@ -65,6 +66,8 @@ describe('LlmService', () => {
           maxRetries: 3,
           temperature: 0,
           zdrEnabled: true,
+          useResponsesApi: true,
+          responses: expect.any(CheckedResponses),
         });
       });
     });
@@ -103,6 +106,8 @@ describe('LlmService', () => {
           maxRetries: 3,
           temperature: 0,
           zdrEnabled: true,
+          useResponsesApi: true,
+          responses: expect.any(CheckedResponses),
         });
       });
 
@@ -130,7 +135,7 @@ describe('LlmService', () => {
           temperature: 0,
           zdrEnabled: true,
           // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
-          responses: expect.anything(),
+          responses: expect.any(CheckedResponses),
         });
       });
     });
@@ -151,6 +156,8 @@ describe('LlmService', () => {
           maxRetries: 3,
           temperature: 0.5,
           zdrEnabled: true,
+          useResponsesApi: true,
+          responses: expect.any(CheckedResponses),
         });
       });
 
@@ -189,6 +196,8 @@ describe('LlmService', () => {
           maxRetries: 3,
           temperature: 0,
           zdrEnabled: true,
+          useResponsesApi: true,
+          responses: expect.any(CheckedResponses),
         });
       });
 
@@ -234,7 +243,7 @@ describe('LlmService', () => {
           temperature: 0,
           zdrEnabled: true,
           // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
-          responses: expect.anything(),
+          responses: expect.any(CheckedResponses),
         });
       });
     });

@@ -29,7 +29,7 @@ describe('getProviderTestModels', () => {
     const structured: any = await models.structuredOutput();
     const { model: tools, withoutReasoning }: any = await models.toolCalling();
 
-    expect(connection.invocationParams({})).toMatchObject({ model: 'gpt-4.1', max_completion_tokens: 2_000 });
+    expect(connection.invocationParams({})).toMatchObject({ model: 'gpt-4.1', max_output_tokens: 2_000 });
     expect(structured.model).toBe('gpt-6.3-astra');
     expect(structured.reasoning).toEqual({ effort: 'low' });
     expect(tools.reasoning).toEqual({ effort: 'high' });
@@ -55,18 +55,25 @@ describe('getProviderTestModels', () => {
       model: 'gpt-6.3-astra',
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: null, ...message } }],
     });
+    const response = (text: string) => ({
+      id: 'r1',
+      object: 'response',
+      model: 'gpt-6.3-astra',
+      status: 'completed',
+      output: [{ type: 'message', id: 'm1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }],
+    });
     const requests: Array<{ url: string; body: any }> = [];
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url: any, init: any) => {
       const body = JSON.parse(init.body);
       requests.push({ url: String(url), body });
-      const refused = String(url).endsWith('/responses');
+      const responses = String(url).endsWith('/responses');
+      // Tools with an effort are refused there, so that the fallback runs
+      const refused = responses && body.tools;
       const reply = refused
         ? { error: { message: 'The Responses API is not enabled' } }
-        : body.response_format
-          ? chat({ content: '{"ok":true}' })
-          : body.tools
-            ? chat({ tool_calls: [{ id: 't1', type: 'function', function: { name: 'echo', arguments: '{"text":"hello"}' } }] })
-            : chat({ content: 'hello' });
+        : responses
+          ? response(body.text?.format ? '{"ok":true}' : 'hello')
+          : chat({ tool_calls: [{ id: 't1', type: 'function', function: { name: 'echo', arguments: '{"text":"hello"}' } }] });
       return new Response(JSON.stringify(reply), {
         status: refused ? 400 : 200,
         headers: { 'content-type': 'application/json' },
@@ -82,8 +89,8 @@ describe('getProviderTestModels', () => {
         toolCalling: { status: 'passed', message: expect.stringMatching(/without reasoning/) },
       });
       expect(requests.map((r) => r.url.replace('https://api.openai.com/v1', ''))).toEqual([
-        '/chat/completions',
-        '/chat/completions',
+        '/responses',
+        '/responses',
         '/responses',
         '/chat/completions',
       ]);

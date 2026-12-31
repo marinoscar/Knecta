@@ -13,7 +13,7 @@ const PROVIDER = '00000000-0000-4000-8000-000000000001';
 const AZURE = 'https://saved.openai.azure.com';
 
 const providers: Record<string, { config: Record<string, unknown>; model: string; address: string }> = {
-  openai: { config: { apiKey: 'k', model: 'gpt-5.2' }, model: 'gpt-4.1', address: 'https://api.openai.com/v1/chat/completions' },
+  openai: { config: { apiKey: 'k', model: 'gpt-5.2' }, model: 'gpt-4.1', address: 'https://api.openai.com/v1/responses' },
   anthropic: { config: { apiKey: 'k', model: 'claude-sonnet-4-6' }, model: 'claude-haiku-4-5', address: 'https://api.anthropic.com/v1/messages' },
   snowflake_cortex: {
     config: { account: 'acct', pat: 'k', model: 'claude-3-7-sonnet' },

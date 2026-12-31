@@ -2,8 +2,11 @@
  * The network edge of OpenAI for the AI usage proof (#1000): `fetch` to
  * api.openai.com is answered here, so the real clients, providers and recorder
  * read real response bodies. Each answered call is noted with the token counts
- * the response stated. Other hosts go to the real `fetch`.
+ * the response stated. Other hosts go to the real `fetch`. A chat call is a
+ * Responses request, as of provider type `openai` (#1562).
  */
+import { json, sse } from './openai-wire';
+
 export interface FakeCall {
   kind: 'chat' | 'embedding';
   /** The structured output asked for, `text`, or `embedding`. */
@@ -76,7 +79,7 @@ export class FakeOpenAi {
   private async answer(path: string, body: any): Promise<Response> {
     if (JSON.stringify(body).includes(this.marker)) this.promptsWithMarker += 1;
     if (path.endsWith('/embeddings')) return this.embeddings(body);
-    if (!path.endsWith('/chat/completions')) return json({ error: { message: `The fake does not know ${path}` } }, 404);
+    if (!path.endsWith('/responses')) return json({ error: { message: `The fake does not know ${path}` } }, 404);
     const held = this.gate;
     if (held) {
       held.count += 1;
@@ -108,9 +111,9 @@ export class FakeOpenAi {
   }
 
   private chat(body: any): Response {
-    const format = body.response_format?.json_schema;
-    const forced = body.tool_choice?.function?.name;
-    const tool = forced ? body.tools.find((t: any) => t.function.name === forced) : undefined;
+    const format = body.text?.format?.type === 'json_schema' ? body.text.format : undefined;
+    const forced = body.tool_choice?.name;
+    const tool = forced ? body.tools.find((t: any) => t.name === forced) : undefined;
     const name: string = format?.name ?? forced ?? 'text';
 
     const n = (this.sent += 1);
@@ -129,35 +132,45 @@ export class FakeOpenAi {
       totalTokens: prompt + completion,
     });
     const usage = {
-      prompt_tokens: prompt,
-      completion_tokens: completion,
+      input_tokens: prompt,
+      output_tokens: completion,
       total_tokens: prompt + completion,
-      prompt_tokens_details: { cached_tokens: cached },
-      completion_tokens_details: { reasoning_tokens: reasoning },
+      input_tokens_details: { cached_tokens: cached },
+      output_tokens_details: { reasoning_tokens: reasoning },
     };
 
-    const schema = format?.schema ?? tool?.function.parameters;
+    const schema = format?.schema ?? tool?.parameters;
     const structured = schema ? JSON.stringify(this.structured(name, schema)) : null;
     const text = structured ?? `There are 3 customers. ${this.marker}`;
     if (text.includes(this.marker)) this.answersWithMarker += 1;
-    const toolCalls = tool && !format ? [{ index: 0, id: `call_${n}`, type: 'function', function: { name: forced, arguments: text } }] : undefined;
-    const message = { role: 'assistant', content: toolCalls ? null : text, ...(toolCalls ? { tool_calls: toolCalls } : {}) };
-    const base = { id: `chatcmpl-${n}`, created: Math.floor(Date.now() / 1000), model: body.model };
-    const finish = toolCalls ? 'tool_calls' : 'stop';
+    const item =
+      tool && !format
+        ? { type: 'function_call', id: `fc_${n}`, call_id: `call_${n}`, name: forced, arguments: text, status: 'completed' }
+        : { type: 'message', id: `msg_${n}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] };
+    const reply = {
+      id: `resp_${n}`,
+      object: 'response',
+      created_at: Math.floor(Date.now() / 1000),
+      model: body.model,
+      status: 'completed',
+      error: null,
+      incomplete_details: null,
+      output: [item],
+      usage,
+    };
+    if (!body.stream) return json(reply);
 
-    if (!body.stream) {
-      return json({ ...base, object: 'chat.completion', choices: [{ index: 0, message, finish_reason: finish }], usage });
-    }
-    const chunk = (delta: object, finishReason: string | null = null) => ({
-      ...base,
-      object: 'chat.completion.chunk',
-      choices: [{ index: 0, delta, finish_reason: finishReason }],
-    });
-    const chunks: object[] = [chunk(message), chunk({}, finish)];
-    if (body.stream_options?.include_usage) chunks.push({ ...base, object: 'chat.completion.chunk', choices: [], usage });
-    return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n', {
-      headers: { 'content-type': 'text/event-stream' },
-    });
+    const part =
+      item.type === 'function_call'
+        ? [
+            { type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '' } },
+            { type: 'response.function_call_arguments.delta', output_index: 0, item_id: item.id, delta: text },
+          ]
+        : [
+            { type: 'response.output_item.added', output_index: 0, item: { ...item, content: [] } },
+            { type: 'response.output_text.delta', output_index: 0, item_id: item.id, content_index: 0, delta: text },
+          ];
+    return sse([{ type: 'response.created', response: { ...reply, status: 'in_progress', output: [], usage: null } }, ...part, { type: 'response.completed', response: reply }]);
   }
 
   private structured(name: string, schema: any): unknown {
@@ -205,8 +218,4 @@ export class FakeOpenAi {
     if (type === 'boolean') return false;
     return null;
   }
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }

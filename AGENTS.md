@@ -1488,6 +1488,9 @@ Both are set when a session opens, before its configuration is locked, and passe
 **Access system settings** (block `access`, #1382; `docs/specs/SETTINGS.md`):
 - `access.publicChatLinks.enabled` (false; the migration turned it on for deployments that had users) and `access.contributorsCreateConnections` (false; on, Knecta connects to addresses Contributors choose) - Public links to chats, and connections made by Contributors. A `PUT` without them keeps them; changes are audited with from and to
 
+**LLM system settings** (block `llm`, #1562; `docs/specs/SETTINGS.md`):
+- `llm.openaiResponsesApi.enabled` (true) - Chat calls to OpenAI use the Responses API; off, Chat Completions. Azure and other providers do not read it. A `PUT` without it keeps it; changes are audited with from and to
+
 **Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
 - `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column
 - `ontologyDoctor.schedule.enabled` (true), `schedule.quickTime` ("06:00"), `quickTimeZone` ("UTC"), `fullWeekday` (0 = Sunday, 0-6), `fullTime` ("02:00"), `fullTimeZone` ("UTC") - Scheduled check-ups: `HH:mm` clock times and weekday in their own zone; `enabled` off does not stop check-ups after a change. The former `quickTimeUtc`, `fullTimeUtc` are no longer written, returned or accepted (ignored in a request body, so a `PUT` with only them gives default times); a stored block with only them is still read as UTC. `*ChangedByUserId`, `*ChangedAt` are server-written. Rollback limit: a build from before time zones (#1181) would use default times (`docs/specs/TIME-ZONES.md`, "Schedules")

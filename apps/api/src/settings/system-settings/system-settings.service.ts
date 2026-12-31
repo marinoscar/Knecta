@@ -25,6 +25,8 @@ import {
   resolveChangeHistorySettings,
   resolveAccessSettings,
   mergeAccessSettings,
+  resolveLlmSettings,
+  mergeLlmSettings,
   mergeGuardSettings,
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
@@ -35,6 +37,7 @@ import {
   type AccessSettings,
   type AiUsageSettings,
   type ChangeHistorySettings,
+  type LlmSettings,
   type DoctorScheduleWriter,
 } from '../../common/schemas/settings.schema';
 import { isValidTimeZone } from '../../common/time/time-zone';
@@ -87,6 +90,12 @@ function accessSwitchChanges(before: unknown, after: unknown): Record<string, { 
     ['contributorsCreateConnections', from.contributorsCreateConnections, to.contributorsCreateConnections],
   ];
   return Object.fromEntries(switches.filter(([, was, is]) => was !== is).map(([key, was, is]) => [key, { from: was, to: is }]));
+}
+
+/** For the audit row: the change of `llm.openaiResponsesApi.enabled` (#1562), the API every call to OpenAI uses. */
+function openAiApiChange(before: unknown, after: unknown): { openaiResponsesApi?: { from: boolean; to: boolean } } {
+  const [from, to] = [before, after].map((value) => resolveLlmSettings(value).openaiResponsesApi.enabled);
+  return from === to ? {} : { openaiResponsesApi: { from, to } };
 }
 
 @Injectable()
@@ -156,6 +165,7 @@ export class SystemSettingsService {
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),
       access: resolveAccessSettings(value.access),
+      llm: resolveLlmSettings(value.llm),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -226,6 +236,10 @@ export class SystemSettingsService {
     if (stored?.access || dto.access) {
       validated.access = mergeAccessSettings(resolveAccessSettings(stored?.access), dto.access);
     }
+    // The same for the API OpenAI is called through (#1562)
+    if (stored?.llm || dto.llm) {
+      validated.llm = mergeLlmSettings(resolveLlmSettings(stored?.llm), dto.llm);
+    }
     const wasValueIndexEnabled = resolveDataAgentSettings(stored?.dataAgent).valueIndex.enabled;
 
     const settings = await this.prisma.systemSettings.upsert({
@@ -254,6 +268,7 @@ export class SystemSettingsService {
       newValue: validated,
       ...partialAnswerModeChange(stored?.dataAgent, validated.dataAgent),
       ...accessSwitchChanges(stored?.access, validated.access),
+      ...openAiApiChange(stored?.llm, validated.llm),
     });
 
     this.logger.log(`System settings replaced by user: ${userId}`);
@@ -276,6 +291,7 @@ export class SystemSettingsService {
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),
       access: resolveAccessSettings(value.access),
+      llm: resolveLlmSettings(value.llm),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -459,6 +475,9 @@ export class SystemSettingsService {
     // Access switches (ACC.8, #1382): a patch of one keeps the other
     merged.access = mergeAccessSettings(current.access, dto.access);
 
+    // LLM block (#1562)
+    merged.llm = mergeLlmSettings(current.llm, dto.llm);
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -484,6 +503,7 @@ export class SystemSettingsService {
       resultingValue: validated,
       ...partialAnswerModeChange(current.dataAgent, validated.dataAgent),
       ...accessSwitchChanges(current.access, validated.access),
+      ...openAiApiChange(current.llm, validated.llm),
     });
 
     this.logger.log(`System settings patched by user: ${userId}`);
@@ -506,6 +526,7 @@ export class SystemSettingsService {
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),
       access: resolveAccessSettings(value.access),
+      llm: resolveLlmSettings(value.llm),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -552,6 +573,16 @@ export class SystemSettingsService {
   async getAccessSettings(client?: SettingsReader): Promise<AccessSettings> {
     const value = await this.readStoredValue(client);
     return resolveAccessSettings(value?.access);
+  }
+
+  /**
+   * How the LLM providers are called (#1562), with the defaults. Read from
+   * PostgreSQL for each client that is built and never kept, so that a switch
+   * holds on every API server.
+   */
+  async getLlmSettings(): Promise<LlmSettings> {
+    const value = await this.readStoredValue();
+    return resolveLlmSettings(value?.llm);
   }
 
   /** The stored `auth.password.enabled` switch (#477), false when unset. */

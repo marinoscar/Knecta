@@ -2529,6 +2529,8 @@ describe('Real responses match the API reference', () => {
       const body = await matches('get', '/api/system-settings', 200);
       // A new block must be in the row above, or an optional one would go unnoticed
       expect(Object.keys(body.data)).toEqual(expect.arrayContaining(Object.keys(systemSettingsSchema.shape)));
+      // #1562: returned complete also when the stored row has none
+      expect(body.data.llm).toEqual({ openaiResponsesApi: { enabled: true } });
     });
 
     it('user settings', async () => {
