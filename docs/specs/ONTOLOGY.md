@@ -1844,6 +1844,17 @@ Job codes: `PACKAGE_UNREADABLE`, `PACKAGE_TOO_LARGE`, `PACKAGE_ENTRY_REFUSED`, `
 
 **Limits and privacy.** At most 5 packages with a file per person and 10 uploads per minute. The file is removed once the import completed or the read failed, and after 24 hours without use (hourly task). Only the uploader sees a package. Its names and texts are never logged or audited; audit `ontology.package_imported`: ids and counts. No MCP tool, OAuth code or Data Agent code reaches it (`apps/api/test/architecture/ontology-package-import.spec.ts`).
 
+**Screens of the package import** (`apps/web/src/pages/OntologyPackagePage.tsx`, `components/ontologies/package/`). The page is at `/ontologies/import/:packageId`, so a reload, or the link in "Work in progress", finds the same package; another person's or an unknown one shows the not-found page. It follows a running phase by polling: `StepProgressCard` with the steps, the elapsed time and `ConnectionNotice` while Knecta cannot be reached. A phase that ends within a second shows its result with no card.
+
+| State | Shows |
+|---|---|
+| Read | What the package holds; a connection for each source (only those Knecta can list; the one with the same name and type is preselected, and says so), its database when the source had one, the two names, and what will be created. **Check the package**. **Cancel** deletes the upload |
+| Checked | "N tables in the file, M found" per connection; missing tables are listed and do not stop the import; a connection that was not checked, or a problem, does. **Import package** is offered for a passed check of the choices on screen; changing one asks for a new check |
+| Importing | **Stop after this step** (with a confirmation) |
+| Stopped | The step and why, **Continue**, and **Open** for the ontology once it exists |
+| Done | **Open**, **Ask a question** (with `data_agent:write`; home then asks that ontology), the semantic model, the connections, and how many data links were left out |
+| Not read | Why, the problems, and another file |
+
 ### Domain suggestions (SMQ.20)
 
 `POST /business/domains/suggest` proposes a domain for entity concepts. **It writes nothing.** It reads the layer through `BusinessOntologyReadService` and returns a list; the only row it creates is its audit event. A person looks at the list and applies what they keep with `domains/assign`. This keeps the rule of the business layer: a model's output never writes a concept or a domain. Only a signed-in user with `ontologies:write`, through the business controller, and the deterministic seed and fill write (`apps/api/test/architecture/business-ontology.spec.ts`). `DomainSuggestionService` never imports the write service, and the suggestion route never calls the fill.
@@ -2162,7 +2173,8 @@ File: `apps/web/src/components/ontologies/CreateOntologyDialog.tsx`
 
 **Key Features:**
 - **Where do you want to start?** Three choices, one under the other: **From a semantic model** (the default while a ready model exists), **From the business** (#1229) and **From a file** (#1295)
-- From a file: a switch **Excel workbook** or **YAML or JSON**, a drop area (on a phone, a button the size of the area) for one file of at most 10 MB, and a link to the blank workbook or the starter files. The name is taken from the file name until the person types one. Changing the switch or the choice forgets the file, never a typed name. The button is **Create and check the file**; see "Ontology without a semantic model"
+- From a file, **Knecta package** (#1514): a drop area for one `.knecta.zip` of at most 20 MB, no name and description here. **Upload and read the package** uploads it and opens `/ontologies/import/:packageId` ("Screens of the package import" under "Package import"). Without `ontologies:write`, `semantic_models:write` and `connections:read` the dialog says which is missing and who can help
+- From a file: a switch **Excel workbook**, **YAML or JSON** or **Knecta package** (one under the other on a phone); a drop area (on a phone, a button the size of the area) for one file of at most 10 MB, and a link to the blank workbook or the starter files. The name is taken from the file name until the person types one. Changing the switch or the choice forgets the file, never a typed name. The button is **Create and check the file**; see "Ontology without a semantic model"
 - Name (required, at most 255 characters) and description (optional, at most 1,000)
 - From a semantic model: a list of the "ready" models, one must be selected. When the list cannot be read, a sentence and **Retry**; the other start still works
 - From the business: no `semanticModelId` is sent; the new ontology opens at once

@@ -48,7 +48,7 @@ export function linksLeftOut(jobId: string, report: Pick<ExcelReport, 'dataLinks
   return choice === 'leave_out' ? links.links : links.links - links.fit;
 }
 
-function LinkList({ links, label, cut }: { links: DataLinkReport['notFitting']; label: string; cut: boolean }) {
+export function LinkList({ links, label, cut }: { links: DataLinkReport['notFitting']; label: string; cut: boolean }) {
   const [open, setOpen] = useState(false);
   if (links.length === 0) return null;
   return (

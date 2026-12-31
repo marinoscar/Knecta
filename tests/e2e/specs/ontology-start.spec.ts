@@ -4,7 +4,7 @@
  * a problem, an upload that fails once, a reload during and after the check,
  * domains by hand and with the keyboard, a reader, the round trip through a
  * workbook, a domain renamed in it, an ontology without `knecta:domains`, the
- * phone, and the New ontology window in small sizes.
+ * phone, the New ontology window in small sizes, and a complete package.
  *
  * Run by `scripts/e2e/long-running.mjs --suite ontology-start`: the real API,
  * PostgreSQL, Neo4j and web app behind a real nginx. No model is called and no
@@ -13,7 +13,7 @@
 import { expect, test, type APIRequestContext, type Download, type Locator, type Page } from '@playwright/test';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { chooseInMore } from '../helpers/header.helper';
 import { shareItem } from '../helpers/share.helper';
 
@@ -843,4 +843,46 @@ test.describe('on a phone', () => {
     expect((await domainCounts(page.request, id)).Environment).toBe(1);
     await noSideways(page);
   });
+});
+
+// ─── A complete package (#1514) ──────────────────────────────────────────────
+
+/** A package of an ontology with one concept and no semantic model, as the export makes it. */
+async function packageOf(request: APIRequestContext, name: string): Promise<string> {
+  const ontology = await emptyOntology(request, name);
+  await addConcept(request, ontology, 'Proveedor', 'Compras');
+  const { jobId } = await send(request, 'post', `/ontologies/${ontology}/package/export`, {});
+  const job = `/ontologies/${ontology}/package/jobs/${jobId}`;
+  await expect.poll(async () => (await read(request, job)).progress.status).toBe('completed');
+  const file = await request.get(`/api${job}/file`, { headers: bearer() });
+  expect(file.status()).toBe(200);
+  const path = test.info().outputPath('package.knecta.zip');
+  await writeFile(path, await file.body());
+  return path;
+}
+
+test('Package: upload, check, reload, import and open', async ({ page }) => {
+  const path = await packageOf(page.request, 'Paquete de origen');
+  const dialog = await openFromFile(page);
+  await dialog.getByRole('button', { name: 'Knecta package' }).click();
+  await dialog.getByLabel('Knecta package file').setInputFiles(path);
+  await dialog.getByRole('button', { name: /^Upload and read/ }).click();
+  await page.waitForURL(/\/ontologies\/import\/[0-9a-f-]{36}/);
+
+  const name = page.getByRole('textbox', { name: 'Ontology name' });
+  await name.fill('Paquete importado');
+  await page.getByRole('button', { name: 'Check the package' }).click();
+  await expect(page.getByRole('button', { name: 'Import package' })).toBeEnabled();
+
+  await page.reload();
+  await expect(name).toHaveValue('Paquete importado');
+  await page.getByRole('button', { name: 'Import package' }).click();
+  await expect(page.getByRole('heading', { name: 'Paquete importado is ready' })).toBeVisible({ timeout: 60_000 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noSideways(page);
+  await touchable(page.getByRole('link', { name: 'Open Paquete importado' }), page.getByRole('button', { name: 'Ask a question' }));
+
+  await page.getByRole('link', { name: 'Open Paquete importado' }).click();
+  await page.waitForURL(/\/ontologies\/[0-9a-f-]{36}/);
+  expect(await conceptNames(page.request, idOf(page))).toEqual(['Proveedor']);
 });

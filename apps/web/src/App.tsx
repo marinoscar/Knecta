@@ -88,6 +88,7 @@ const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
 const DataImportsPage = lazy(() => import('./pages/DataImportsPage'));
 const NewDataImportPage = lazy(() => import('./pages/NewDataImportPage'));
 const DataImportDetailPage = lazy(() => import('./pages/DataImportDetailPage'));
+const OntologyPackagePage = lazy(() => import('./pages/OntologyPackagePage'));
 
 // Test login page (development only)
 const TestLoginPage = import.meta.env.PROD
@@ -160,6 +161,7 @@ function AppRoutes() {
                 <Route path="/semantic-models/:id/elements/:elementId/history" element={<SemanticModelElementHistoryRedirect />} />
                 <Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
                 <Route path="/ontologies" element={<OntologiesPage />} />
+                <Route path="/ontologies/import/:packageId" element={<OntologyPackagePage />} />
                 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
                 <Route path="/ontologies/:id/connect" element={<ConnectDataPage />} />
                 <Route path="/ontologies/:id/history/compare" element={<OntologyComparePage />} />

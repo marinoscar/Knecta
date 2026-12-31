@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -25,6 +26,7 @@ import { alpha, type Theme } from '@mui/material/styles';
 import {
   AccountTreeOutlined as ModelIcon,
   Close as CloseIcon,
+  Inventory2Outlined as PackageIcon,
   DescriptionOutlined as DocumentIcon,
   Link as LinkIcon,
   TableChartOutlined as FileIcon,
@@ -40,6 +42,9 @@ import { downloadExcelTemplate, ontologyExcelRoutes, startExcelCheck } from '../
 import { downloadStarterOntology } from '../../services/businessOntology';
 import { fileProblem, nameFromFile, type FileKind } from './fileRules';
 import { putPendingImport } from './pendingImport';
+import { usePermissions } from '../../hooks/usePermissions';
+import { uploadPackage } from '../../services/ontologyPackages';
+import { missingPermissionText, packageErrorText } from './package/packageText';
 
 type Start = 'model' | 'business' | 'file';
 
@@ -56,6 +61,8 @@ interface CreateOntologyDialogProps {
 /** "New ontology": from a semantic model, from the business with no data (#1229), or from a file (#1295). */
 export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntologyDialogProps) {
   const { isPhone } = useBreakpoint();
+  const navigate = useNavigate();
+  const { hasPermission } = usePermissions();
   const titleId = useId();
   const startId = useId();
   const modelLabelId = useId();
@@ -100,6 +107,8 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
   const noModel = !loadingModels && !modelsError && semanticModels.length === 0;
   const start: Start = chosen === 'file' ? 'file' : noModel ? 'business' : (chosen ?? 'model');
   const isFile = start === 'file';
+  const isPackage = isFile && fileKind === 'package';
+  const missing = isPackage ? missingPermissionText(hasPermission) : null;
   /** After a failed upload the ontology exists: nothing about it can be changed here. */
   const locked = saving || created !== null;
 
@@ -121,7 +130,7 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
       return;
     }
     setFile(picked);
-    if (!created && (name === '' || nameFromChosen)) {
+    if (fileKind !== 'package' && !created && (name === '' || nameFromChosen)) {
       const derived = nameFromFile(picked.name);
       setName(derived);
       setNameFromChosen(derived !== '');
@@ -156,6 +165,18 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
 
   const submitFile = async (picked: File) => {
     setUploadError(null);
+    if (fileKind === 'package') {
+      // The names are chosen on the package's own page, and nothing is created yet
+      setStep('uploading');
+      try {
+        const pkg = await uploadPackage(picked);
+        reset();
+        navigate(`/ontologies/import/${pkg.packageId}`);
+      } catch (err) {
+        setError(packageErrorText(err));
+      }
+      return;
+    }
     let ontology = created;
     if (!ontology) {
       setStep('creating');
@@ -206,8 +227,16 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
     }
   };
 
-  const isValid = name.trim() !== '' && (start === 'business' || (isFile ? file !== null : semanticModelId !== ''));
-  const submitText = !isFile
+  const isValid = isPackage
+    ? file !== null && missing === null
+    : name.trim() !== '' && (start === 'business' || (isFile ? file !== null : semanticModelId !== ''));
+  const submitText = isPackage
+    ? saving
+      ? 'Uploading…'
+      : isPhone
+        ? 'Upload and read'
+        : 'Upload and read the package'
+    : !isFile
     ? saving
       ? 'Creating...'
       : 'Create ontology'
@@ -282,7 +311,7 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
               disabled={locked}
               Icon={FileIcon}
               title="From a file"
-              text="Fill in an Excel workbook with your team, or bring a YAML or JSON file."
+              text="Fill in an Excel workbook with your team, or bring a package, YAML or JSON file."
             />
           </RadioGroup>
 
@@ -298,29 +327,32 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
                   forgetFile();
                 }}
                 aria-label="Kind of file"
-                sx={{ alignSelf: 'flex-start', '& .MuiToggleButton-root': { minHeight: 44, px: 2, textTransform: 'none' } }}
+                orientation={isPhone ? 'vertical' : 'horizontal'}
+                fullWidth={isPhone}
+                sx={{ alignSelf: isPhone ? 'stretch' : 'flex-start', '& .MuiToggleButton-root': { minHeight: 44, px: 2, textTransform: 'none' } }}
               >
                 <ToggleButton value="excel">Excel workbook</ToggleButton>
                 <ToggleButton value="yaml">YAML or JSON</ToggleButton>
+                <ToggleButton value="package">Knecta package</ToggleButton>
               </ToggleButtonGroup>
               <FileDropArea
                 key={fileKind}
                 tapOnly={isPhone}
                 disabled={saving}
-                title={isPhone ? (fileKind === 'excel' ? 'Choose your workbook' : 'Choose your ontology file') : fileKind === 'excel' ? 'Drop your workbook here' : 'Drop your ontology file here'}
-                hint={fileKind === 'excel' ? 'An .xlsx file of at most 10 MB' : 'An Ossie 0.3 file: .yaml, .yml or .json, at most 10 MB'}
-                accept={fileKind === 'excel' ? '.xlsx' : '.yaml,.yml,.json'}
-                inputLabel={fileKind === 'excel' ? 'Excel workbook file' : 'Ontology file'}
+                title={dropTitle(fileKind, isPhone)}
+                hint={FILE_HINTS[fileKind]}
+                accept={FILE_ACCEPT[fileKind]}
+                inputLabel={FILE_LABELS[fileKind]}
                 onFile={chooseFile}
                 chosen={file}
-                chosenIcon={fileKind === 'excel' ? <FileIcon color="success" aria-hidden /> : <DocumentIcon color="success" aria-hidden />}
+                chosenIcon={fileKind === 'excel' ? <FileIcon color="success" aria-hidden /> : fileKind === 'yaml' ? <DocumentIcon color="success" aria-hidden /> : <PackageIcon color="success" aria-hidden />}
               />
               {fileError && (
                 <Typography variant="body2" color="error" role="alert">
                   {fileError}
                 </Typography>
               )}
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5 }}>
+              <Box sx={{ display: isPackage ? 'none' : 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5 }}>
                 {fileKind === 'excel' ? (
                   <>
                     <Typography variant="body2" color="text.secondary">
@@ -346,6 +378,15 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
             </Box>
           )}
 
+          {isPackage && missing && <Alert severity="warning">{missing}</Alert>}
+          {isPackage && !missing && (
+            <Alert severity="info" variant="outlined" icon={<LinkIcon fontSize="inherit" aria-hidden />} role="note">
+              Knecta reads the package first. Nothing is created until you choose a connection for each source and import it.
+            </Alert>
+          )}
+
+          {!isPackage && (
+            <>
           <TextField
             autoFocus={!isPhone}
             margin="dense"
@@ -370,6 +411,8 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
             onChange={(e) => setDescription(e.target.value)}
             disabled={locked}
           />
+            </>
+          )}
 
           {start === 'model' && modelsError && (
             <Box sx={{ mt: 1 }}>
@@ -389,7 +432,7 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
               </Select>
             </FormControl>
           )}
-          {start !== 'model' && (
+          {start !== 'model' && !isPackage && (
             <Alert severity="info" variant="outlined" icon={<LinkIcon fontSize="inherit" aria-hidden />} role="note" sx={{ mt: 1.5 }}>
               <Box component="strong">To answer with data, you will choose a semantic model later.</Box> It describes the tables of your databases. Definitions, relationships and search work without it.
             </Alert>
@@ -407,6 +450,16 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
     </Dialog>
   );
 }
+
+const FILE_HINTS: Record<FileKind, string> = {
+  excel: 'An .xlsx file of at most 10 MB',
+  yaml: 'An Ossie 0.3 file: .yaml, .yml or .json, at most 10 MB',
+  package: 'A .knecta.zip file of at most 20 MB',
+};
+const FILE_ACCEPT: Record<FileKind, string> = { excel: '.xlsx', yaml: '.yaml,.yml,.json', package: '.zip' };
+const FILE_LABELS: Record<FileKind, string> = { excel: 'Excel workbook file', yaml: 'Ontology file', package: 'Knecta package file' };
+const FILE_NOUNS: Record<FileKind, string> = { excel: 'workbook', yaml: 'ontology file', package: 'package' };
+const dropTitle = (kind: FileKind, phone: boolean) => (phone ? `Choose your ${FILE_NOUNS[kind]}` : `Drop your ${FILE_NOUNS[kind]} here`);
 
 function StartCard({ value, on, disabled, Icon, title, text }: { value: Start; on: boolean; disabled: boolean; Icon: SvgIconComponent; title: string; text: string }) {
   return (
