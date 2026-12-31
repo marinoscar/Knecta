@@ -36,16 +36,20 @@ export class StructuredFileProcess {
   limitMs = LIMIT_MS;
   heapMb = readerHeapMb();
 
-  /** The parsed documents, in the order of the files. Fails with a `StructuredFileError`, or the reason of `signal`. */
-  read(files: Buffer[], signal?: AbortSignal, owner?: string): Promise<unknown[]> {
+  /**
+   * The parsed documents, in the order of the files. Fails with a
+   * `StructuredFileError`, or the reason of `signal`. `formats` reads each file
+   * strictly: `json` as JSON, `yaml` without turning a text into a date.
+   */
+  read(files: Buffer[], signal?: AbortSignal, owner?: string, formats?: ('yaml' | 'json')[]): Promise<unknown[]> {
     const work = turns.run(owner, async () => {
       signal?.throwIfAborted();
-      return this.ask(files, signal);
+      return this.ask(files, signal, formats);
     });
     return signal ? orAborted(work, signal) : work;
   }
 
-  private ask(files: Buffer[], signal?: AbortSignal): Promise<unknown[]> {
+  private ask(files: Buffer[], signal?: AbortSignal, formats?: ('yaml' | 'json')[]): Promise<unknown[]> {
     return new Promise((resolve, reject) => {
       const child = fork(WORKER_FILE, [], {
         env: workerEnvironment(),
@@ -83,7 +87,7 @@ export class StructuredFileProcess {
         if (reply.type === 'result') settle(() => resolve(reply.documents));
         else fail(reply.code);
       });
-      child.send({ files }, () => undefined);
+      child.send({ files, formats }, () => undefined);
     });
   }
 }
