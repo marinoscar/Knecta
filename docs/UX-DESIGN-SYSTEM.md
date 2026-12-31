@@ -1400,6 +1400,18 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 
 `PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. A 404: `ItemNotFound` (below), never the API's message. Any other failure: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage". A model over several connections names them in a header line, offers a **Connection** filter on Datasets and an **Across connections** filter on Relationships, and marks a link between two connections with a chip of words and an icon, never colour alone.
 
+**The path from a connection to an answer** (#1508, #1509; `components/shell/{DataFlow.tsx,flowText.ts}`). The four parts have one name, question and sentence each, in `FLOW` (`flowText.ts`); page headers (`flowSubtitle`), empty lists and home read them, so no screen writes its own. `DataFlow` draws them as an ordered list in two forms:
+
+- **Full** (ontology page, `OntologyDataFlow.tsx`): "How it fits together, with <concept> as the example", four cards with question, sentence, an example and a count, then "What do you want to change?" with one link per kind of change. The example is a concept with data and a key, chosen in code, never a data value. **Hide this** / **Show how it fits together** is remembered per person in the browser; without a choice it is closed on a phone. Nothing is read while it is hidden.
+- **Strip** (semantic model page, `SemanticModelFlow.tsx`): one line with "you are here", the ontologies that use the model, **Rebuild <name>** for one that is out of date, and on each table the concepts it gives data to.
+
+<table>
+<tr>
+<td align="center"><b>Ontology</b><br><img src="ux/screenshots/web-ontology-detail-flow-desktop-dark.png" width="420" alt="How it fits together on the ontology page, dark"></td>
+<td align="center"><b>Semantic model</b><br><img src="ux/screenshots/web-semantic-model-flow-desktop-dark.png" width="420" alt="The strip on the semantic model page, dark"></td>
+</tr>
+</table>
+
 **Page not found** (#1385; mock `access-control/09-no-access.png`; `components/access/ItemNotFound.tsx`). One page for every item with a page of its own, and for the pages under it: "Page not found", one sentence, and a button to the list. The text is the same for an unknown id and for an item that is not shared with the person, so do not add a name, a kind or a reason.
 
 <table>
@@ -1601,7 +1613,7 @@ Below `md` the list of elements opens from **All N elements**, and the compariso
 - **What changed in the source** (warehouse findings only): one box per object with its word, Removed, New, Changed, Not visible or Not readable. A single rename candidate is called "likely a rename", always as a suggestion the person confirms.
 - **What it affects, layer by layer**: one row per kind of element (fields, relationships, metrics, concepts, verified queries, stored values) with its count and state in words. Each name links to its own screen, when the reader may open it. The findings this one explains appear as a sentence under the element they are about. A list shows its first 20 entries, then **Show all**. On a breaking finding of the latest check-up that names a dataset, field, column, relationship or metric, the last row is **Data Agent, until treated** (OD.17): what happens to questions that need it, as far as the reader may know the switch. While the switch is off, a reader with `system_settings:read` gets a link **Open the settings**.
 - **Recommended treatment**: numbered steps from `treatmentSteps.ts`. Step 1 is the recommended action, with the only filled button. After it come, as the action needs them, proving the relationship again, rebuilding the ontology and a check-up to confirm. **Other options** stand under the steps. A step whose permission the reader lacks says who can do it instead of showing a button.
-- **Review and apply remap** (OD.16; step 1 of a likely rename) opens `RemapFieldDialog` over the finding, with the suggested column chosen and its preview. It stays open after **Apply** with what is left to do, until the person closes it or chooses **Run a check-up** (a quick one, with `ontologies:write`). When several fields read the missing column the button is **Open the dataset**, because two fields cannot be pointed at the same column.
+- **Review and apply remap** (OD.16; step 1 of a likely rename) opens `RemapFieldDialog` over the finding, with the suggested column chosen and its preview. It stays open after **Apply** with what is left to do, until the person closes it or chooses **Run a check-up** (a quick one, with `ontologies:write`). When several fields read the missing column the button is **Open the table**, because two fields cannot be pointed at the same column.
 
 A finding has a new id in every check-up. When one ends while the page is open, the page finds the same finding again and says that it is still there, or that the check-up no longer lists it. It calls the finding treated only when that check-up tested it again (`retested.ts`); otherwise it says which check-up confirms it. An unknown id shows an `EmptyState` with a link back. A grant statement is copied, never shown, because it can name the login of the connection.
 
@@ -2401,6 +2413,8 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 | Data import | `ImportProgressCard` | `importText.ts` |
 | Excel export, check and import of a semantic model or an ontology, and a new model from a workbook | `ExcelExportCard`, `ExcelImportDialog`, `NewModelExcelDialog` | `excel/excelText.ts` |
 | Check and import of a YAML or JSON file of an ontology or a semantic model | `ExcelImportDialog` | `excel/excelText.ts`, `excel/excelSubject.ts` |
+| Export of an ontology as a complete package | `ExportOntologyDialog`, then the export card (`usePackageExport`) | `package/packageText.ts` |
+| Import of a package: read, check, import | `OntologyPackagePage` (`PackageCards`, `PackageChoices`) | `package/packageText.ts` |
 | Benchmark suite operations, generated semantics, public packs, component checks | `BenchmarkJobCard` | `benchmarkJobText.ts` |
 
 The refresh of the value index has the compact form only. An answer benchmark is measured in trials, not steps: it keeps its own views (§9.7e, §9.7h) and follows the rules on the connection notice and polling. So does an answer in the Data Agent chat (#817).
@@ -2429,7 +2443,7 @@ The Excel reminder of a job whose dialog is closed (`useExcelPanel`, **See progr
 
 **A file that is checked quickly** (`words.quick`, YAML and JSON): for the first second the start button is busy and no card shows, so a short job goes straight to its result. Only live work is held back.
 
-The Data imports list (a live import), the synonym banner of the Datasets tab and the value index (`ValueIndexStatus`) use it too. A list with several polls shows one connection notice.
+The Data imports list (a live import), the synonym banner of the Tables tab and the value index (`ValueIndexStatus`) use it too. A list with several polls shows one connection notice.
 
 **The connection notice** (`ui/ConnectionNotice.tsx`): amber, outlined, with an icon and `role="status"`: "Connection lost." and one sentence from the caller, which says that the work goes on (for example "This does not stop the build.") and ends with `CATCHES_UP`, "This page tries again every few seconds and catches up by itself.". It shows after 3 failed polls in a row and clears on the next success. The Data Agent chat shows it at once when the stream of an answer drops (or the request for it gets no answer), between the messages and the question box, outside the scrolling thread, so it stays in view however long the answer is: "Your answer is still being written on Knecta. This page catches up by itself; nothing needs to be asked again." It stays until the answer has ended. A chat opened while its answer is written shows the activity line from the stored activity, and the notice only after 3 failed polls. A failed poll is never a red error and never removes what is on screen. It sits inside the card of the work; elsewhere it stands with the view that it concerns.
 
@@ -2476,6 +2490,9 @@ Screenshots, in `scripts/ux-screens/web.mjs` (light and dark, desktop and phone)
 | Value index | `ontology-values-*` |
 | Rebuild of the question usage | `admin-answers-settings` |
 | Data import | `data-import-*`, `data-imports` |
+| Package export | `package-export*`, `package-running`, `package-ready`, `package-failed` |
+| Package import | `ontology-new-package`, `package-choose`, `package-checking`, `package-checked`, `package-importing`, `package-stopped`, `package-done`, `package-not-read` |
+| YAML or JSON file, ontology and semantic model | `ontology-file-pick`, `-checking`, `-no-model`, `-other-model`, `-imported`; `semantic-model-import-pick`, `-checking`, `-impact`, `-problems`, `semantic-model-imported` |
 | Sample data install and removal | `admin-sample-data-installing`, `-failed`, `-ready` |
 | Benchmark suites, packs and checks | `benchmarks-suite-*`, `benchmarks-jobs-*`, `benchmarks-list` |
 | Data Agent answer | `agent-connection-lost`, `agent-answer-in-progress`, `agent-answer-stopped` |
@@ -2887,7 +2904,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-remap` | `/semantic-models/m-1/datasets?dataset=orders` (the remap dialog with its preview) | desktop, phone | light, dark |
 | `semantic-model-remap-applied` | `/semantic-models/m-1/datasets?dataset=orders` (the dialog after the change, with what is left to do) | desktop, phone | light, dark |
 | `semantic-model-remap-stale` | `/semantic-models/m-1/datasets?dataset=orders` (the model changed meanwhile: Reload) | desktop, phone | light, dark |
-| `semantic-model-add-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (Add dataset: from a table, from a query or by hand) | desktop, phone | dark |
+| `semantic-model-add-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (Add table: from a table, from a query or by hand) | desktop, phone | dark |
 | `semantic-model-add-dataset-tables` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the tables that are not in the model) | desktop, phone | dark |
 | `semantic-model-add-dataset-form` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the dataset editor, full height) | desktop, phone | dark |
 | `semantic-model-add-dataset-yaml` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (its YAML with a problem on its line) | desktop, phone | dark |
@@ -2900,7 +2917,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-drift-connections` | `/semantic-models/m-1` (schema changes of a model over several connections, full height) | desktop, phone | light, dark |
 | `semantic-model-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders` (the connection in the dataset list and detail, full height) | desktop, phone | light, dark |
 | `semantic-model-add-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (which connection the table is on) | desktop, phone | light, dark |
-| `semantic-model-query-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (Add dataset with From a query chosen) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (Add table with From a query chosen) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-source` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (choosing the connection the query reads) | desktop, phone | dark |
 | `semantic-model-query-dataset-new-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a connection the model does not have yet) | desktop, phone | dark |
 | `semantic-model-query-dataset-connection-changed` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the connection changed after a test) | desktop, phone | dark |
@@ -3328,6 +3345,21 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `package-running` | `/ontologies/o-supply?package=p-1` (preparing the package) | desktop, phone | light, dark |
 | `package-ready` | `/ontologies/o-supply?package=p-1` (package ready to download) | desktop, phone | light, dark |
 | `package-failed` | `/ontologies/o-supply?package=p-1` (the package could not be made) | desktop, phone | light, dark |
+| `ontology-new-package` | `/ontologies` (New ontology, from a Knecta package) | desktop, phone | dark |
+| `package-choose` | `/ontologies/import/pk-1` (a connection for each source, the names) | desktop, phone | dark |
+| `package-checking`, `package-checked` | `/ontologies/import/pk-1` (the check, and its result) | desktop, phone | dark |
+| `package-importing`, `package-stopped`, `package-done` | `/ontologies/import/pk-1` (the import) | desktop, phone | dark |
+| `package-not-read` | `/ontologies/import/pk-1` (the file could not be read) | desktop, phone | dark |
+| `ontology-detail-flow` | `/ontologies/o-1` (How it fits together, open) | desktop, phone | light, dark |
+| `ontology-detail-flow-hidden` | `/ontologies/o-1` (hidden) | desktop, phone | dark |
+| `ontology-model-hidden` | `/ontologies/o-1` (a semantic model the person cannot use) | desktop, phone | dark |
+| `ontology-concept-data-path` | `/ontologies/o-1?...&concept=Customer&tab=data` (concept, table, connection) | desktop, phone | light, dark |
+| `semantic-model-flow` | `/semantic-models/m-1` (the strip and what each table gives data to) | desktop, phone | light, dark |
+| `ontology-connect-choose-table` | `/ontologies/o-supply/connect?concept=Supplier` (the table chooser) | desktop, phone | light, dark |
+| `ontology-connect-table-preview` | the same, the preview of one table | phone | light, dark |
+| `excel-import-impact` | `/semantic-models/m-1?excel=x-2` (a workbook that takes data from concepts) | desktop, phone | light, dark |
+| `ontology-file-pick`, `ontology-file-checking`, `ontology-file-imported` | `/ontologies/o-supply` (a YAML or JSON file of an ontology) | desktop, phone | light, dark |
+| `ontology-file-no-model`, `ontology-file-other-model` | the same, data links without a semantic model, or of another one | desktop, phone | light, dark |
 | `excel-ontology-import-pick` | `/ontologies/o-new` (choosing the workbook to import) | desktop, phone | light, dark |
 | `excel-ontology-import-checking` | `/ontologies/o-supply?excel=o-k` (checking the workbook) | desktop, phone | light, dark |
 | `excel-ontology-import-preview` | `/ontologies/o-supply?excel=o-k` (the changes found) | desktop, phone | light, dark |
@@ -3546,6 +3578,8 @@ Reference implementation paths (all verified to exist).
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Sharing and access | `apps/web/src/components/access/`, `apps/web/src/services/{access,ownedItems}.ts` |
+| The path from a connection to an answer | `apps/web/src/components/shell/{DataFlow.tsx,flowText.ts,flowPrefs.ts}`, `apps/web/src/components/ontologies/{OntologyDataFlow,DataSteps,OntologyCounts}.tsx`, `apps/web/src/components/semantic-models/{SemanticModelFlow,ConceptOriginNotice}.tsx` |
+| Connecting data, file import and export | `apps/web/src/components/ontologies/{connect,package}/`, `apps/web/src/components/excel/`, `apps/web/src/components/semantic-models/interchange/`, `apps/web/src/pages/OntologyPackagePage.tsx` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |
 | Daily AI budget | `apps/web/src/hooks/useAiBudget.ts`, `apps/web/src/components/ai-usage/{AiBudgetNotice,BudgetRetryButton}.tsx`, `budgetText.ts` |
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |

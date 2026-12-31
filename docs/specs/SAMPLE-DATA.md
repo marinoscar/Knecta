@@ -11,13 +11,13 @@ An administrator installs the Adventure Works sample from **Administration > Sam
 | Database | `knecta_sample_adventureworks`, schema `main` | On Knecta's own PostgreSQL server; 13 tables |
 | Login | `knecta_sample_adventureworks_ro` | Reads only; a random password, stored only in the connection (encrypted) |
 | Connection | `Adventure Works (sample)` | Uses that login |
-| Semantic model | `Adventure Works (sample)` | 14 datasets, 12 relationships, 12 metrics |
+| Semantic model | `Adventure Works (sample)` | 14 tables (`datasets`), 12 relationships, 12 metrics |
 | Ontology | `Adventure Works (sample)` | Available in the Data Agent |
 | Verified questions | 40 | On that ontology |
 
 The data, the model and the questions are those of the [Adventure Works example kit](../../examples/adventure-works/README.md). `apps/api/src/sample-data/adventure-works/` holds copies of the kit's `semantic-model.yaml`, `verified-queries.yaml` and `NOTICE.md`, and a TypeScript copy of its table list (test `same-as-example.spec.ts`). The data is not in Knecta: the install downloads 13 files (about 21 MB) from `raw.githubusercontent.com`, at a pinned commit of `microsoft/sql-server-samples` (MIT).
 
-The only change to the shipped model is the database name: `adventureworks` becomes `knecta_sample_adventureworks`, also inside the query of the quota dataset.
+The only change to the shipped model is the database name: `adventureworks` becomes `knecta_sample_adventureworks`, also inside the query of the quota table.
 
 Everything is made as the administrator who asked. The model goes through the code of "A new model from a file". The questions go through `VerifiedQueriesController`, the code of the verified-query endpoint. No chat model is called. The embeddings of the ontology and the questions use a small amount of the OpenAI key.
 
@@ -33,7 +33,7 @@ An install and a removal are [background jobs](../ARCHITECTURE.md#57-background-
 | `load_data` | Loads the tables, keys and foreign keys in one transaction, then `ANALYZE` |
 | `create_connection` | Creates the login and the connection, checks that the login cannot write, and tests the connection |
 | `create_model` | Creates the semantic model |
-| `build_ontology` | Builds the ontology and checks that every dataset and field has an embedding |
+| `build_ontology` | Builds the ontology and checks that every table and field has an embedding |
 | `add_questions` | Adds the verified questions |
 
 Nothing is created before all 13 files are downloaded and checked. The temporary folder is deleted when the steps end, also after a failure; a process that is killed leaves it in the temporary folder of the API container.
@@ -137,7 +137,7 @@ The read-only login is created `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NO
 | `login_can_write` | The read-only login could write |
 | `model_name_taken` | Another semantic model has the name of the sample |
 | `model_refused` | The semantic model could not be created |
-| `embeddings_incomplete` | A dataset, field or question could not be embedded |
+| `embeddings_incomplete` | A table, field or question could not be embedded |
 | `ontology_failed` | The ontology could not be built |
 | `questions_refused` | A verified question was refused |
 | `in_use` | A removal step found something that still uses it |

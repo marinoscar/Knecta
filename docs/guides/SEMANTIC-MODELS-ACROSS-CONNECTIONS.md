@@ -2,6 +2,8 @@
 
 This guide is for the person who builds a semantic model over more than one connection and asks questions of it: what you choose in the wizard, how Knecta relates tables of different connections, how you review the result, and what the Data Agent will and will not do with it.
 
+The whole path from a connection to an answer is in [how Knecta fits together](HOW-KNECTA-FITS-TOGETHER.md). When you connect a concept to a table, the table chooser groups the tables by connection and filters by it when the model reads two or more.
+
 Reviewing is covered in [reviewing a semantic model](SEMANTIC-MODEL-REVIEW.md) and adding by hand in [authoring a semantic model](SEMANTIC-MODEL-AUTHORING.md). The technical reference is [`SEMANTIC-MODELS.md`](../specs/SEMANTIC-MODELS.md#sources-of-a-model-638).
 
 ## When to use it
@@ -100,13 +102,13 @@ An administrator can switch this off or change the sample size and the number of
 
 ## Review, regenerate and keep up with changes
 
-- **Review** works as described in [reviewing a semantic model](SEMANTIC-MODEL-REVIEW.md). The model's header lists its **Sources**, the **Overview** lists its **Connections**, and each dataset shows its connection.
+- **Review** works as described in [reviewing a semantic model](SEMANTIC-MODEL-REVIEW.md). The model's header lists its **Sources**, the **Overview** lists its **Connections**, and each table shows its connection.
 - **Metrics** that use tables of two connections are saved but never run. Their check says why. You can accept one, but the Data Agent refuses a question that needs it.
 - **Regenerate** reads the saved context. What you accepted or edited is kept, and a new version is offered as a proposal. Choosing tables of a connection the model does not have yet adds that connection.
-- **Adding one dataset by hand** can add a connection too, from a table or [from a query](SEMANTIC-MODEL-AUTHORING.md#datasets-from-a-query). It needs permission to view connections, and the connection joins the model when the dataset is saved.
+- **Adding one table by hand** can add a connection too, from a table or [from a query](SEMANTIC-MODEL-AUTHORING.md#tables-from-a-query). It needs permission to view connections, and the connection joins the model when the table is saved.
 - **Schema changes** are listed per connection. A connection that could not be read says so; it is not reported as unchanged.
 - **Export** gives the Apache Ossie document without connection ids or credentials.
-- **Import** asks **Which connection is each source?** when the file names a database Knecta does not know. Through the API, send `sourceMap`; unmapped names give `IMPORT_SOURCE_UNMAPPED`. A dataset whose source names no database must be written as `database.schema.table`.
+- **Import** asks **Which connection is each source?** when the file names a database Knecta does not know. Through the API, send `sourceMap`; unmapped names give `IMPORT_SOURCE_UNMAPPED`. A table whose source names no database must be written as `database.schema.table`.
 - A connection that a model reads cannot be deleted (`CONNECTION_IN_USE`).
 
 ## Ontology and Doctor
@@ -163,6 +165,6 @@ If your deployment comes from a version where a model had one connection:
 
 1. **Back up PostgreSQL** before upgrading. The migrations change the database and copy each model's connection into its sources.
 2. **Host Nginx:** if your own Nginx is in front of Knecta, make sure it has `client_max_body_size 52m;` or more, since context files (a PDF of up to 50 MB) go through it. The default is 1 MB, so a large context, file or import is refused.
-3. **Rebuild existing ontologies** so their graphs record the source of each dataset.
+3. **Rebuild existing ontologies** so their graphs record the source of each table.
 4. **S3 and Azure models:** an earlier version could profile the wrong table when a `default/` folder held a table of the same name, and could fail on others. Regenerate models built on these connections and review the proposals.
 5. **Verified queries on data lakes:** a table name without its folder is now an error when several folders hold that name. Rebuild or press **Validate**, and add the folder to queries that fail.

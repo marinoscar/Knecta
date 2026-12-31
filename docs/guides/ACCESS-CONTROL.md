@@ -4,7 +4,7 @@ Knecta checks access to each connection, semantic model, ontology and AI model. 
 
 For developers: [the specification](../specs/ACCESS-CONTROL.md) and [the API](../API.md#sharing).
 
-**Everyone who can use an ontology sees all the data it reaches.** Knecta does not limit rows, datasets or fields per person. If two audiences must see different data, read [Separate two audiences](#separate-two-audiences).
+**Everyone who can use an ontology sees all the data it reaches.** Knecta does not limit rows, tables or fields per person. If two audiences must see different data, read [Separate two audiences](#separate-two-audiences).
 
 ## Two checks: role and access
 
