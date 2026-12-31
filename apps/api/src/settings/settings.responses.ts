@@ -366,7 +366,7 @@ export const SystemSettingsSchema = component(
     }),
     llm: z.object({
       openaiResponsesApi: z.object({
-        enabled: z.boolean().describe('Off: calls to OpenAI go through Chat Completions in place of the Responses API. The other providers do not read it.'),
+        enabled: z.boolean().describe('On: every chat call to OpenAI uses the Responses API. Off: only what needs it does, such as web search; the rest goes through Chat Completions. The other providers do not read it.'),
       }),
     }),
     updatedAt: dateTime(),
