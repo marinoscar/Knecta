@@ -60,8 +60,8 @@ function OpenAiApiSection({ canWrite }: { canWrite: boolean }) {
             </Box>
           </Box>
           <Typography id={`${id}-help`} variant="body2" color="text.secondary">
-            OpenAI recommends it, and newer models need it for some features. Switch it off to go back to Chat Completions if calls to OpenAI fail. Applies to new questions and jobs. Azure OpenAI
-            and other providers are not affected.
+            OpenAI recommends it, and newer models need it for some features. If calls to OpenAI fail, switch it off: they go back to Chat Completions, except web search and other features that only
+            the Responses API has. Applies to new questions and jobs. Azure OpenAI and other providers are not affected.
           </Typography>
           {!canWrite && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>

@@ -60,7 +60,7 @@ describe('the OpenAI API section of LLM providers (#1562)', () => {
     const control = await theSwitch();
     expect(control).toBeChecked();
     expect(control).toBeEnabled();
-    expect(control).toHaveAccessibleDescription(/go back to Chat Completions if calls to OpenAI fail.*Azure OpenAI and other providers are not affected/);
+    expect(control).toHaveAccessibleDescription(/If calls to OpenAI fail, switch it off: they go back to Chat Completions, except web search.*Azure OpenAI and other providers are not affected/);
     expect(screen.getByRole('region', { name: 'Main provider' }).compareDocumentPosition(section()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.queryByText(/^Read-only/)).not.toBeInTheDocument();
   });
