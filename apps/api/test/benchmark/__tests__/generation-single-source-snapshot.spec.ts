@@ -18,6 +18,9 @@
  *   are the same.
  * - #1350: the run report counts how many metrics ran and how their checks ended
  *   (`metrics.ran`, `metrics.checks`). Nothing else differs.
+ * - #1490: the describe and metric prompts ask for `number_format` and the run
+ *   report has `numberFormats` (all 0, the recorded answers propose none).
+ *   Documents, hashes and element rows are the same.
  *
  * Covers a full run on the fixture suite (recorded answers, DuckDB), a
  * regeneration of one dataset, a retry of a failed table and a small run on a

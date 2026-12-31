@@ -12,7 +12,9 @@
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { isRefusedKey } from '../../../llm/provider-failure';
 import { extractJson, extractTokenUsage } from '../utils';
-import type { PromptContext } from '../../context/context-block';
+import { contextText, type PromptContext } from '../../context/context-block';
+import { acceptProposedFormat } from '../osi/number-format-proposal';
+import type { StoredNumberFormat } from '../osi/number-format-value';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import type { OSIDataset } from '../osi/types';
 import type { TableProfile } from '../profile/table-profile';
@@ -52,8 +54,14 @@ export interface DescribeStats {
   tokens: { prompt: number; completion: number; total: number };
 }
 
+/** NF.6: proposed number formats that were stored, and those dropped whole. */
+export interface NumberFormatTally {
+  accepted: number;
+  dropped: number;
+}
+
 export type DescribeTableResult =
-  | ({ ok: true; dataset: OSIDataset; needsReview: NeedsReview[] } & DescribeStats)
+  | ({ ok: true; dataset: OSIDataset; needsReview: NeedsReview[]; numberFormats: NumberFormatTally } & DescribeStats)
   | ({ ok: false; reasonCode: 'llm_error' | 'llm_key_refused' | 'invalid_response'; message: string } & DescribeStats);
 
 function textOf(content: unknown): string {
@@ -181,9 +189,33 @@ export async function describeTable(
     fields.push(...accepted.fields);
   }
 
-  const { dataset, needsReview } = buildDataset({ ...profile, name: opts.datasetName ?? profile.name }, opts.databaseName, {
-    dataset: datasetPart ?? { name: profile.name, label: '', description: null, synonyms: [], instructions: null },
-    fields,
-  });
-  return { ok: true, dataset, needsReview, ...stats };
+  const { formats, tally } = acceptedFormats(profile, fields, contextText(opts.instructions));
+  const { dataset, needsReview } = buildDataset(
+    { ...profile, name: opts.datasetName ?? profile.name },
+    opts.databaseName,
+    { dataset: datasetPart ?? { name: profile.name, label: '', description: null, synonyms: [], instructions: null }, fields },
+    formats,
+  );
+  return { ok: true, dataset, needsReview, numberFormats: tally, ...stats };
+}
+
+/** NF.6: what of the proposed number formats the column's evidence and the context bear out. */
+function acceptedFormats(profile: TableProfile, fields: DescribeField[], context: string) {
+  const columns = new Map(profile.columns.map((c) => [c.name.toLowerCase(), c]));
+  const formats = new Map<string, StoredNumberFormat>();
+  const tally: NumberFormatTally = { accepted: 0, dropped: 0 };
+  for (const field of fields) {
+    const column = columns.get(field.name.toLowerCase());
+    if (!column || field.number_format === null || field.number_format === undefined) continue;
+    const format = acceptProposedFormat(field.number_format, {
+      context,
+      texts: [column.name, column.comment],
+      numeric: column.kind === 'numeric',
+      min: column.min,
+      max: column.max,
+    });
+    if (format) formats.set(column.name.toLowerCase(), format);
+    tally[format ? 'accepted' : 'dropped'] += 1;
+  }
+  return { formats, tally };
 }

@@ -9,6 +9,7 @@
  * Everything in this module is pure: no I/O, no LLM, no logging.
  */
 import { z } from 'zod';
+import type { NumberFormat } from '../../../common/format/number-format';
 import { ChartPoint, ChartSeries, ChartSlice, ChartSpec } from '../types';
 import { placeholderToNull } from '../utils/placeholder-text';
 
@@ -56,6 +57,9 @@ export const MAX_SERIES = 10;
 export const MAX_TITLE_LENGTH = 60;
 
 // ─── Result ───
+
+/** What every chart type takes over from the intent and the columns. */
+type Base = Pick<ChartSpec, 'title' | 'xAxisLabel' | 'yAxisLabel' | 'valueFormat' | 'xFormat'>;
 
 /** Why a chart is missing, when it is not that its columns do not suit one. */
 export type ChartMissingCause = 'no_result' | 'no_rows' | 'no_values' | 'no_positive_values' | 'failed';
@@ -205,17 +209,38 @@ function numericColumn(
  * or a non-numeric measure returns `{ ok: false, error }`, which the caller
  * turns into a caveat. `notes` records anything the user should know (rows
  * skipped for nulls, categories cut, slices grouped).
+ *
+ * `formats` is the number format of each result column, by position (NF.1); the
+ * spec names them (`valueFormat`, `xFormat`, `series[].format`; NF.3).
  */
-export function buildChartSpec(intent: ChartIntent, columns: string[], rows: unknown[][]): BuildChartResult {
+export function buildChartSpec(
+  intent: ChartIntent,
+  columns: string[],
+  rows: unknown[][],
+  formats: ColumnFormats = [],
+): BuildChartResult {
   try {
-    const result = build(intent, columns, rows);
+    const result = build(intent, columns, rows, formats);
     return result.ok ? { ...result, spec: { ...result.spec, alternatives: chartAlternatives(result.spec) } } : result;
   } catch (e) {
     return { ok: false, error: `Chart could not be built: ${e instanceof Error ? e.message : String(e)}`, cause: 'failed' };
   }
 }
 
-function build(intent: ChartIntent, columns: string[], rows: unknown[][]): BuildChartResult {
+type ColumnFormats = ReadonlyArray<NumberFormat | null | undefined>;
+
+/** Whether two formats write a number the same way (`source` only says which rule decided). */
+function writtenAlike(a: NumberFormat, b: NumberFormat | undefined): boolean {
+  return (
+    a.kind === b?.kind &&
+    a.decimals === b.decimals &&
+    a.currency === b.currency &&
+    a.percentScale === b.percentScale &&
+    a.unit === b.unit
+  );
+}
+
+function build(intent: ChartIntent, columns: string[], rows: unknown[][], formats: ColumnFormats): BuildChartResult {
   if (!intent || !['bar', 'line', 'pie', 'scatter'].includes(intent.type)) {
     return { ok: false, error: `Unsupported chart type "${intent?.type}"` };
   }
@@ -249,7 +274,11 @@ function build(intent: ChartIntent, columns: string[], rows: unknown[][]): Build
     measures.push(col.values);
   }
 
-  const base: Pick<ChartSpec, 'title' | 'xAxisLabel' | 'yAxisLabel'> = {
+  // The format of the first measure is the chart's: one value axis
+  const valueFormat = formats[yIdxs[0]] ?? undefined;
+  const valued = valueFormat ? { valueFormat } : {};
+
+  const base: Base = {
     title: clipTitle(intent.title || `${intent.y.join(', ')} by ${intent.x}`),
     xAxisLabel: intent.xAxisLabel ?? columns[xIdx],
     yAxisLabel: intent.yAxisLabel ?? (yIdxs.length === 1 ? columns[yIdxs[0]] : null),
@@ -257,13 +286,24 @@ function build(intent: ChartIntent, columns: string[], rows: unknown[][]): Build
 
   switch (intent.type) {
     case 'scatter':
-      return buildScatter(intent, columns, rows, xIdx, measures[0], seriesIdx, base);
+      return buildScatter(intent, columns, rows, xIdx, measures[0], seriesIdx, {
+        ...base,
+        ...valued,
+        ...(formats[xIdx] ? { xFormat: formats[xIdx] } : {}),
+      });
     case 'pie':
-      return buildPie(rows, xIdx, measures[0], base);
+      return buildPie(rows, xIdx, measures[0], { ...base, ...valued });
     default:
       return seriesIdx >= 0
-        ? buildPivot(intent, rows, xIdx, measures[0], seriesIdx, base, columns[yIdxs[0]])
-        : buildCategorical(intent, rows, xIdx, measures, yIdxs.map((i) => columns[i]), base);
+        ? buildPivot(intent, rows, xIdx, measures[0], seriesIdx, { ...base, ...valued }, columns[yIdxs[0]])
+        : buildCategorical(
+            intent,
+            rows,
+            xIdx,
+            measures,
+            yIdxs.map((i) => ({ name: columns[i], format: formats[i] ?? undefined })),
+            { ...base, ...valued },
+          );
   }
 }
 
@@ -305,8 +345,8 @@ function buildCategorical(
   rows: unknown[][],
   xIdx: number,
   measures: (number | null)[][],
-  yNames: string[],
-  base: Pick<ChartSpec, 'title' | 'xAxisLabel' | 'yAxisLabel'>,
+  ys: Array<{ name: string; format?: NumberFormat }>,
+  base: Base,
 ): BuildChartResult {
   const notes: string[] = [];
   const order: string[] = [];
@@ -347,9 +387,10 @@ function buildCategorical(
     notes.push(`Chart shows the top ${MAX_BAR_CATEGORIES} of ${total} categories by value`);
   }
 
-  const series: ChartSeries[] = yNames.map((name, i) => ({
+  const series: ChartSeries[] = ys.map(({ name, format }, i) => ({
     label: name,
     data: categories.map((c) => sums.get(c)![i]),
+    ...(format && !writtenAlike(format, base.valueFormat) ? { format } : {}),
   }));
 
   return {
@@ -375,7 +416,7 @@ function buildPivot(
   xIdx: number,
   measure: (number | null)[],
   seriesIdx: number,
-  base: Pick<ChartSpec, 'title' | 'xAxisLabel' | 'yAxisLabel'>,
+  base: Base,
   yName: string,
 ): BuildChartResult {
   const notes: string[] = [];
@@ -458,7 +499,7 @@ function buildPie(
   rows: unknown[][],
   xIdx: number,
   measure: (number | null)[],
-  base: Pick<ChartSpec, 'title' | 'xAxisLabel' | 'yAxisLabel'>,
+  base: Base,
 ): BuildChartResult {
   const notes: string[] = [];
   const order: string[] = [];
@@ -500,7 +541,8 @@ function buildPie(
 
   return {
     ok: true,
-    spec: { type: 'pie', title: base.title, slices },
+    // A pie has no axes: of the base only the title and the format
+    spec: { type: 'pie', title: base.title, slices, ...(base.valueFormat ? { valueFormat: base.valueFormat } : {}) },
     notes,
   };
 }
@@ -512,7 +554,7 @@ function buildScatter(
   xIdx: number,
   measure: (number | null)[],
   labelIdx: number,
-  base: Pick<ChartSpec, 'title' | 'xAxisLabel' | 'yAxisLabel'>,
+  base: Base,
 ): BuildChartResult {
   const xCol = numericColumn(rows, xIdx, columns[xIdx]);
   if ('error' in xCol) return { ok: false, ...xCol, error: `${xCol.error}; a scatter chart needs two numeric columns` };

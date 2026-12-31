@@ -276,8 +276,8 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
     const report = run.report as unknown as Record<string, any>;
     // `repairs` is there only when the verifier asked for one, which the stub does not
     expect(Object.keys(report).sort()).toEqual([
-      'datasets', 'describe', 'domains', 'metrics', 'outcome', 'phases', 'profile', 'relationships', 'review', 'sources',
-      'validation', 'version',
+      'datasets', 'describe', 'domains', 'metrics', 'numberFormats', 'outcome', 'phases', 'profile', 'relationships', 'review',
+      'sources', 'validation', 'version',
     ]);
     expect(report).toMatchObject({ version: 1, outcome: expect.stringMatching(/^completed/), datasets: { selected: 4, generated: 4, failed: [] } });
     for (const name of ['read_context', 'collect_evidence']) {

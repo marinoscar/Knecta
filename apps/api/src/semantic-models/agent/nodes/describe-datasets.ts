@@ -78,7 +78,7 @@ export function createDescribeDatasetsNode(
     const stored: unknown[] = definitionOf(state.regeneration?.base)?.datasets ?? [];
     const results: (OSIDataset | null)[] = new Array(profiles.length).fill(null);
     const tokensUsed = { ...state.tokensUsed };
-    const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [], fieldsWithoutSynonyms: 0 };
+    const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [], fieldsWithoutSynonyms: 0, numberFormats: { accepted: 0, dropped: 0 } };
     let completed = failedTables.length;
 
     // A table that could not be profiled counts as done here
@@ -171,6 +171,8 @@ export function createDescribeDatasetsNode(
             results[i] = result.dataset;
             if (table) calls.push(givenCall(state, 'describe_datasets', [table], context));
             report.needsReview.push(...result.needsReview);
+            report.numberFormats!.accepted += result.numberFormats.accepted;
+            report.numberFormats!.dropped += result.numberFormats.dropped;
             report.fieldsWithoutSynonyms = (report.fieldsWithoutSynonyms ?? 0) + countFieldsWithoutSynonyms(result.dataset);
             emitProgress({
               type: 'table_complete',

@@ -480,6 +480,24 @@ export const MODEL_PHASES = [
   'research_investigate',
 ];
 
+/**
+ * Number formats (NF.1, #1485) came after the snapshots, so they are left out of
+ * the comparison, as every later key is: `format` of a result column and
+ * `formats` of a `step_result` event, wherever a run shows them.
+ */
+function withoutFormats<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(withoutFormats) as T;
+  if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  const object = value as Record<string, unknown>;
+  const column = 'name' in object && 'label' in object && 'type' in object;
+  const stepResult = object.type === 'step_result';
+  return Object.fromEntries(
+    Object.entries(object)
+      .filter(([key]) => !(column && key === 'format') && !(stepResult && key === 'formats'))
+      .map(([key, v]) => [key, withoutFormats(v)]),
+  ) as T;
+}
+
 export function todaysMetadata(metadata: any): any {
   if (!metadata) return metadata;
   const today = pick(metadata, METADATA_KEYS);
@@ -682,7 +700,7 @@ export function wire(spec: Case, coverage: boolean) {
   /** What the run did, in the form the snapshots hold. */
   const captured = () => {
     const answers = stored.map((s) => ({ status: s.status, content: s.content, metadata: todaysMetadata(s.metadata) }));
-    return {
+    return withoutFormats({
       contextPacks: packs,
       calls,
       statements,
@@ -695,7 +713,7 @@ export function wire(spec: Case, coverage: boolean) {
       }),
       answers,
       tracePurposes: traces.map((t) => t.purpose),
-    };
+    });
   };
 
   return { service, prisma, dataAgentService, events, stored, captured };

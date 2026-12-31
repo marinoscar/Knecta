@@ -27,7 +27,7 @@ import { AgentService } from '../agent/agent.service';
 import { DescribeOutputSchema } from '../agent/describe/describe-output';
 import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { batchColumns } from '../agent/prompts/describe-dataset-prompt';
-import type { PromptContext } from '../context/context-block';
+import { contextText, type PromptContext } from '../context/context-block';
 import { ModelContextService, typedContext } from '../context/model-context.service';
 import { resolveRequestContext } from '../context/generation-context';
 import { definitionOf, extractElements, splitChildKey, summarizeFragment } from '../elements/element-document';
@@ -447,7 +447,13 @@ export class DraftsService {
     const takenNames = await this.takenNames(model, 'metric', stored?.key ?? null);
     const call = await job.call(DraftMetricsOutputSchema, prompt, context);
     const result = this.read(call, (candidate) =>
-      finalizeMetricDraft(candidate, { doc: model.model, form, takenNames, declaredOn: stored?.dataset }),
+      finalizeMetricDraft(candidate, {
+        doc: model.model,
+        form,
+        takenNames,
+        declaredOn: stored?.dataset,
+        context: `${contextText(context)}\n${text(req.request)}`,
+      }),
     );
     return { ...result, dropped: [...result.dropped, ...notConsidered(omitted)], traceId: call.traceId };
   }

@@ -117,6 +117,22 @@ describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
     expect(prisma.semanticModel.update).not.toHaveBeenCalled();
   });
 
+  it('PATCH refuses a broken number format with MODEL_INVALID and the element (NF.4)', async () => {
+    const { service, prisma } = setup();
+    const bad = legacyModel();
+    bad.semantic_model[0].datasets[0].fields[0].custom_extensions = [
+      { vendor_name: 'COMMON', data: JSON.stringify({ knecta: { number_format: { kind: 'percent' } } }) },
+    ];
+
+    const err = await service.update('m-1', { model: bad }, asAdmin('u-1')).catch((e) => e);
+    expect(err).toBeInstanceOf(UnprocessableEntityException);
+    expect(err.getResponse()).toMatchObject({
+      code: 'MODEL_INVALID',
+      details: { problems: [{ pointer: '/semantic_model/0/datasets/0/fields/0/custom_extensions', code: 'structural' }] },
+    });
+    expect(prisma.semanticModel.update).not.toHaveBeenCalled();
+  });
+
   it('PATCH of name only does not touch the spec columns', async () => {
     const { service, prisma } = setup();
     await service.update('m-1', { name: 'New' }, asAdmin('u-1'));

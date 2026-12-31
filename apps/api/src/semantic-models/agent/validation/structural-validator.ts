@@ -1,4 +1,5 @@
 import { datasetLabel, knectaValue } from '../osi/knecta-extensions';
+import { numberFormatProblems } from '../osi/number-format-value';
 
 /** Where a fatal issue is, for an editor that marks it (SMA.2, #620). Names only, never a value. */
 export interface StructuralProblem {
@@ -287,6 +288,10 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
     }
   }
 
+  // 9. Number formats of fields and metrics (NF.4). A pass of its own: the checks above skip
+  // the fields of a dataset that is broken in another way
+  numberFormatIssues(definition).forEach((p) => fatal(p.pointer, p.label, p.message));
+
   return {
     isValid: fatalIssues.length === 0,
     fatalIssues,
@@ -294,6 +299,33 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
     fixedIssues,
     warnings,
   };
+}
+
+/** The broken `number_format` values of the fields and metrics, each pointing at its element. */
+export function numberFormatIssues(definition: unknown): Array<StructuralProblem & { label: string }> {
+  const out: Array<StructuralProblem & { label: string }> = [];
+  const named = (e: unknown) => {
+    const name = (e as { name?: unknown }).name;
+    return typeof name === 'string' && name ? ` "${name}"` : '';
+  };
+  const each = (list: unknown, pointer: string, label: string) => {
+    (Array.isArray(list) ? list : []).forEach((element, i) => {
+      if (!isObject(element)) return;
+      for (const message of numberFormatProblems(element)) {
+        out.push({ pointer: `${pointer}/${i}/custom_extensions`, label: `${label}[${i}]${named(element)}`, message });
+      }
+    });
+  };
+  const def = (isObject(definition) ? definition : {}) as { datasets?: unknown; metrics?: unknown };
+  (Array.isArray(def.datasets) ? def.datasets : []).forEach((ds, i) => {
+    if (!isObject(ds)) return;
+    const d = ds as { fields?: unknown; metrics?: unknown };
+    const at = `Dataset[${i}]${named(ds)}`;
+    each(d.fields, `/semantic_model/0/datasets/${i}/fields`, `${at}.fields`);
+    each(d.metrics, `/semantic_model/0/datasets/${i}/metrics`, `${at}.metrics`);
+  });
+  each(def.metrics, '/semantic_model/0/metrics', 'Metric');
+  return out;
 }
 
 /**

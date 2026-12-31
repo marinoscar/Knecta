@@ -144,6 +144,8 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
     return report;
   }
 
+  const numberFormat = (format: Record<string, unknown>) => [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { number_format: format } }) }];
+
   const rich = () => ({
     version: '0.1.1',
     semantic_model: [
@@ -161,7 +163,7 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
             fields: [
               { name: 'id', expression: expr('id') },
               { name: 'number', expression: expr('number'), description: 'x'.repeat(40_000) },
-              { name: 'year', expression: expr('year') },
+              { name: 'year', expression: expr('year'), custom_extensions: numberFormat({ kind: 'year' }) },
               { name: 'amount', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'amount' }, { dialect: 'SNOWFLAKE', expression: '"AMOUNT"' }] } },
             ],
           },
@@ -173,7 +175,7 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
           },
           { name: 'tickets', source: 'support.public.tickets', fields: [{ name: 'id', expression: expr('id') }] },
         ],
-        metrics: [{ name: 'revenue', expression: expr('SUM(orders.amount)') }],
+        metrics: [{ name: 'revenue', expression: expr('SUM(orders.amount)'), custom_extensions: numberFormat({ kind: 'unit', unit: 'a;b' }) }],
       },
     ],
   });
@@ -217,6 +219,28 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
     const after = await stateOf(id);
     expect(after.versions).toBe(before.versions + 1);
     expect(result).toMatchObject({ modelVersion: before.model.modelVersion + 1, needsReview: 0 });
+  });
+
+  it('changes and empties a number format, as one version', async () => {
+    const id = await makeModel('number formats', rich(), ['shop', 'support']);
+    const bytes = await exported(id);
+    await api('get', `/${id}/history`).expect(200);
+    const before = await stateOf(id);
+    const book = new Book(bytes)
+      .edit('Fields', 'Field', 'year', 'Number format', '')
+      .edit('Metrics', 'Name', 'revenue', 'Number format', 'Amount; 2 decimals; USD');
+
+    const { jobId, report } = await checked(id, book.bytes());
+    expect(report.changes.map((c: any) => [c.kind, c.fields])).toEqual([
+      ['field', ['Number format']],
+      ['metric', ['Number format']],
+    ]);
+    await imported(id, jobId);
+
+    const [model] = (await documentOf(id)).semantic_model;
+    expect(model.datasets[0].fields[2].custom_extensions).toBeUndefined();
+    expect(model.metrics[0].custom_extensions).toEqual(numberFormat({ kind: 'amount', decimals: 2, currency: 'USD' }));
+    expect((await stateOf(id)).versions).toBe(before.versions + 1);
   });
 
   it('renames an accepted field: the same element row, still accepted, and its history', async () => {

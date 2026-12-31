@@ -6,6 +6,9 @@
  */
 import { z } from 'zod';
 import type { OSIAIContext, OSIDataset, OSIField } from '../osi/types';
+import { setKnectaValues } from '../osi/knecta-extensions';
+import { NumberFormatAnswerSchema } from '../osi/number-format-proposal';
+import { NUMBER_FORMAT_VALUE, StoredNumberFormat } from '../osi/number-format-value';
 import { formatDatasetSource } from '../../sources/dataset-source';
 import type { ColumnProfile, TableProfile } from '../profile/table-profile';
 import { resolveTimeFlag } from '../utils/time-flag';
@@ -29,6 +32,7 @@ export const DescribeFieldSchema = z.object({
     .array(z.string())
     .max(MAX_SYNONYMS)
     .describe('0-5 words a business user would type for this column (alternate terms, expanded abbreviation, domain words); empty when the meaning is unknown'),
+  number_format: NumberFormatAnswerSchema,
 });
 
 export const DescribeOutputSchema = z.object({
@@ -46,8 +50,16 @@ export const DescribeOutputSchema = z.object({
   fields: z.array(DescribeFieldSchema),
 });
 
-export type DescribeOutput = z.infer<typeof DescribeOutputSchema>;
-export type DescribeField = z.infer<typeof DescribeFieldSchema>;
+/**
+ * How an answer is read: a proposed number format that is absent or wrong
+ * never rejects the answer (`acceptProposedFormat` decides on it).
+ */
+const ReadDescribeOutputSchema = DescribeOutputSchema.extend({
+  fields: z.array(DescribeFieldSchema.extend({ number_format: z.unknown() })),
+});
+
+export type DescribeOutput = z.infer<typeof ReadDescribeOutputSchema>;
+export type DescribeField = DescribeOutput['fields'][number];
 
 /** Validation of one answer against the schema and the columns the call covered. */
 export type DescribeValidation =
@@ -68,7 +80,7 @@ function formatZodError(error: z.ZodError): string {
  * told which ones. Pure.
  */
 export function validateDescribeAnswer(candidate: unknown, batchColumns: string[]): DescribeValidation {
-  const parsed = DescribeOutputSchema.safeParse(candidate);
+  const parsed = ReadDescribeOutputSchema.safeParse(candidate);
   if (!parsed.success) {
     return { ok: false, error: formatZodError(parsed.error) };
   }
@@ -178,6 +190,8 @@ export function buildDataset(
   profile: DatasetTable,
   databaseName: string,
   answer?: { dataset: DescribeOutput['dataset']; fields: DescribeField[] },
+  /** Accepted number formats by lower-case column name (NF.6). */
+  numberFormats?: ReadonlyMap<string, StoredNumberFormat>,
 ): { dataset: OSIDataset; needsReview: NeedsReview[] } {
   const byName = new Map((answer?.fields ?? []).map((f) => [f.name.toLowerCase(), f]));
   const needsReview: NeedsReview[] = [];
@@ -200,6 +214,8 @@ export function buildDataset(
       ...(description ? { description } : {}),
       ai_context: { synonyms: sanitizeSynonyms(a?.synonyms, col.name) } as OSIAIContext,
     };
+    const format = numberFormats?.get(col.name.toLowerCase());
+    if (format) setKnectaValues(field as unknown as Record<string, unknown>, { [NUMBER_FORMAT_VALUE]: format });
     return field;
   });
 

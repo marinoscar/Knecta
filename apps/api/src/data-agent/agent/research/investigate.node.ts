@@ -6,6 +6,8 @@ import { resolveGraphModels } from '../phase-models';
 import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
 import { SOURCE_CHANGED } from '../utils/source-changes';
 import { answeringSteps } from '../utils/step-engine';
+import { columnFormatsOf, formatOfInputColumns } from '../utils/column-formats';
+import { describeResultColumns } from '../utils/result-columns';
 import { isSourceRefusal, refusal, SEVERAL_CONNECTIONS, routeSteps, unknownConnection, type AnswerRoute } from '../utils/source-routing';
 import { orAborted } from '../../../semantic-models/catalog/catalog-listing';
 import { ResearchBudget, ResearchBudgetStopError, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
@@ -408,6 +410,21 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
             truncated: data.truncated,
           },
           executedAt: outcome.combine.query?.executedAt,
+          // NF.1: the formats of the combined columns, from those of the results it joins
+          columns: describeResultColumns(
+            data.columns,
+            data.rows,
+            new Map(),
+            columnFormatsOf({
+              columns: data.columns,
+              rows: data.rows,
+              sql: outcome.combine.query?.sql ?? '',
+              databaseType: 'duckdb',
+              formatOfColumn: formatOfInputColumns(inputs.map((d) => d.columns)),
+              ...(deps.graph.modelFormats ? { formatOfMetric: deps.graph.modelFormats.formatOfMetric } : {}),
+              onError: (errorKind) => logger.warn(`column_formats_failed subQuestion=${sq.id} errorKind=${errorKind}`),
+            }),
+          ),
           // DA4.15: the evidence links the step to its entry in metadata.executedQueries
           ...(outcome.combine.query?.queryId ? { queryId: outcome.combine.query.queryId } : {}),
         };

@@ -200,3 +200,17 @@ describe('buildRowFallbackAnswer', () => {
     expect(text.endsWith('**Caveats**\n- Caveat A')).toBe(true);
   });
 });
+
+describe('a percent written for a fraction (NF.8)', () => {
+  const steps = [{ columns: ['region', 'share'], rows: [['EU', 0.125], ['US', 0.875]], rowCount: 2, truncated: false }];
+
+  it('counts 12.5% as supported by the row value 0.125', () => {
+    expect(checkAnswerNumbers({ answer: 'EU holds 12.5% of the total.', steps })).toEqual({ outcome: 'ok', cited: 1, supported: 1 });
+  });
+
+  it('counts a fraction with no other support as supported too', () => {
+    // One cell only: no sum, difference or ratio could give 12.5
+    const one = [{ columns: ['share'], rows: [[0.125]], rowCount: 1, truncated: false }];
+    expect(checkAnswerNumbers({ answer: 'The share is 12.5%.', steps: one })).toEqual({ outcome: 'ok', cited: 1, supported: 1 });
+  });
+});

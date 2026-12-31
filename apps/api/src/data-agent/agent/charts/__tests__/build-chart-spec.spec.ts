@@ -14,6 +14,7 @@ import {
   chartAlternatives,
 } from '../build-chart-spec';
 import { ChartSpecSchema } from '../../nodes/executor.node';
+import type { NumberFormat } from '../../../../common/format/number-format';
 
 function ok(result: ReturnType<typeof buildChartSpec>) {
   if (!result.ok) throw new Error(`expected ok, got error: ${result.error}`);
@@ -599,5 +600,60 @@ describe('chartAlternatives (DA4.21)', () => {
 
   it('chartAlternatives always includes the spec type', () => {
     expect(chartAlternatives({ type: 'pie', title: 't', slices: [] })).toEqual(['pie']);
+  });
+});
+
+describe('number formats of a chart (NF.3, #1487)', () => {
+  const amount: NumberFormat = { kind: 'amount', decimals: 2, currency: 'USD', source: 'model' };
+  const count: NumberFormat = { kind: 'count', decimals: 0, source: 'sql' };
+  const columns = ['region', 'revenue', 'orders', 'month'];
+  const rows = [
+    ['North', '12480350.75', 120, 1],
+    ['South', '15906120.40', 80, 2],
+  ];
+  const formats = [null, amount, count, null];
+  const built = (over: Partial<ChartIntent>, f: Array<NumberFormat | null> = formats) =>
+    ok(buildChartSpec(intent(over), columns, rows, f)).spec;
+
+  it.each(['bar', 'line', 'pie'] as const)('states the measure format of a %s chart and keeps the raw numbers', (type) => {
+    const spec = built({ type });
+    expect(spec.valueFormat).toEqual(amount);
+    expect(spec.xFormat).toBeUndefined();
+    const numbers = type === 'pie' ? spec.slices!.map((s) => s.value) : spec.series![0].data;
+    expect([...numbers].sort()).toEqual([12480350.75, 15906120.4]);
+    expect(spec.series?.[0].format).toBeUndefined();
+  });
+
+  it('takes the format of the first measure and marks only the series that differ', () => {
+    const spec = built({ y: ['revenue', 'orders'] });
+    expect(spec.valueFormat).toEqual(amount);
+    expect(spec.series![0]).not.toHaveProperty('format');
+    expect(spec.series![1].format).toEqual(count);
+  });
+
+  it('does not mark a series whose format writes the same, whatever rule decided it', () => {
+    const spec = built({ y: ['revenue', 'orders'] }, [null, amount, { ...amount, source: 'sql' }, null]);
+    expect(spec.series![1]).not.toHaveProperty('format');
+  });
+
+  it('gives every series of a pivot the one measure format', () => {
+    const spec = built({ x: 'month', series: 'region' });
+    expect(spec.valueFormat).toEqual(amount);
+    expect(spec.series).toHaveLength(2);
+    for (const s of spec.series!) expect(s).not.toHaveProperty('format');
+  });
+
+  it('states the format of both axes of a scatter', () => {
+    const spec = built({ type: 'scatter', x: 'orders', y: ['revenue'] });
+    expect(spec.xFormat).toEqual(count);
+    expect(spec.valueFormat).toEqual(amount);
+  });
+
+  it('keeps the format on the alternatives-bearing spec and adds nothing without formats', () => {
+    const unformatted = ok(buildChartSpec(intent({}), columns, rows)).spec;
+    for (const spec of [unformatted, built({}, []), built({ type: 'scatter', x: 'orders' }, [null, null, null, null])]) {
+      expect(spec).not.toHaveProperty('valueFormat');
+      expect(spec).not.toHaveProperty('xFormat');
+    }
   });
 });

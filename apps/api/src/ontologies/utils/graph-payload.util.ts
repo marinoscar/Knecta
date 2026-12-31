@@ -245,7 +245,8 @@ export function graphRows(model: unknown, sources: readonly SourceRef[] = [], he
         expressions: JSON.stringify(expressions),
         synonyms: extractSynonyms(metric.ai_context),
         aiContext: flattenAiContext(metric.ai_context),
-        yaml: yaml.dump(metric, YAML_OPTIONS),
+        // Without its number format (NF.4): no prompt reads how a value is shown
+        yaml: yaml.dump(withKnectaInline(metric, 'metric'), YAML_OPTIONS),
         datasets: usedDatasets,
         unresolved: usedDatasets.length === 0,
       };

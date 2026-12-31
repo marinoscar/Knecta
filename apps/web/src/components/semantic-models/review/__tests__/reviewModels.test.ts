@@ -156,6 +156,7 @@ describe('metric document edits', () => {
       description: 'Revenue',
       question: 'What was revenue?',
       synonyms: ['sales'],
+      numberFormat: null,
     });
   });
 

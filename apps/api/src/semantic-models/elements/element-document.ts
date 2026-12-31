@@ -14,7 +14,8 @@
 
 import { sourceColumnOf } from './source-columns';
 import { statedSourceKey } from '../sources/dataset-source';
-import { copyKnectaDisplayOnly, datasetLabel, knectaValue, withKnectaInline } from '../agent/osi/knecta-extensions';
+import { copyKnectaDisplayOnly, datasetLabel, knectaValue, withKnectaInline, carryPresentationValues } from '../agent/osi/knecta-extensions';
+import { readNumberFormat } from '../agent/osi/number-format-value';
 
 export const ELEMENT_KINDS = ['dataset', 'field', 'relationship', 'metric'] as const;
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
@@ -118,13 +119,14 @@ export function elementId(kind: ElementKind, key: string): string {
  * (inline), so a document normalized by SMQ.4 (values in custom_extensions)
  * does not read as an edit of the same document stored before it. A dataset's
  * content leaves out its fields and metrics (they are elements of their own).
+ * A number format (NF.4) is kept: changing it edits the element.
  */
 export function elementContent(kind: ElementKind, fragment: Record<string, unknown>): Record<string, unknown> {
   if (kind === 'dataset') {
     const { fields: _f, metrics: _m, ...own } = withKnectaInline(fragment, 'dataset', { keepIdentity: true });
     return own;
   }
-  return kind === 'metric' ? fragment : withKnectaInline(fragment, kind);
+  return kind === 'metric' ? fragment : withKnectaInline(fragment, kind, { keepPresentation: true });
 }
 
 /** Every element of a document, in document order. Unnamed entries are skipped. */
@@ -482,7 +484,9 @@ export function summarizeFragment(kind: ElementKind, fragment: Obj | null | unde
     };
   }
   const context = kind === 'metric' ? metricContext(fragment) : null;
+  const numberFormat = readNumberFormat(fragment);
   return {
+    ...(numberFormat ? { numberFormat } : {}),
     expression: firstExpression(fragment.expression),
     ...(label ? { label } : {}),
     ...(description ? { description } : {}),
@@ -500,7 +504,8 @@ export function summarizeFragment(kind: ElementKind, fragment: Obj | null | unde
  * SMQ.16: put a regenerated version of an element in place of the current one,
  * in a copy of the document. A dataset takes the version's own properties and
  * keeps its fields and metrics (they are elements of their own); any other
- * element is replaced whole. The element keeps its key.
+ * element is replaced whole. The element keeps its key, and a field or metric
+ * the number format it has (NF.4): the version's is taken only when it has none.
  */
 export function replaceElementFragment(doc: unknown, kind: ElementKind, key: string, fragment: Record<string, unknown>): Obj {
   const copy = clone(doc) as Obj;
@@ -521,7 +526,8 @@ export function replaceElementFragment(doc: unknown, kind: ElementKind, key: str
     // SMQ.19: the domain is not part of a dataset's version; the one it has stays
     copyKnectaDisplayOnly(current, at.list[at.index], 'dataset');
   } else {
-    at.list[at.index] = { ...next, name: current.name };
+    const replaced = { ...next, name: current.name };
+    at.list[at.index] = kind === 'relationship' ? replaced : carryPresentationValues(current, replaced, kind);
   }
   return copy;
 }

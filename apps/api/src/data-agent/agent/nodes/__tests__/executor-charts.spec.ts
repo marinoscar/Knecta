@@ -134,6 +134,7 @@ describe('executor charts built in code', () => {
         { label: 'N', value: 1 },
       ],
       alternatives: ['bar', 'pie'],
+      valueFormat: { kind: 'number', decimals: 0, source: 'default' },
     });
   });
 
@@ -267,6 +268,29 @@ describe('executor charts built in code', () => {
     expect(r2.chartSpec!.series![0].data).toHaveLength(150);
     expect(sandbox.executeCode).not.toHaveBeenCalled();
     expect(llm.invoke).not.toHaveBeenCalled();
+  });
+
+  it('states the number format of the step it draws, also an earlier one (NF.3)', async () => {
+    discovery.executeQuery.mockResolvedValue({
+      data: { rowCount: 2, columns: ['region', 'revenue'], rows: [['N', '12480350.75'], ['S', '15906120.40']] },
+    });
+    const result = await makeNode()(
+      state(
+        [step({ id: 1 }), step({ id: 2, strategy: 'python', dependsOn: [1], chartType: 'bar', description: 'Chart it' })],
+        [
+          spec({
+            fullSql: 'SELECT region, ROUND(SUM(amount), 2) AS revenue FROM orders GROUP BY region',
+            expectedColumns: ['region', 'revenue'],
+          }),
+        ],
+      ),
+    );
+    const [first, second] = result.stepResults!;
+    const format = first.columns![1].format;
+    expect(format).toMatchObject({ kind: 'number', decimals: 2, source: 'sql' });
+    expect(second.columns).toBeUndefined();
+    expect(second.chartSpec!.valueFormat).toEqual(format);
+    expect(second.chartSpec!.series![0].data).toEqual([12480350.75, 15906120.4]);
   });
 
   it('leaves Python charts for sql_then_python steps without chartType unchanged', async () => {

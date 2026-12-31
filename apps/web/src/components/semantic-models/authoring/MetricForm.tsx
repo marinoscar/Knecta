@@ -14,11 +14,14 @@ import type { SuggestionTarget } from '../../../services/semanticModelSuggestion
 import { formulaFields, mergeSynonyms, metricValues, tidyMetricValue, withMetricValue, type MetricValues } from '../review/metricDocument';
 import { SuggestButton } from '../suggestions/SuggestButton';
 import { SuggestionPanel } from '../suggestions/SuggestionPanel';
+import { problemsAt } from './draftProblems';
 import { FormulaInput } from './FormulaInput';
+import { NumberFormatInput } from './NumberFormatInput';
+import { isNumberFormatProblem } from './numberFormatValue';
 import type { ElementEditor } from './useElementEditor';
 
 /** The plain text inputs. */
-type TextKey = Exclude<keyof MetricValues, 'synonyms' | 'expression'>;
+type TextKey = Exclude<keyof MetricValues, 'synonyms' | 'expression' | 'numberFormat'>;
 
 export interface MetricFormProps {
   editor: ElementEditor;
@@ -45,6 +48,14 @@ export function MetricForm({ editor: e, modelId, document, suggestFor }: MetricF
     if (next.length > values.synonyms.length) set('synonyms', next);
   };
 
+  // The display name and the number format share the pointer of the extension: the message tells them apart
+  const formatProblems = e.problems.filter((p) => isNumberFormatProblem(p.message));
+  const fieldProps: ElementEditor['fieldProps'] = (pointer, helper, deep) => {
+    if (pointer !== '/custom_extensions') return e.fieldProps(pointer, helper, deep);
+    const own = problemsAt(e.problems, pointer, deep).filter((p) => !isNumberFormatProblem(p.message));
+    return { error: own.length > 0, helperText: own.length > 0 ? own.map((p) => p.message).join(' ') : helper };
+  };
+
   /** A text input of the fragment, with the problems at its pointer. */
   const field = (key: TextKey, label: string, pointer: string, deep = false) => (
     <TextField
@@ -56,7 +67,7 @@ export function MetricForm({ editor: e, modelId, document, suggestFor }: MetricF
       multiline={key === 'description'}
       required={key === 'name' && !e.readOnly}
       InputProps={{ readOnly: e.readOnly, ...(key === 'name' ? { sx: { '& input': { fontFamily: 'monospace' } } } : {}) }}
-      {...e.fieldProps(pointer, undefined, deep)}
+      {...fieldProps(pointer, undefined, deep)}
     />
   );
 
@@ -105,6 +116,12 @@ export function MetricForm({ editor: e, modelId, document, suggestFor }: MetricF
         fields={fields}
         error={formula.error}
         helperText={formula.helperText}
+      />
+      <NumberFormatInput
+        value={values.numberFormat}
+        onChange={(v) => set('numberFormat', v)}
+        readOnly={e.readOnly}
+        error={formatProblems.map((p) => p.message).join(' ') || undefined}
       />
       <Box>
         {field('description', 'Description', '/description')}
