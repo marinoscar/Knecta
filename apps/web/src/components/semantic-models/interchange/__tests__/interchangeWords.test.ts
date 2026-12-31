@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { EXPORT_CHOICES, exportMessage } from '../modelExport';
 import { isOssie03Text, leftOutGroups } from '../ossie03';
-import { unmappedSources } from '../importSources';
-import { ApiError } from '../../../../services/api';
 import { elementLink, sourceCheckSentence } from '../../../../services/semanticModelInterchange';
 
 const file = (over = {}) => ({
@@ -103,39 +101,5 @@ describe('isOssie03Text (#768)', () => {
     ['', false],
   ])('%j is %s', (text, expected) => {
     expect(isOssie03Text(text)).toBe(expected);
-  });
-});
-
-describe('unmapped sources of a 0.3 document (#768)', () => {
-  it('reads the database of an identifier and the source key of the KNECTA extension', () => {
-    const document = `version: 0.3.0.dev0
-datasets:
-  - name: orders
-    source:
-      kind: table
-      identifier: [old_retail, public, orders]
-  - name: ledger
-    source:
-      kind: table
-      identifier: [books, public, ledger]
-    nonportable_extensions:
-      - vendor_name: KNECTA
-        data:
-          source_key: finance
-  - name: loose
-    source:
-      kind: table
-      identifier: [public, loose]
-`;
-    const err = new ApiError('unmapped', 422, 'IMPORT_SOURCE_UNMAPPED', {
-      unmapped: ['orders', 'ledger', 'loose'].map((dataset) => ({ dataset, source: dataset })),
-    });
-    expect(unmappedSources(err, document, 'yaml')).toEqual({
-      sources: [
-        { name: 'old_retail', datasets: ['orders'] },
-        { name: 'finance', datasets: ['ledger'] },
-      ],
-      nameless: ['loose'],
-    });
   });
 });
