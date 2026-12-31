@@ -161,7 +161,7 @@ const nf = new Intl.NumberFormat('en');
 
 /** What the canvas does not show, in words: always said when the graph is drawn in part. */
 export function drawnPartText(part: DrawnPart, total: number, centre: string): string {
-  const parts = [`Showing ${nf.format(part.datasets)} of ${nf.format(total)} datasets, around ${centre}.`];
+  const parts = [`Showing ${nf.format(part.datasets)} of ${nf.format(total)} tables, around ${centre}.`];
   if (part.datasetsLeftOut > 0) {
     parts.push(`${nf.format(part.datasetsLeftOut)} more within reach ${part.datasetsLeftOut === 1 ? 'is' : 'are'} not drawn: the limit is ${DATASET_DRAW_LIMIT}.`);
   }

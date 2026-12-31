@@ -89,19 +89,23 @@ A semantic model also needs [access to it](ACCESS-CONTROL.md#7-semantic-models):
 
 The mocks are drawn by `docs/ux/mocks/excel-workbooks/source/build.mjs` (`xvfb-run -a node build.mjs <output folder> <node_modules/@fontsource>`, never headless). A change to a mock is made there and needs the owner's approval.
 
-![Import preview: four totals and the list of what will change](../ux/mocks/excel-workbooks/06-import-preview-dark.png)
+The built screen:
+
+![Import preview: four totals and the list of what will change](../ux/screenshots/web-excel-import-preview-desktop-dark.png)
 
 #### Web behaviour
 
 The shared screens are in `apps/web/src/components/excel/`; progress uses `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice` and `usePolling` (every 3 s), following `SynonymJobCard` (`docs/UX-DESIGN-SYSTEM.md` §9.9).
 
 - **Export.** **Excel workbook** is first in the Export menu, above YAML and JSON. The card reads "Preparing your Excel workbook", with the steps "Read the semantic model", "Write the workbook", "Keep it ready for you", and **Stop** (asks first). When done: "Your workbook is ready", **Download**, "Kept until" and **Close**; if the person started it on this page and never left, the download starts by itself, once. When failed: the sentence for the code and **Try again**.
-- **Import.** The first choice is **Excel workbook** (default) or **YAML or JSON** (today's dialog, unchanged). Pick or drop one `.xlsx`, choose **Merge** (default) or **Replace**; links **Export this model first** and **Download a blank template**. **Check the file**, then the step card in the dialog ("Read the workbook", "Check each row", "Check the whole model", "Look up the tables", "Compare with the model"), with **Stop** and **Close** (mock 05).
+- **Import.** The first choice is **Excel workbook** (default) or **YAML or JSON** (the same window over the document routes, see below). Pick or drop one `.xlsx`, choose **Merge** (default) or **Replace**; links **Export this model first** and **Download a blank template**. **Check the file**, then the step card in the dialog ("Read the workbook", "Check each row", "Check the whole model", "Look up the tables", "Compare with the model"), with **Stop** and **Close** (mock 05).
 - **Preview.** The file with **Choose another file**; totals Added, Changed, Renamed, Removed; then "What will change", removals first, then the changes also made in Knecta. The first five rows, then **Show n more changes**. No change: "This workbook changes nothing." with only **Close**.
 - **Problems.** "n rows need fixing": row, column and sentence, grouped by sheet. **Import** is off with the reason beside it.
 - **Import.** **Import n changes** shows the step card with "Save the changes" (no Stop in that step). When it removes something, a confirmation names the counts first. Done: the dialog closes and the page shows "Imported n changes" with **See the changes** and **Close**.
-- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is offered only while the ontology is `ready` with no build running; during a build the page says "You can import when the build has ended." Never a technical name where there is a display name. The page header holds **Import business model** (first asks Excel workbook or YAML or JSON) and **Export**, with **Excel workbook** first and then **Export to RDF**. A concept that is connected to data already is named in its own warning with a link to it, which opens in a new tab so that the check stays open. Beside "Download a blank template" the screen says that the template has example rows to replace.
-- **Elsewhere.** The header's work in progress names `excel_export`, `excel_check` and `excel_import`; a click opens the page with `?excel=<jobId>`, which shows that job. The parameter stays while the dialog shows a check or a running import, so a reload shows it again; it goes when the dialog closes, another check starts or the import starts. For an export or a completed import it is removed at once. A job whose dialog is closed shows `JobStatusCompact` with **See progress**; a finished check nobody opened says "Your check is ready" with **See the result**. After three failed polls, the connection notice. A code is never shown; every step, job code and row problem has a sentence.
+- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is offered only while the ontology is `ready` with no build running; during a build the page says "You can import when the build has ended." Never a technical name where there is a display name. The page header holds **Import business model** (first asks Excel workbook or YAML or JSON) and **Export**, which opens a window with the complete package, **Excel workbook**, separate YAML or JSON files and RDF (`docs/specs/ONTOLOGY.md`, "Package"). A concept that is connected to data already is named in its own warning with a link to it, which opens in a new tab so that the check stays open. Beside "Download a blank template" the screen says that the template has example rows to replace.
+- **YAML or JSON of an ontology** (OSL.8). One `.yaml`, `.yml` or `.json` file and, optionally, a data links file (10 MB together), Merge or Replace, **Check the file**. A job that ends within a second goes straight to its result; a longer one shows the card ("Read the file", "Check each concept", "Check the data links", "Compare with the ontology"). The report has no sheets or rows. An import that still runs, a closed window, a reload (`?document=<jobId>`) and work in progress behave as for a workbook. The links a file cannot keep are listed after the changes; for a file of another or an unknown semantic model the person chooses **Leave them out** or **Use the ones that fit**; the same applies to a workbook.
+- **YAML or JSON of a semantic model** (OSL.14). The same window, for an existing model (**Import**) and a new one (**From a file**): one `.yaml`, `.yml` or `.json` file (10 MB); the card ("Read the file", "Check the whole model", "Look up the tables", "Compare with the model"); a file with databases the model does not have asks which connection each is, then **Check again** (an existing model uploads the file again; a new one does not). Problems show the pointer and link to the element; concepts that lose their data, what a 0.3 document loses, the source check and automatic fixes are shown. An element the file changes waits for a review again, and the window says so ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md)).
+- **Elsewhere.** The header's work in progress names `excel_export`, `excel_check`, `excel_import`, `document_check` and `document_import`; a click opens the page with `?excel=<jobId>`, which shows that job. The parameter stays while the dialog shows a check or a running import, so a reload shows it again; it goes when the dialog closes, another check starts or the import starts. For an export or a completed import it is removed at once. A job whose dialog is closed shows `JobStatusCompact` with **See progress**; a finished check nobody opened says "Your check is ready" with **See the result**. After three failed polls, the connection notice. A code is never shown; every step, job code and row problem has a sentence.
 
 ## 2. The two workbooks
 
@@ -167,7 +171,9 @@ The steps are: **Edit or add rows**; **Look at Check**; **Import into Knecta**; 
 
 Format `knecta.semantic-model.xlsx/v1`. **One function, `modelRows`, turns an element into cells**, for the export and for the comparison of the import.
 
-![The Fields sheet of the semantic model workbook](../ux/mocks/excel-workbooks/12-workbook-semantic-model-dark.png)
+A design drawing of the workbook, not a picture of a file Knecta wrote:
+
+![Design drawing: the Fields sheet of the semantic model workbook](../ux/mocks/excel-workbooks/12-workbook-semantic-model-dark.png)
 
 **Datasets** (`tblDatasets`, frozen after Name)
 
@@ -260,7 +266,7 @@ Without decimals that part is left out. Reading ignores letter case and extra sp
 
 **`_knecta`**: `format`, `semantic_model_id`, `model_version`, `exported_at` (UTC, ISO), `other_sheets_note` (one sentence: do not edit).
 
-**Start here** facts: Model, Description, Exported (UTC), Version, and "Kept but not shown: anything Knecta stores that has no column here stays as it is."
+**Start here** facts: Model, Description, Exported (UTC), Version, and "Connections" (their names), "Used by" (the number of ontologies on the model), and "Kept but not shown: anything Knecta stores that has no column here stays as it is."
 
 **Template**: the same sheets with a small consistent example from Adventure Works (two datasets of four fields each, one relationship, one metric, one domain; one field has the number format `Amount; 2 decimals; USD`), no ids, no version, and "Example rows: replace them with yours." in the facts.
 
@@ -351,9 +357,9 @@ A Kind of cell is not checked in Excel (it can hold several names); the server c
 
 **Knecta ID**: a concept has the id of its `ontology_concepts` row; an attribute and a relationship `<concept row id>/<relationship name>`.
 
-**`_knecta`**: `format`, `ontology_id`, `layer_version`, `exported_at`.
+**`_knecta`**: `format`, `ontology_id`, `layer_version`, `exported_at` and, when the ontology has a semantic model the person who exports may use, `semantic_model_id`, `semantic_model_name`, `semantic_model_version` (OSL.8, #1511). The format did not change; a file without these keys is read as of an unknown model.
 
-**Start here** facts: Ontology, Description, Exported (UTC), Version, "No data needed: a concept can exist before any data does. Leave the data columns empty.", and "Kept but not shown" with the kinds this ontology really has, in words, from `notShown` (rules, calculated concepts, relationships of three concepts or more, and so on).
+**Start here** facts: Ontology, Description, Exported (UTC), Version, Data from (the semantic model and its version), Connections, With data (concepts, attributes, relationships), "No data needed: a concept can exist before any data does. Leave the data columns empty.", What the columns mean, Import it safely, and "Not in this file" with the kinds this ontology really has, in words, from `notShown` (rules, calculated concepts, relationships of three concepts or more, and so on). For a model the person may not use, Data from says `A semantic model you have no access to`, and the file has no model name, id, connection or data cell.
 
 **Template**: Sales order, Customer and Product with attributes and two relationships, data columns empty.
 
@@ -437,13 +443,32 @@ Problems of the existing checks point into the document; they are given a sheet 
 4. **Changed concepts**, and new ones with attributes or relationships: one `composeEdit` each. Start from the body `composedConcept` gives for the concept as it is now, then set the changed cells. `composeEdit` removes what the body leaves out, so in Merge the body holds all stored attributes and relationships, also those with no row. An existing one keeps its `name`; a new one has none. A renamed concept's new technical name is carried through the rest of the loop.
 5. **Kind of** is not part of the form: `extends` is set directly, only when the cell changed. Entries that are not entity concepts stay. A circle is found by the validator.
 6. **Removed concepts** (Replace only, §5).
-7. **Data columns.** Connecting data is done by a person (`docs/specs/ONTOLOGY.md`). Only a concept with **no mapping** can be connected, through `buildMappings` (`mapping-suggestions/mapping-builder.ts`), which checks every field and declared relationship; a mapping is never written by hand. One concept reads one dataset. A changed data cell on a concept that has a mapping changes nothing and gives the warning `ALREADY_CONNECTED` ("Change the data of this concept in Knecta."). A filled data cell on an ontology without a semantic model is the problem `NO_SEMANTIC_MODEL`.
+7. **Data columns.** Connecting data is done by a person (`docs/specs/ONTOLOGY.md`). Only a concept with **no mapping** can be connected, through `buildMappings` (`mapping-suggestions/mapping-builder.ts`), which checks every field and declared relationship; a mapping is never written by hand. One concept reads one dataset. A changed data cell on a concept that has a mapping changes nothing and gives the warning `ALREADY_CONNECTED` ("Change the data of this concept in Knecta."). A data link that does not fit is left out and is a **warning**, never an error (see "Data links" below).
 
-`ComposeInvalid` paths such as `attributes[3].displayName` become sheet, row and column. Problem codes besides those above: `UNKNOWN_CONCEPT` (with "Did you mean"), `SEVERAL_DATASETS`, `ALREADY_CONNECTED` (a warning), `NO_SEMANTIC_MODEL`, `UNKNOWN_FIELD`, `UNKNOWN_RELATIONSHIP`, `NAME_MISSING`, `CELL_REQUIRED`, `CELL_WAS_CUT`, `VALUE_NOT_ALLOWED`, `COLUMNS_MISSING`, `SHEET_EMPTY`, `NAME_DUPLICATE`, `NAME_TOO_LONG` and `TEXT_TOO_LONG` (the limits of the concept form: 500 characters for a name, 20,000 for a description, 1,000 synonyms), and `ONTOLOGY_INVALID` for what the validator of the business layer refuses, at the row it comes from when that can be told. A Replace whose Concepts sheet has no rows removes nothing, attributes and relationships included (domains follow the Domains sheet, 2.3). Domain codes: `DOMAIN_NAME_INVALID`, `DOMAINS_MERGED` (a warning).
+`ComposeInvalid` paths such as `attributes[3].displayName` become sheet, row and column. Problem codes besides those above: `UNKNOWN_CONCEPT` (with "Did you mean"), `ALREADY_CONNECTED`, `SEVERAL_DATASETS`, `NO_SEMANTIC_MODEL`, `UNKNOWN_FIELD`, `UNKNOWN_RELATIONSHIP` (these five are warnings about data), `NAME_MISSING`, `CELL_REQUIRED`, `CELL_WAS_CUT`, `VALUE_NOT_ALLOWED`, `COLUMNS_MISSING`, `SHEET_EMPTY`, `NAME_DUPLICATE`, `NAME_TOO_LONG` and `TEXT_TOO_LONG` (the limits of the concept form: 500 characters for a name, 20,000 for a description, 1,000 synonyms), and `ONTOLOGY_INVALID` for what the validator of the business layer refuses, at the row it comes from when that can be told. A Replace whose Concepts sheet has no rows removes nothing, attributes and relationships included (domains follow the Domains sheet, 2.3). Domain codes: `DOMAIN_NAME_INVALID`, `DOMAINS_MERGED` (a warning).
 
 Over many concepts, `composeEdit` only reports each rename and each value type left unused (`deferred`); both are made once, in one pass over the layer (`renameConcepts`, `withoutUnused`), so the time does not grow with the number of renames times the size of the layer. As every write of the layer, an import stores the relationships and the mapping of a changed concept anew (they are followed by name in history); the concept rows stay.
 
 The check runs the same write as a dry run. The write is `BusinessOntologyService.importWorkbook`, one mutation on the layer read inside the transaction: history `action: 'imported'` (with the file name), `origin: 'import'`, `reviewStatus: 'reviewed'`, and `renames`, so that rows, versions and history follow. The history version also names the domains the workbook renamed (at most 3, and how many in all; merged ones included), and the web says so: "Imported file.xlsx: 5 elements changed. Renamed the domain Sales to Selling". Then the audit `ontology.business_imported` with `format: 'xlsx'`, and the projection is refreshed (step `update_graph`); a failed refresh is not a failed import, and is handled as in a document import. When nothing changed, nothing is written. The overlay runs inside that transaction (60 s); measured on 3,000 concepts it takes about a second (§9). It yields to the event loop between concepts; validation is never skipped.
+
+### Data links (OSL.8, #1511)
+
+A data link is a table, field or relationship a concept of the file reads. `ontologies/business/data-links.ts` compares them with the semantic model of the ontology, the same for a workbook and for Ossie documents. Only links of concepts with no data here are at stake: a concept with data keeps it. A wrong attribute link leaves out that link; a wrong table or key, or links into two tables, leave out all links of the concept. In an Ossie mapping, a link mapping that finds its own subject in another table may read its attributes there. A concept that keeps its data loses only what names a relationship the file takes away.
+
+The report has `dataLinks`:
+
+```ts
+{
+  state: 'none_in_file' | 'no_model' | 'same' | 'other' | 'unknown',  // the file's model against this one
+  file: { name, version } | null,
+  here: { name, version } | { hidden: true } | null,
+  concepts, links, fit: number,
+  notFitting: { concept, column: 'Data table'|'Data field'|'Data relationship', value,
+                reason: 'no_model'|'unknown_table'|'unknown_field'|'several_tables'|'unknown_relationship' }[],  // at most 500
+}
+```
+
+The import takes `dataLinks: 'use_fitting' | 'leave_out'`. Left out, it is `leave_out` for a file of another semantic model and `use_fitting` otherwise. The report also has `losingData`: names of concepts that have data and that a Replace removes. The audit holds the number of links left out.
 
 ## 5. Merge and Replace
 
@@ -520,6 +545,8 @@ Percent comes from the weights.
 | `export` | `read_content` (25), `write_workbook` (65), `store_file` (10) |
 | `check`, semantic model | `read_file` (30), `check_rows` (20), `check_document` (15), `look_up_tables` (25), `compare` (10) |
 | `check`, ontology | the same without `look_up_tables` |
+| `check`, semantic model documents | `read_file` (25), `check_document` (25), `look_up_tables` (40, counts datasets), `compare` (10) |
+| `check`, ontology documents | `read_file` (30), `check_document` (40), `check_links` (15), `compare` (15) |
 | `import`, semantic model | `read_file` (20), `check_document` (20), `look_up_tables` (20), `save` (40) |
 | `import`, ontology | `read_file` (20), `check_document` (20), `save` (40), `update_graph` (20) |
 
@@ -527,7 +554,7 @@ An import reads the stored file again and repeats all checks. It trusts nothing 
 
 ### Job error codes
 
-`workbook_unreadable`, `workbook_too_large`, `workbook_too_complex`, `workbook_process_stopped`, `workbook_too_slow`, `workbook_not_knecta`, `workbook_wrong_kind`, `version_stale`, `subject_deleting`, `source_unavailable`, `import_refused`, `write_too_slow`, `internal`, `interrupted`.
+`workbook_unreadable`, `workbook_too_large`, `workbook_too_complex`, `workbook_process_stopped`, `workbook_too_slow`, `workbook_not_knecta`, `workbook_wrong_kind`, `version_stale`, `subject_deleting`, `source_unavailable`, `import_refused`, `write_too_slow`, `internal`, `interrupted`; for YAML and JSON documents also `document_unreadable`, `document_too_complex`, `document_process_stopped`, `document_too_slow`.
 
 A step a completed job did not need (a check that stops at problems) is `skipped` with `not_needed`.
 
@@ -598,10 +625,40 @@ In `business-ontology.controller.ts`, tag "Business import and export". The temp
 | `GET /api/ontologies/excel/template` | `ontologies:read` | | Attachment `knecta-ontology-template.xlsx` |
 | `POST /api/ontologies/:id/business/excel/export` | `ontologies:read` | | 202; 404; 409 `BUSINESS_MODEL_EMPTY`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 429 as for a model |
 | `POST /api/ontologies/:id/business/excel/check` | `ontologies:write` | multipart: `file`, `mode` | 202; 400, 413 as for a model; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING` |
-| `POST /api/ontologies/:id/business/excel/import` | `ontologies:write` | `{ checkJobId, acceptOutdated? }` | 202; 404 `EXCEL_JOB_NOT_FOUND`; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `LAYER_VERSION_STALE`, `WORKBOOK_OUTDATED`, `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `EXCEL_JOB_RUNNING` |
+| `POST /api/ontologies/:id/business/excel/import` | `ontologies:write` | `{ checkJobId, acceptOutdated?, dataLinks? }` | 202; 404 `EXCEL_JOB_NOT_FOUND`; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `LAYER_VERSION_STALE`, `WORKBOOK_OUTDATED`, `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `EXCEL_JOB_RUNNING` |
 | `GET /api/ontologies/:id/business/excel/jobs/latest`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel`, `GET .../jobs/:jobId/file` | `ontologies:read` | | As for a model |
 
 The export's file name is the ontology's, as for its Ossie export (`fileStem`), with `.xlsx`. A completed export is audited `ontology.business_exported` with ids, format and counts. An ontology without concepts takes a filled template: every row is new.
+
+### YAML and JSON documents as jobs (OSL.8, #1511)
+
+The same jobs, in `excel_jobs` with `format: 'document'` (`xlsx` for workbooks); the routes of one format do not find the jobs of another, and the limits (one running job per person and subject, 2 per person) count all formats. Both files are packed into `excel_job_contents.file` (`excel-jobs/packed-files.ts`) and parsed in a forked process (`common/structured-files/`: 60 s, bounded heap, at most 3,000,000 values). The check and the import run the code of `POST business/import` (`ontologies/business/document/`); the report is that of a workbook, with `sheet`, `row` and `column` of a problem null. The job kinds are `document_check` and `document_import`.
+
+| Route | Permission | Body | Answer |
+|---|---|---|---|
+| `POST /api/ontologies/:id/business/document/check` | `ontologies:write` | multipart: `file` (.yaml, .yml, .json), `mappingFile?`, `mode?`; 10 MB in all | 202; 400; 413; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 429 |
+| `POST /api/ontologies/:id/business/document/import` | `ontologies:write` | `{ checkJobId, dataLinks?, acceptOutdated? }` | 202; as the workbook import |
+| `GET .../business/document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `ontologies:read` | | as for a workbook |
+
+`GET /api/jobs/mine` links them with `?document=<jobId>`.
+
+### YAML and JSON documents of a semantic model (OSL.14, #1536)
+
+The same jobs and format (`format: 'document'`), one file in `excel_job_contents.file`, parsed in the forked process (`.yaml` with the core schema, so a date-like text stays a text; `.json` strictly). Code: `semantic-models/document/`. The check and the import call `SemanticModelInterchangeService.importDocument` and, for a new model, `ModelFromFileService.createFromRead`, as `POST :id/import` and `POST import` do, with hooks for the steps, the progress and the stop. So the rules, the stored model, history and audit (`format` `yaml` or `json`) are those of the routes: added and changed elements go back to review. A job takes a document of at most 1,500,000 values (a request 200,000).
+
+| Route | Permission | Body | Answer |
+|---|---|---|---|
+| `POST /api/semantic-models/:id/document/check` | `semantic_models:write`, level `edit` | multipart: `file` (.yaml, .yml, .json; 10 MB), `mode?`, `sourceMap?` (JSON text) | 202; 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 |
+| `POST /api/semantic-models/:id/document/import` | the same | `{ checkJobId, acceptOutdated? }` | 202; the refusals of `excel/import` |
+| `GET .../:id/document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `semantic_models:read`, level `use` | | as for a workbook |
+| `POST /api/semantic-models/document/check` | `semantic_models:write`, `connections:read` | multipart: `name`, `file` or `checkJobId`, `sourceMap?`, `defaultSource?` | 202; as `excel/check` |
+| `POST /api/semantic-models/document/import` | the same | `{ checkJobId, name?, sourceMap?, defaultSource? }` | 202; as `excel/import` of a new model |
+| `GET .../document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `semantic_models:read` | | the caller's own jobs of new models |
+
+- **Report**: that of a workbook, with `kind: 'semantic_model'`, `outdated: null`, `file` `{ name, exportedAt: null, version: null, sameSubject: false, rows: datasets }`. `changes` are the diff of the import with `title`, the workbook's `sheet` and column names in `fields` (`Other details` when nothing a sheet shows differs) and `row: null`. `problems` are its problems and warnings with `sheet`, `row`, `column` null and also `source`, `pointer`, `element`. It adds `specVersion`, `lossy`, `fixedIssues`, `modelChanged`, `documentChanged`; `modelSourceMap` (the check's `sourceMap`, which the import uses); `unmapped` when a dataset has no source (existing model: map each `key` to a source key of the model in `sourceMap` and check again; datasets listed under `""` name no database, and `sourceMap` cannot place them, so the file has to say which source they read).
+- **Not refused but reported** by a check (`valid: false`): `IMPORT_SOURCE_UNMAPPED`, `SOURCE_SEVERAL_DATABASES`, `OSSIE_VERSION_UNSUPPORTED`, `CONNECTION_ACCESS_REQUIRED` and every document problem.
+- **A connection that does not answer** a table listing within 3 minutes ends the job `source_unavailable`; its report names it in `unavailable: [{ connectionId, connectionName }]`. A listing that fails at once is, as in the routes, `inconclusive`.
+- **Stop**: any time before `save`, also while a table listing waits.
 
 ### The report of a check
 
@@ -619,6 +676,7 @@ The export's file name is the ontology's, as for its Ossie export (`fileStem`), 
   changes: RowChange[], changesTotal,     // at most 500
   problems: RowProblem[], problemsTotal,  // at most 500, errors first
   sources,                                // semantic model: as the existing dry run
+  impact?: ImportImpact,                  // semantic model, not a new one: what the file takes from ontologies
   // new model only:
   choices: { name, sourceMap?, defaultSource? },
   unmapped?: { key: string, datasets: string[], databases: string[] }[],
@@ -646,6 +704,8 @@ type RowProblem = {
   conceptKey?: string,           // and its technical name as stored (before a rename of the file)
 };
 ```
+
+`impact` of a semantic model (OSL.9, #1512) is the field a YAML or JSON import answers with ([`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#impact-on-the-ontologies-osl9), [shape](../API.md#post-semantic-modelsidimport)): the concepts of ontologies on the model that lose their data, and counts. A workbook knows its renames by the hidden IDs, so a renamed dataset or field is `table_renamed` or `field_renamed` with `renamedTo`, not a removal. It is read as the person who started the job; it is empty when the file has no change or a row that needs fixing, and for Merge, which removes nothing, only a rename can affect a concept. The report of the `import` job repeats it as it was before the write. No ontology is changed. Its names are in the report only, never in the job's steps or counts, logs or audit.
 
 The report of an `import` job also has `modelVersion` (the new version) and `needsReview` (how many new elements wait for a review); its changes are those of the check. Kinds of a semantic model are `dataset`, `field`, `relationship`, `metric` and `domain`. Kinds of an ontology are `domain`, `concept`, `attribute` and `relationship`; `followed` of a renamed concept counts the relationships that name it. An added concept of an ontology has `domain` (the name its domain will have, or null) and an added domain `description` (or null), for the preview. A domain change counts as `changedSince` when the root record changed since the export.
 
@@ -692,7 +752,7 @@ Whatever has no column stays as it is when the file is imported over the same it
 | Ontology: Domains, Concepts, Attributes, Relationships, in the words of the concept form | Business people never see Ossie |
 | Ontology: display names only, no technical names | The form works this way; Knecta makes the technical name |
 | Cardinality is information in the model, and not shown in the ontology | In the model it comes from the relationship check, not from a person; the concept form does not show it |
-| Data columns of the ontology connect a new concept only | An existing connection is never replaced by an import (epic [#1226](https://github.com/marinoscar/knecta/issues/1226)) |
+| Data columns of the ontology connect a concept without data only | An existing connection is never replaced by an import (epic [#1226](https://github.com/marinoscar/knecta/issues/1226)) |
 | Not shown, always kept: unique keys, sample values, other SQL dialects, metrics scoped to one dataset, extensions; rules, calculated concepts, relationships of three concepts or more, custom value types, flags, annotations | Too technical for a cell, or easy to break there. An edited Expression or Formula is the one exception: it removes the other dialects, with a warning |
 | Not in the file: generation context, review status, verified queries | They have their own screens and rules |
 

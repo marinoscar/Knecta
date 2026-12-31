@@ -116,7 +116,7 @@ describe('SemanticModelDetailPage, "Edit query" of Schema changes (#673)', () =>
     // Where the link leads
     mockParams = { id: 'model-1', tab: 'datasets' };
     renderPage(link);
-    expect(await screen.findByRole('tab', { name: /datasets/i })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: /tables/i })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('heading', { name: 'Edit the query of store_sales' })).toBeInTheDocument();
     // The editor of the dataset is under the query step, hidden from roles while the step is open
     expect(screen.getByRole('dialog', { name: 'Edit store_sales', hidden: true })).toBeInTheDocument();

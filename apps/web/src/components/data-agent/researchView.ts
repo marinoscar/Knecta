@@ -157,7 +157,7 @@ export function unansweredReasonText(reason: string | null | undefined): string 
 
 /** Shown under "What we could not answer" when an item is `no_data_yet` (#508). */
 export const NO_DATA_YET_HELP =
-  'These concepts have no dataset mapped. That is about the mapping, not about whether the tables hold data.';
+  'These concepts have no table mapped. That is about the mapping, not about whether the tables hold data.';
 
 /** An unanswered item is there because a concept has no mapping. */
 export function hasUnmappedRefusal(unanswered: ReadonlyArray<Pick<ResearchUnanswered, 'reason'>>): boolean {

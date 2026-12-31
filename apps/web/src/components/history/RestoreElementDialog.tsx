@@ -145,7 +145,7 @@ export function RestoreElementDialog({ open, subject, element, onClose, onRestor
                 />
                 {kind === 'dataset' && own.change === 'changed' && (
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
-                    Only the dataset itself changes. Its fields stay as they are now.
+                    Only the table itself changes. Its fields stay as they are now.
                   </Typography>
                 )}
               </Box>

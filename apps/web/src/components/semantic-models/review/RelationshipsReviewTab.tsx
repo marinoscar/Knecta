@@ -449,8 +449,8 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
           size="small"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by dataset or column"
-          inputProps={{ 'aria-label': 'Search relationships by dataset or column' }}
+          placeholder="Search by table or column"
+          inputProps={{ 'aria-label': 'Search relationships by table or column' }}
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">

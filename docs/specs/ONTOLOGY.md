@@ -734,7 +734,7 @@ The web also starts one **from a file** (#1295; no new route or import code). Th
 |---|---|
 | Business layer | Works, projection and search included. Every write stores one version of [change history](CHANGE-HISTORY.md); reading, comparing, pinning and restoring work the same |
 | Rebuild, build retry, value index refresh, verified query create, update and validate, Ontology Doctor run, business seed (every mode), answer review | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
-| Concept mapping, or an import with mappings | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`: there is no dataset to point at. Removing a mapping and `POST /business/validate` are allowed |
+| Concept mapping | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`: there is no dataset to point at. An import leaves the data links out and lists them ([below](#ontology-files-and-their-data-osl8-1511)). Removing a mapping and `POST /business/validate` are allowed |
 | Graph, slices, RDF, values, verified queries | Empty |
 | Scheduled and triggered check-ups, seed backfills, benchmark suites | Leave it out |
 | Home | Offered for asking, after the ontologies with data the person has not used either. No semantic model name and no "out of date" notice |
@@ -780,6 +780,8 @@ An ontology without a semantic model gets its data in three steps (#1236; routes
 **Screens** (BF.10, #1237). "Connect data" on the ontology page opens the dialog that chooses the semantic model, or, when there is one, `/ontologies/:id/connect` with the concepts without data. The screen reads the layer version first and the suggestions after it, 50 concepts per request, asks again for one concept when the person chooses another table, and sends every confirmed concept in one `mappings/apply`. Nothing is confirmed beforehand. The choices are kept in the person's browser until they are applied. On a 409 the screen reads both again and keeps the choices that still hold. A relationship whose other concept has no data is left out of the write and the screen says so; because a mapping is never replaced, it is added later in the Data tab of the concept. Behaviour: [UX-DESIGN-SYSTEM.md](../UX-DESIGN-SYSTEM.md), "Connect data".
 
 ![Connecting concepts to data: the concepts at the left, the table, fields and reasons of the chosen one at the right](../ux/screenshots/web-ontology-connect-concepts-desktop-dark.png)
+
+**A table that is missing** (OSL.3 #1506). The screen adds no table itself. It links to "Add table" of the semantic model (`?addDataset=1&forOntology=<id>&forConcept=<name>`), only for someone who may edit that model (`semanticModel.canEdit` of the data link). Both names shown there are read from the API by id. With `graph: out_of_date` the screen offers **Rebuild ontology** (`POST /api/ontologies/:id/rebuild`), follows the build and then reads the data link and the suggestions again. A rebuild changes no concept, and the choices of the browser survive it; one whose table is gone is dropped with a sentence.
 
 ---
 
@@ -922,6 +924,21 @@ Rules:
 
 How the web app uses them: [`docs/ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md), "Physical view".
 
+### 5b. Data link and the ontologies of a model (OSL.1)
+
+```http
+GET /api/ontologies/:id/data-link          # ontologies:read, level use
+GET /api/semantic-models/:id/ontologies    # semantic_models:read, level use
+```
+
+The facts that link an ontology to its data. Code: `data-link.service.ts`, `data-link.controller.ts` and `model-ontologies.controller.ts` in `apps/api/src/ontologies/` (the second route lives here because the semantic models do not import the ontologies). Fields and examples: [`docs/API.md`](../API.md), "GET /ontologies/:id/data-link". Both only read PostgreSQL and the graph: no warehouse, no model call, not audited, never a description, expression or query text.
+
+- **Whether the graph is current** is told by `sourceModelHash` alone (`graphState`): `current`, `out_of_date` or `unknown` (no model or no recorded hash). `sourceModelVersion` is not compared: a version also rises for changes that leave the graph as it is.
+- **`data-link`** lists the datasets of the stored model, with their source read through `dataset-source.ts` and `SemanticModelSourcesService` (`sourceKey: null` when it cannot be told) and `inGraph` from the dataset names of the graph. It answers for an ontology of any status; at most 5,000 tables (`truncated`).
+- **A hidden model** (no `use` on it): `semanticModel: { "hidden": true }`, no `sources`, and `tables` from the graph only, with `sourceKey: null` and `notInGraph: 0`. No connection name reaches the person.
+- **`.../ontologies`** lists the ontologies on the model that the person reaches and counts the others in `hidden`; without `ontologies:read` all are counted there and `items` and `tables` are empty. `tables` has every dataset of the stored model, with the concepts whose stored mapping reads it (`[]` when none).
+- **Concept counts** come from `conceptDataCounts` (`business/mapping-status.ts`): entity concepts that are not calculated, and those of them that are `mapped` or `partial` ([Mapping status](#mapping-status-bo6)).
+
 ---
 
 ### 6. Export Ontology as RDF
@@ -973,7 +990,7 @@ A query dataset (#674) has no `knecta:source`. It has `knecta:sourceKind "query"
 **Library:** n3 (Node.js RDF serializer)
 
 **Frontend Integration:**
-- "Export to RDF" on the ontology detail page, in the header's "Export" menu, after "Excel workbook"
+- "RDF" in the window that **Export** opens in the header of the ontology detail page ([Package](#package-osl10-1513))
 - Visible when ontology status is `ready`
 - Downloads `.ttl` file with ontology name
 
@@ -1769,6 +1786,83 @@ Each entry is `{ name, description? }`; unknown keys are kept.
 
 **History and audit.** New actions `domain_added` and `domain_described`; the changed field is `domains`. Audit `ontology.business_domain_added` and `ontology.business_domain_described` holds ids, the domain name, `described` and the layer version. A description is never logged, audited or put in a prompt. MCP, the Data Agent, data gaps and the Ontology Doctor do not read it.
 
+### Ontology files and their data (OSL.8, #1511)
+
+**What an export says about itself.** The ontology document has the annotation `knecta:export` (`ontology_id`, `layer_version`, `exported_at`); the mapping document has a `nonportable_extensions` entry of vendor `KNECTA` with the same and, when the person may use the semantic model, `semantic_model_id`, `semantic_model_name`, `semantic_model_version`. For a model they may not use, the mapping has no concept mappings. An import takes these out before it validates, compares or stores (`ontologies/business/file-facts.ts`).
+
+**Import.** `POST business/import` takes `dataLinks` (`use_fitting`, `leave_out`; default `leave_out` for a file of another semantic model), `fileName` (at most 200) and `acceptOutdated`, and answers also `dataLinks`, `outdated` and `losingData`. A file exported from an older layer version of the same ontology is 409 `FILE_OUTDATED` (`details.exportedVersion`, `currentVersion`) unless `acceptOutdated`; a dry run answers `outdated` instead. A mapping is no longer refused on an ontology without a semantic model: its concepts are imported and its links listed. Concepts with data keep it. A file that changes nothing writes no version. **Limit:** the web remembers the name of the semantic model the last imported file named (in the browser, per person and ontology) and marks a model **Named in your file** when the choice dialog opens. It matches **by name only**, not by id or content, so two models of the same name are both marked. The same is available as background jobs for large files ([`EXCEL-WORKBOOKS.md`](EXCEL-WORKBOOKS.md#yaml-and-json-documents-as-jobs-osl8-1511)). `PUT .../concepts/:name/mapping` still answers 409 `ONTOLOGY_NO_SEMANTIC_MODEL`.
+
+### Package (OSL.10, #1513)
+
+One download with what is needed to set up the same ontology elsewhere: `<ontology>.knecta.zip`. Code: `apps/api/src/ontologies/package/`, the one definition of the format (`package-format.ts`), for the export and the import.
+
+| Entry | Content |
+|---|---|
+| `manifest.json` | Below |
+| `ontology.json` | The Ossie 0.3 ontology document, as `GET business/export` gives it |
+| `mapping.json` | The Ossie mapping document; absent when no concept has data. Its `iri`s name `./ontology.json` and `./semantic-model.json` |
+| `semantic-model.json` | The semantic model in its stored Ossie 0.1.1 shape, without the sample values of its fields; absent without a model |
+| `README.txt` | What this is, how to import it, what it lacks |
+
+The documents are JSON, not YAML: faster to parse, and without aliases.
+
+```ts
+interface PackageManifest {
+  format: 'knecta.package/v1';
+  exportedAt: string;
+  ontology: { id: string; name: string; layerVersion: number; concepts: number }; // entity concepts
+  semanticModel: null | { id: string; name: string; version: number; tables: number; // datasets
+    sources: { key: string; connectionName: string; dbType: string; databaseName: string | null; tables: number }[] };
+  files: Record<string, { sha256: string; bytes: number }>; // every entry but the manifest
+  notIncluded: string[];
+}
+```
+
+**Never in it:** data values (the `sample_data` of fields is left out), hosts, ports, user names, passwords and connection options. **Also not in it, listed in `notIncluded` and the README:** chats and answers, sharing, change history, verified questions, the generation context, review decisions and Ontology Doctor results. `notIncluded` is always `data_values`, `connection_details`, `chats_and_answers`, `sharing`, `change_history`, `verified_questions`, `generation_context`, `review_decisions`, `check_up_results`. Descriptions, expressions, rules and dataset queries are definitions a person or a run wrote, and are included as written.
+
+**The job.** `POST /api/ontologies/:id/package/export` starts a job of format `package` on the row and service of the Excel jobs (`ontologies:read` and `semantic_models:read`; level `use` on the ontology and on its model). Steps: `read_content` 20, `read_model` 40 (counts tables; skipped `not_needed` without a model), `write_package` 30, `store_file` 10. The ontology, mapping and model are read in one repeatable-read transaction, so they belong together. It can be stopped at any step; a job whose process stopped is `interrupted`. The file is kept 24 hours. A package over 20 MB, or 60 MB unpacked, ends the job with `package_too_large`, as an import would refuse it.
+
+**Access.** A person who may not use the model is 403 `PACKAGE_MODEL_NO_ACCESS`, without its name, at the start and again at each download. Only the person who started a job sees it (404). 409 `ONTOLOGY_DELETING`. At most 10 per person per minute, over all servers. Audit `ontology.package_exported`: ids, versions, `concepts`, `tables`, `bytes`. No MCP tool, OAuth code or Data Agent code reaches it.
+
+**Web** (`components/ontologies/package/`). **Export** in the ontology's header opens the window "Export <name>" with four choices: **Complete package** (the default), **Excel workbook**, **Separate files** (the ontology, the data links and the semantic model, each as YAML or JSON) and **RDF** (only with a data graph). "In the package" states the ontology's version and concepts, the data links, the semantic model with its version, tables and connections, and what is not included. For a model the person may not use, or a role without `semantic_models:read`, the package is off with the reason and Excel workbook is selected. **Prepare package** closes the window (the button is busy for a job that ends within about a second) and the Excel export card, with the package's words, shows the steps and **Stop** on the page, then **Download** with "In the package" and "Not included". The page finds the job again after a reload, and a "work in progress" link (`?package=<jobId>`) opens it, also a card that was closed. There it is named "Preparing a package".
+
+![The Export window](../ux/screenshots/web-package-export-desktop-dark.png)
+
+![The package is ready](../ux/screenshots/web-package-ready-desktop-dark.png)
+
+### Package import (OSL.11, #1514)
+
+A package always becomes a new semantic model and a new ontology; nothing that exists is changed (to change an ontology, use its workbook or YAML import). One row of `ontology_package_imports` per upload, with one job at a time: job type `ontology_package`, claimed by one conditional update, so that of two servers one runs it.
+
+| Phase | Steps (weight) | Stop |
+|---|---|---|
+| `read` (starts with the upload) | `open_package` 30, `check_files` 20, `check_content` 50 | at once |
+| `check` (`{ ontologyName, modelName, sourceMap }`) | `look_up_tables` 60, `check_model` 25, `check_links` 15 | at once |
+| `import` (after a passed check) | `create_model` 15, `create_ontology` 5, `import_concepts` 20, `connect_data` 45, `link_concepts` 15 | after the running step, `stopped` |
+
+**The file is not trusted.** At most 20 MB, 60 MB unpacked and 10 entries, checked before an entry is unpacked; only the five known names, without folders, paths, repeats or encryption; nothing is written to disk. It is read in a process of its own. Every entry must have the size and hash of the manifest. Each document passes the checks of its own import, the data links are judged against the semantic model of the package, and dataset queries pass the read-only rules.
+
+**Limits of what a package can carry.** A dataset query is never rewritten, so a package with one imports only where the database names are those the query uses (the check says so). A package with a semantic model but no concepts imports both; connecting the model to the empty business layer then seeds draft concepts from it, as for any ontology without concepts.
+
+**Check.** Writes nothing but its result. The tables are looked up on the chosen connections (`use` on each, else 404). A source that cannot be listed is `could_not_be_checked`; the check completes and does not pass, so it is checked again or changed first. A missing table does not stop it, as in a new model from a file. A new check voids the earlier one. A statement that already runs on a connection ends by its own time limit.
+
+**Import.** `create_model` is a new model from a file; `create_ontology` an ontology without a model; `import_concepts` replaces its empty business layer; `connect_data` connects the model and follows the build of the graph; `link_concepts` merges the mapping and leaves out the links that do not fit (`linksLeftOut`). A package without a semantic model has the second and third step only. The ids of what is made are stored in the transaction that makes it, so `continue` starts at the first step that is not done and never makes a second one. A failed build is retried with the retry of the ontology. Rights are read again before each step. An item made by a finished step and deleted since ends the job with `PACKAGE_ITEM_DELETED`. An import whose process stopped is `stopped`; a read or check is `failed` with `interrupted`.
+
+Job codes: `PACKAGE_UNREADABLE`, `PACKAGE_TOO_LARGE`, `PACKAGE_ENTRY_REFUSED`, `PACKAGE_VERSION_UNSUPPORTED`, `PACKAGE_DAMAGED`, `PACKAGE_TOO_COMPLEX`, `PACKAGE_READ_TOO_SLOW`, `PACKAGE_READER_STOPPED`, `PACKAGE_INVALID`, `PACKAGE_PERMISSION_LOST`, `PACKAGE_CONNECTION_ACCESS_LOST`, `PACKAGE_ITEM_DELETED`, `PACKAGE_FILE_GONE`, `PACKAGE_BUILD_FAILED`, `TOKEN_BUDGET_EXCEEDED`, the codes of the imports it uses (such as `SEMANTIC_MODEL_NAME_TAKEN`, `IMPORT_SOURCE_UNMAPPED`, `SOURCE_NOT_DISCOVERABLE`, `ONTOLOGY_BUILDING`), `interrupted` and `internal`.
+
+**Limits and privacy.** At most 5 packages with a file per person and 10 uploads per minute. The file is removed once the import completed or the read failed, and after 24 hours without use (hourly task). Only the uploader sees a package. Its names and texts are never logged or audited; audit `ontology.package_imported`: ids and counts. No MCP tool, OAuth code or Data Agent code reaches it (`apps/api/test/architecture/ontology-package-import.spec.ts`).
+
+**Screens of the package import** (`apps/web/src/pages/OntologyPackagePage.tsx`, `components/ontologies/package/`). The page is at `/ontologies/import/:packageId`, so a reload, or the link in "Work in progress", finds the same package; another person's or an unknown one shows the not-found page. It follows a running phase by polling: `StepProgressCard` with the steps, the elapsed time and `ConnectionNotice` while Knecta cannot be reached. A phase that ends within a second shows its result with no card.
+
+| State | Shows |
+|---|---|
+| Read | What the package holds; a connection for each source (only those Knecta can list; the one with the same name and type is preselected, and says so), its database when the source had one, the two names, and what will be created. **Check the package**. **Cancel** deletes the upload |
+| Checked | "N tables in the file, M found" per connection; missing tables are listed and do not stop the import; a connection that was not checked, or a problem, does. **Import package** is offered for a passed check of the choices on screen; changing one asks for a new check |
+| Importing | **Stop after this step** (with a confirmation) |
+| Stopped | The step and why, **Continue**, and **Open** for the ontology once it exists |
+| Done | **Open**, **Ask a question** (with `data_agent:write`; home then asks that ontology), the semantic model, the connections, and how many data links were left out |
+| Not read | Why, the problems, and another file |
+
 ### Domain suggestions (SMQ.20)
 
 `POST /business/domains/suggest` proposes a domain for entity concepts. **It writes nothing.** It reads the layer through `BusinessOntologyReadService` and returns a list; the only row it creates is its audit event. A person looks at the list and applies what they keep with `domains/assign`. This keeps the rule of the business layer: a model's output never writes a concept or a domain. Only a signed-in user with `ontologies:write`, through the business controller, and the deterministic seed and fill write (`apps/api/test/architecture/business-ontology.spec.ts`). `DomainSuggestionService` never imports the write service, and the suggestion route never calls the fill.
@@ -2050,8 +2144,8 @@ File: `apps/web/src/pages/OntologiesPage.tsx`
 **Purpose:** Main list page for ontologies
 
 **Key Features:**
-- Table with columns: Name, Semantic Model, Status, Nodes, Relationships, Available in the Data Agent, Created, Actions (cards on a phone)
-- An ontology without a semantic model says "Business only" where the model's name stands, and "–" for nodes and relationships
+- Table with columns: Name, Semantic Model, Status, Owner, Access, Available in the Data Agent, Created, Actions (cards on a phone)
+- An ontology without a semantic model says "Business only" where the model's name stands
 - Search by name/description
 - Filter by status (Creating, Ready, Failed, Deleting)
 - Pagination
@@ -2087,10 +2181,12 @@ File: `apps/web/src/components/ontologies/CreateOntologyDialog.tsx`
 
 **Key Features:**
 - **Where do you want to start?** Three choices, one under the other: **From a semantic model** (the default while a ready model exists), **From the business** (#1229) and **From a file** (#1295)
-- From a file: a switch **Excel workbook** or **YAML or JSON**, a drop area (on a phone, a button the size of the area) for one file of at most 10 MB, and a link to the blank workbook or the starter files. The name is taken from the file name until the person types one. Changing the switch or the choice forgets the file, never a typed name. The button is **Create and check the file**; see "Ontology without a semantic model"
+- From a file, **Knecta package** (#1514): a drop area for one `.knecta.zip` of at most 20 MB, no name and description here. **Upload and read the package** uploads it and opens `/ontologies/import/:packageId` ("Screens of the package import" under "Package import"). Without `ontologies:write`, `semantic_models:write` and `connections:read` the dialog says which is missing and who can help
+- From a file: a switch **Excel workbook**, **YAML or JSON** or **Knecta package** (one under the other on a phone); a drop area (on a phone, a button the size of the area) for one file of at most 10 MB, and a link to the blank workbook or the starter files. The name is taken from the file name until the person types one. Changing the switch or the choice forgets the file, never a typed name. The button is **Create and check the file**; see "Ontology without a semantic model"
 - Name (required, at most 255 characters) and description (optional, at most 1,000)
 - From a semantic model: a list of the "ready" models, one must be selected. When the list cannot be read, a sentence and **Retry**; the other start still works
 - From the business: no `semanticModelId` is sent; the new ontology opens at once
+- From the business or a file, a note: to answer with data, a semantic model is chosen later (#1507). No model picker there
 - Submit button disabled until valid
 - Error display
 
@@ -2116,12 +2212,12 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 |---|---|
 | Header | Chips "Business only", "Concepts: N", "Relationships: N", "No data connected"; "Value index: starts when data is connected". No RDF export, no rebuild |
 | "Available in the Data Agent" | On from the start, and can be switched: the Data Agent explains the concepts and says what has no data yet |
-| Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
-| Graph, Business with no concepts | "No concepts yet" with **New concept**, second **Start from Excel**, and "Download a blank template" (`ontologies:write`) |
+| Graph, Business | The steps panel (`components/ontologies/DataSteps.tsx`, #1507) above the usual views: describe the business, choose a semantic model, match each concept to a table, ask about the numbers, and "See data gaps". The first step not done has the button (step 2 needs `ontologies:write`, `semantic_models:read` and a `ready` ontology; without the right to connect, it says who can). Hidden in full screen; on a phone it can be closed until the next visit. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
+| Graph, Business with no concepts | The same panel; step 1 holds **New concept**, **Add domain**, **Start from Excel** and "Download a blank template" (`ontologies:write`) |
 | Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |
 | Glossary, Data gaps, Review, History | As for any ontology |
 
-**Data gaps** (#1235; `components/ontologies/data-gaps/DataGapsPanel.tsx`, `?section=gaps`). What the business model describes and no data is mapped to, with how often it was asked for. The page works out no number itself. The banner "No data is connected yet" links to it. States, filters and the chat side: [BUSINESS-FIRST-ONTOLOGY.md](BUSINESS-FIRST-ONTOLOGY.md#data-gaps-and-missing-items-in-a-chat-bf8).
+**Data gaps** (#1235; `components/ontologies/data-gaps/DataGapsPanel.tsx`, `?section=gaps`). What the business model describes and no data is mapped to, with how often it was asked for. The page works out no number itself. The steps panel links to it. States, filters and the chat side: [BUSINESS-FIRST-ONTOLOGY.md](BUSINESS-FIRST-ONTOLOGY.md#data-gaps-and-missing-items-in-a-chat-bf8).
 
 The page of a business-only ontology asks the API for nothing that needs a semantic model: no data graph, value index, verified query, check-up or seed request (`__tests__/pages/BusinessOnlyOntology.test.tsx`).
 

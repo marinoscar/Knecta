@@ -140,8 +140,11 @@ describe('Business seed (Integration)', () => {
     const a = await createOntology(contributor.accessToken, 'Retail');
     const b = await createOntology(contributor.accessToken, 'Retail');
     expect(a.id).not.toBe(b.id);
-    expect(await exportYaml(contributor.accessToken, a.id, 'ontology')).toBe(await exportYaml(contributor.accessToken, b.id, 'ontology'));
-    expect(await exportYaml(contributor.accessToken, a.id, 'mapping')).toBe(await exportYaml(contributor.accessToken, b.id, 'mapping'));
+    // Only what an export says about itself differs: which ontology, and when
+    const said = async (id: string, part: 'ontology' | 'mapping') =>
+      (await exportYaml(contributor.accessToken, id, part)).replace(/("?(?:ontology_id|exported_at)"?: ?).*/g, '$1');
+    expect(await said(a.id, 'ontology')).toBe(await said(b.id, 'ontology'));
+    expect(await said(a.id, 'mapping')).toBe(await said(b.id, 'mapping'));
   });
 
   it('a failed seed does not fail the ontology; it is logged and recorded', async () => {

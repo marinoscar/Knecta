@@ -138,7 +138,7 @@ export default function SharedChatPage() {
             dataLineage: msg.metadata.dataLineage,
             joinPlan: msg.metadata.joinPlan
               ? {
-                  relevantDatasets: msg.metadata.joinPlan.relevantDatasets.map((ds) => ({
+                  relevantTables: msg.metadata.joinPlan.relevantDatasets.map((ds) => ({
                     name: ds.name,
                     description: ds.description,
                     source: '',
@@ -541,7 +541,7 @@ function InsightsPanel({ message, traces, onClose }: InsightsPanelProps) {
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
               <Chip
                 size="small"
-                label={`${joinPlan.relevantDatasets.length} dataset${joinPlan.relevantDatasets.length !== 1 ? 's' : ''}`}
+                label={`${joinPlan.relevantDatasets.length} table${joinPlan.relevantDatasets.length !== 1 ? 's' : ''}`}
                 variant="outlined"
               />
               {joinPlan.joinPaths && (
@@ -588,7 +588,7 @@ function InsightsPanel({ message, traces, onClose }: InsightsPanelProps) {
               {dataLineage.datasets && (
                 <Box>
                   <Typography variant="caption" color="text.secondary">
-                    Datasets:
+                    Tables:
                   </Typography>
                   <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
                     {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}

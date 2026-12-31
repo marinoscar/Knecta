@@ -877,6 +877,24 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # Where the data of an ontology lives and which ontologies use a model
+      # (#1504), with Neo4j. The spec drops and creates its own database.
+      - name: Run the data link spec
+        if: matrix.part == 2
+        run: npx jest --config ./test/jest.config.js -w 1 'data-link\.pg'
+        working-directory: apps/api
+        env:
+          DATA_LINK_IT_DATABASE: data_link
+
+      # The import of an ontology package (#1514): read, check and import, stop and continue, two API processes and hostile
+      # files. The spec creates, migrates and drops its own two databases.
+      - name: Run the ontology package import spec
+        if: matrix.part == 2
+        run: npx jest --config ./test/jest.config.js -w 1 'ontology-package-import\.pg'
+        working-directory: apps/api
+        env:
+          PACKAGE_IMPORT_IT_DATABASE: package_import
+
       # Change history (#1163, #1164, #1165, #1166, #1167, #1168, #1169, #1170): versions recorded, rebuilt, read, restored
       # and pinned, the one an ontology was built from, the graph after a restore, and a restore after retention (#1178), on a real PostgreSQL.
       # Also every route of an ontology without a semantic model (#1228), the answers on one (#1232), and connecting one (#1236).
@@ -995,10 +1013,11 @@ jobs:
 
       # The export of a semantic model (#1261) and of an ontology (#1264) as an
       # Excel workbook, through the API: the file cell by cell, the audit and the
-      # time limits. Each spec creates, migrates and drops its own database.
+      # time limits; and the ontology package (#1513). Each spec creates, migrates
+      # and drops its own database.
       - name: Run the Excel export specs
         if: matrix.part == 3
-        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg'
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg' 'ontology-package\.pg'
         working-directory: apps/api
         env:
           EXCEL_EXPORT_IT_DATABASE: excel_export
@@ -1009,7 +1028,7 @@ jobs:
 
       - name: Run the Excel import specs
         if: matrix.part == 2
-        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel-(import|new-model)\.pg' 'ontology-excel-import\.pg' 'ontology-starter\.pg'
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel-(import|new-model)\.pg' 'ontology-excel-import\.pg' 'ontology-starter\.pg' 'semantic-model-document-jobs\.pg'
         working-directory: apps/api
         env:
           EXCEL_IMPORT_IT_DATABASE: excel_import
@@ -1477,6 +1496,70 @@ jobs:
         # Builds the API and the web app, starts a throwaway stack, drives Chromium.
         run: xvfb-run -a node scripts/e2e/long-running.mjs --build --suite ontology-start
 
+  # The whole path from a connection to an answer (#1515, epic #1503): a
+  # workbook, a semantic model, matched concepts, a question and the file round
+  # trips (workbook, package, YAML), in a headful Chromium through a real nginx
+  # against the API, web app, PostgreSQL and Neo4j. No outside network, no
+  # provider key: a stand-in model gives the question a fixed reply.
+  connection-to-answer-e2e:
+    name: Connection to Answer in the Browser
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.long-running == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      neo4j:
+        image: neo4j:5
+        env:
+          NEO4J_AUTH: neo4j/knecta-neo4j
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p knecta-neo4j 'RETURN 1'"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 20s
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Install the Playwright runner and Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+
+      - name: Install nginx if the runner has none
+        run: command -v nginx || (sudo apt-get update && sudo apt-get install -y nginx)
+
+      - name: Browser end-to-end test (headful, virtual display)
+        # Builds the API and the web app, starts a throwaway stack, drives Chromium.
+        run: xvfb-run -a node scripts/e2e/long-running.mjs --build --suite connection-to-answer
+
   # A dataset from a query on a connection the model does not read (#1324,
   # epic #1322): choose it, test, save, change it, the person without
   # connections:read and the phone, in a headful Chromium through a real nginx
@@ -1700,7 +1783,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, checks, typecheck, api, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, time-zones-e2e, business-first-e2e, excel-workbooks-e2e, ontology-start-e2e, query-connection-e2e, model-selection-e2e, web, docker-api, docker-web]
+    needs: [changes, checks, typecheck, api, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, time-zones-e2e, business-first-e2e, excel-workbooks-e2e, ontology-start-e2e, connection-to-answer-e2e, query-connection-e2e, model-selection-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

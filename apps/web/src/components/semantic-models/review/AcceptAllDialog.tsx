@@ -152,9 +152,9 @@ export function AcceptAllDialog({ open, modelId, modelVersion, dataset, datasetF
 
   const title = dataset
     ? datasetFieldCount !== undefined
-      ? `Accept the ${dataset} dataset and its ${plural(datasetFieldCount, 'field', 'fields')}?`
-      : `Accept the ${dataset} dataset and its fields?`
-    : 'Accept everything in all datasets?';
+      ? `Accept the ${dataset} table and its ${plural(datasetFieldCount, 'field', 'fields')}?`
+      : `Accept the ${dataset} table and its fields?`
+    : 'Accept everything in all tables?';
 
   const checkbox = (failed > 0 || includeFailed) && (
     <Box sx={{ mt: 2 }}>
@@ -235,12 +235,12 @@ export function AcceptAllDialog({ open, modelId, modelVersion, dataset, datasetF
 
   const allBody = (
     <>
-      <DialogContentText id={bodyId}>Every dataset and field still waiting for review is accepted in one step.</DialogContentText>
+      <DialogContentText id={bodyId}>Every table and field still waiting for review is accepted in one step.</DialogContentText>
       {preview === null && loading ? (
         <Skeleton variant="rounded" height={140} sx={{ mt: 2 }} />
       ) : preview ? (
         <Box component="ul" aria-label="What is accepted" sx={{ listStyle: 'none', m: 0, mt: 2, p: 0, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-          {countRow('Datasets', preview.counts.dataset)}
+          {countRow('Tables', preview.counts.dataset)}
           {countRow('Fields', preview.counts.field)}
           {failed > 0 && (includeFailed ? countRow('Elements whose checks failed, included', failed, true) : countRow('Fields whose checks failed, left out', failed, true))}
         </Box>
@@ -263,10 +263,10 @@ export function AcceptAllDialog({ open, modelId, modelVersion, dataset, datasetF
   const datasetBody = (
     <>
       <DialogContentText id={bodyId}>
-        Accepts the dataset and every field of it still waiting for review:{' '}
+        Accepts the table and every field of it still waiting for review:{' '}
         {preview ? (
           <Box component="strong" sx={{ color: 'text.primary' }}>
-            {plural(preview.counts.dataset, 'dataset', 'datasets')}, {plural(preview.counts.field, 'field', 'fields')}
+            {plural(preview.counts.dataset, 'table', 'tables')}, {plural(preview.counts.field, 'field', 'fields')}
           </Box>
         ) : (
           '…'

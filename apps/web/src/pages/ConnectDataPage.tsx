@@ -14,16 +14,21 @@ import { useNavigate, useNavigationType, useParams, useSearchParams } from 'reac
 import { useItemAccess } from '../components/access/useItemAccess';
 import { ConceptList } from '../components/ontologies/connect/ConceptList';
 import { ConceptMatch } from '../components/ontologies/connect/ConceptMatch';
-import { countOf, leftOutText } from '../components/ontologies/connect/connectText';
+import { NO_TABLE, changedModelText, countOf, leftOutText } from '../components/ontologies/connect/connectText';
+import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
+import { OutOfDateOntologyNotice } from '../components/ontologies/build/OutOfDateOntologyNotice';
+import { BUILD_CONNECTION_LOST, buildStartError, stoppedAtBudget } from '../components/ontologies/build/buildText';
+import { BudgetRetryButton } from '../components/ai-usage/BudgetRetryButton';
 import { isBusinessOnly } from '../components/ontologies/businessOnly';
 import { useAuth } from '../contexts/AuthContext';
 import { useConnectData } from '../hooks/useConnectData';
-import { getOntology } from '../services/api';
+import { usePolling } from '../hooks/usePolling';
+import { getOntology, retryOntologyBuild } from '../services/api';
 import { APPLY_MAX } from '../services/connectData';
 import type { Ontology } from '../types';
 import { ItemNotFound } from '../components/access/ItemNotFound';
 import { hasErrorStatus } from '../services/errorCodes';
-import { CardSkeleton, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint } from '../ui';
+import { CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint } from '../ui';
 
 const TITLE = 'Connect concepts to data';
 
@@ -74,6 +79,35 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   const stop = ontology && blocked(ontology);
   const connect = useConnectData(id, userId, canWrite && !!ontology && !stop);
   const { data, views, ready, openNamed } = connect;
+
+  // A build of the graph, seen here: a rebuild started here or elsewhere. It is followed, and what
+  // it left is read again once it ends (`active` above). One that failed can be tried again here.
+  const building = ontology?.status === 'creating';
+  const build = ontology && (building || ontology.status === 'failed') && !isBusinessOnly(ontology) ? ontology.build : null;
+  const { failing, lastSuccessAt } = usePolling(async () => setOntology(await getOntology(id)), { active: canWrite && !!building });
+  const buildRef = useRef<HTMLDivElement>(null);
+  const [started, setStarted] = useState(0);
+  useEffect(() => {
+    if (started > 0) buildRef.current?.focus();
+  }, [started]);
+  const follow = (next: Ontology) => {
+    connect.reset();
+    setOntology(next);
+    setStarted((n) => n + 1);
+  };
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const retry = async () => {
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      follow(await retryOntologyBuild(id));
+    } catch (err) {
+      setRetryError(buildStartError(err).message);
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   // Opened by its address, and not among the concepts read so far. `error` null: it is not one of them.
   const [missing, setMissing] = useState<{ concept: string; error: string | null } | null>(null);
@@ -160,6 +194,27 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     <Alert severity="info">You need permission to edit this ontology to connect concepts to data.</Alert>
   ) : error ? (
     <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />
+  ) : build ? (
+    <Box ref={buildRef} tabIndex={-1} sx={{ '&:focus': { outline: 'none' } }}>
+      {retryError && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {NO_TABLE.rebuildFailed}. {retryError}
+        </Alert>
+      )}
+      <OntologyBuildCard
+        build={build}
+        opensWhenDone={building}
+        lastUpdateAt={lastSuccessAt}
+        notice={failing ? <ConnectionNotice>{BUILD_CONNECTION_LOST}</ConnectionNotice> : null}
+        actions={
+          ontology?.status === 'failed' ? (
+            <BudgetRetryButton budgetStop={stoppedAtBudget(build)} disabled={retrying} onClick={() => void retry()}>
+              Try again
+            </BudgetRetryButton>
+          ) : undefined
+        }
+      />
+    </Box>
   ) : stop ? (
     <EmptyState Icon={ConnectIcon} {...stop} action={{ key: 'open', label: 'Open the ontology', to: back.to }} />
   ) : connect.loadError ? (
@@ -168,6 +223,17 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     <CardSkeleton rows={4} />
   ) : (
     <>
+      {data.link.graph === 'out_of_date' && !nothingLeft && ontology && (
+        <Box sx={{ mb: 2 }}>
+          <OutOfDateOntologyNotice
+            ontology={{ id, name: ontology.name, builtFromVersion: ontology.sourceModelVersion ?? null }}
+            waitingFor="the new tables"
+            canWrite={canWrite}
+            text={{ title: NO_TABLE.changedTitle, body: changedModelText(data.link.notInGraph) }}
+            onStarted={follow}
+          />
+        </Box>
+      )}
       {notice && (
         <Alert
           ref={noticeRef}

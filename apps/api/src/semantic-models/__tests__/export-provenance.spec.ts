@@ -61,6 +61,7 @@ function database() {
     semanticModelRun: { findFirst: async () => null, findMany: async () => [] },
     semanticModelElement: { findMany: jest.fn(async () => elements) },
     auditEvent: { create: async () => ({}) },
+    ontology: { count: async () => 0 },
     $transaction: async (work: (tx: unknown) => unknown) => work(prisma),
   };
   return { prisma, elements };

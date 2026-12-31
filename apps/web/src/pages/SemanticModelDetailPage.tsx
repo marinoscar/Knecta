@@ -53,12 +53,12 @@ import { getElementSummary, type ElementSummaryCounts } from '../services/semant
 import type { SemanticModel, SemanticModelSource } from '../types';
 import { dbTypeLabel } from '../services/catalog';
 import { ModelSourcesLine, sourcesOfModel } from '../components/semantic-models/ModelSourcesLine';
-import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
-import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
+import { SemanticModelFlow, tableUseText, useModelOntologies } from '../components/semantic-models/SemanticModelFlow';
+import { elementLink, validateSemanticModelDocument, type ValidateResult } from '../services/semanticModelInterchange';
 import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
 import { EXPORT_CHOICES, downloadModelExport, type ExportChoice } from '../components/semantic-models/interchange/modelExport';
-import { useExcelPanel } from '../components/excel/useExcelPanel';
-import { modelExcelSubject } from '../components/excel/excelSubject';
+import { useExcelPanel, type ExcelPanel } from '../components/excel/useExcelPanel';
+import { modelExcelSubject, modelFileSubject } from '../components/excel/excelSubject';
 import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
 import { usePermissions } from '../hooks/usePermissions';
 import { AccessChip } from '../components/access/AccessChip';
@@ -91,7 +91,9 @@ import { ModelContextInfoProvider, type ModelContextInfo } from '../components/s
 import type { GenerationContext } from '../services/semanticModelSuggestions';
 import { AddDatasetFlow, type ModelSource } from '../components/semantic-models/authoring/dataset';
 import { failedTableRequest, severalSources, tableId } from '../components/semantic-models/modelSources';
-import { editDatasetLink, useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
+import { editDatasetLink, useRegenerationLink, type ConceptOrigin } from '../components/semantic-models/regeneration/regenerationLinks';
+import { BackToConcept, ConceptNeedsTable } from '../components/semantic-models/ConceptOriginNotice';
+import { useConceptOrigin } from '../hooks/useConceptOrigin';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { ContextCard } from '../components/semantic-models/context/ContextCard';
 import { useContextUpdate } from '../components/semantic-models/context/useContextUpdate';
@@ -110,7 +112,7 @@ export type ModelTab = (typeof MODEL_TABS)[number];
 
 const TAB_LABEL: Record<ModelTab, string> = {
   overview: 'Overview',
-  datasets: 'Datasets',
+  datasets: 'Tables',
   domains: 'Domains',
   relationships: 'Relationships',
   metrics: 'Metrics',
@@ -265,7 +267,6 @@ export default function SemanticModelDetailPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ValidateResult | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'warning' | 'error' }>({
     open: false,
     message: '',
@@ -279,7 +280,20 @@ export default function SemanticModelDetailPage() {
   const [driftOpen, setDriftOpen] = useState(false);
   /** #623: "Add dataset"; with a table, straight to its draft. */
   const [addDataset, setAddDataset] = useState<{ table?: string; scope?: EntryScope } | null>(null);
-  const openAddDataset = useCallback((table?: string, scope?: EntryScope) => setAddDataset(table ? { table, scope } : {}), []);
+  // OSL.3: the concept "Add dataset" was opened for, by a link; and whether its table was saved
+  const [conceptLink, setConceptLink] = useState<{ modelId: string; origin: ConceptOrigin; saved: boolean } | null>(null);
+  const conceptOrigin = useConceptOrigin(conceptLink && conceptLink.modelId === id ? conceptLink.origin : null, id ?? '');
+  const openAddDataset = useCallback((table?: string, scope?: EntryScope) => {
+    setConceptLink(null);
+    setAddDataset(table ? { table, scope } : {});
+  }, []);
+  const openFromLink = useCallback(
+    (origin?: ConceptOrigin) => {
+      openAddDataset();
+      if (origin && id) setConceptLink({ modelId: id, origin, saved: false });
+    },
+    [openAddDataset, id],
+  );
 
   const loadSummary = useCallback(async (modelId: string) => {
     try {
@@ -383,6 +397,8 @@ export default function SemanticModelDetailPage() {
   }, [model, deletionRuns]);
 
   // SMQ.16: tables no run could generate yet (older APIs: the last run's list)
+  // The ontologies on this model, for the path under the header (#1509): read after the page is drawn.
+  const { ontologies: modelOntologies, reload: reloadOntologies } = useModelOntologies(model?.id, model?.modelVersion ?? 0);
   const failedTables: OutstandingFailedTable[] = useMemo(
     () => model?.failedTables ?? (model?.lastRun?.failedTables ?? []).map((t) => ({ ...t, runId: model!.lastRun!.id })),
     [model],
@@ -436,7 +452,7 @@ export default function SemanticModelDetailPage() {
     document: model?.model,
     start: regeneration.start,
     openChanges,
-    openAddDataset,
+    openAddDataset: openFromLink,
     refusal: warehouse.reason || undefined,
     onRefused: onLinkRefused,
   });
@@ -501,23 +517,20 @@ export default function SemanticModelDetailPage() {
   };
 
   const excelSubject = useMemo(() => modelExcelSubject(id ?? '', model?.name ?? ''), [id, model?.name]);
-  const excel = useExcelPanel(excelSubject, {
+  const fileSubject = useMemo(() => modelFileSubject(id ?? '', model?.name ?? '', model?.sources), [id, model?.name, model?.sources]);
+  const importPanel = {
     enabled: !!model && model.id === id && !isModelDeleting(model),
     canImport: canWrite,
     currentVersion: model?.modelVersion,
     onImported: () => void refresh(),
-    onYaml: () => setImportOpen(true),
-  });
-
-  const handleImported = (result: ImportResult) => {
-    const t = result.counts?.total;
-    setSnackbar({
-      open: true,
-      message: t ? `Imported: ${t.added} added, ${t.changed} changed, ${t.removed} removed. Imported elements need review.` : 'Imported.',
-      severity: 'success',
-    });
-    void refresh();
   };
+  const excel = useExcelPanel(excelSubject, { ...importPanel, onYaml: () => fileImport.openImport() });
+  // OSL.14: the same window for a YAML or JSON file, checked and imported in the background
+  const fileImport: ExcelPanel = useExcelPanel(fileSubject, {
+    ...importPanel,
+    onExcel: () => excel.openImport(),
+    onExport: () => void handleExport(EXPORT_CHOICES[0]),
+  });
 
   const { askToDelete, dialog: inUseDialog } = useDeleteSemanticModel({
     canOpenOntologies: hasPermission('ontologies:read'),
@@ -590,7 +603,7 @@ export default function SemanticModelDetailPage() {
     ) : null;
     return (
       <PageContainer width="wide">
-        <PageHeader title={model.name} subtitle={`${model.tableCount.toLocaleString('en-US')} datasets · ${model.fieldCount.toLocaleString('en-US')} fields`} back={BACK}>
+        <PageHeader title={model.name} subtitle={`${model.tableCount.toLocaleString('en-US')} tables · ${model.fieldCount.toLocaleString('en-US')} fields`} back={BACK}>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
             <StatusChip status={modelJobStatus(model).status} size="medium" />
             {deletion && (
@@ -695,10 +708,14 @@ export default function SemanticModelDetailPage() {
         <ModelSourcesLine sources={sourcesOfModel(model)} />
       </PageHeader>
 
+      <SemanticModelFlow model={model} ontologies={modelOntologies} onChanged={() => void reloadOntologies()} />
+
       <WarehouseBanner access={model.access} />
       {contextUpdate.notice}
       {regeneration.status}
       {excel.status}
+      {fileImport.status}
+      {conceptLink?.saved && conceptOrigin && <BackToConcept origin={conceptOrigin} />}
       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
 
       <Tabs
@@ -778,6 +795,7 @@ export default function SemanticModelDetailPage() {
             modelVersion={model.modelVersion}
             lastRun={model.lastRun}
             failedTables={failedTables}
+            tableUse={(table) => tableUseText(modelOntologies, table)}
             canWrite={canWrite}
             canGenerate={canGenerate}
             onRegenerate={regeneration.start}
@@ -866,17 +884,7 @@ export default function SemanticModelDetailPage() {
         linkFor={(p) => (p.element ? elementLink(model.id, p.element) : null)}
       />
       {excel.dialog}
-      {canWrite && (
-        <ImportModelDialog
-          open={importOpen}
-          modelId={model.id}
-          modelVersion={model.modelVersion}
-          sources={model.sources}
-          onClose={() => setImportOpen(false)}
-          onImported={handleImported}
-          onReload={() => void refresh()}
-        />
-      )}
+      {fileImport.dialog}
       <SchemaDriftDialog
         open={driftOpen}
         modelId={model.id}
@@ -898,13 +906,18 @@ export default function SemanticModelDetailPage() {
           canReadConnections={hasPermission('connections:read')}
           table={addDataset.table}
           tableScope={addDataset.scope}
+          notice={conceptOrigin && <ConceptNeedsTable origin={conceptOrigin} />}
           onSaved={(outcome) => {
             setAddDataset(null);
+            setConceptLink((c) => (c && outcome.stored ? { ...c, saved: true } : null));
             setSnackbar({ open: true, message: outcome.message, severity: outcome.complete ? 'success' : 'warning' });
             navigate(`${modelTabPath(model.id, 'datasets')}?dataset=${encodeURIComponent(outcome.element.key)}`);
             void refresh();
           }}
-          onClose={() => setAddDataset(null)}
+          onClose={() => {
+            setAddDataset(null);
+            setConceptLink(null);
+          }}
           onReload={() => void refresh()}
         />
       )}

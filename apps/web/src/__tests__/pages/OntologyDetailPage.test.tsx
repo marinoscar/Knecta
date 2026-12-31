@@ -165,13 +165,13 @@ describe('OntologyDetailPage — Rebuild', () => {
     await waitFor(() => expect(lastCy().nodeIds()).toContain('1'));
     const cy = lastCy();
     act(() => cy.tapNode('1'));
-    const related = await screen.findByRole('list', { name: 'Related datasets' });
+    const related = await screen.findByRole('list', { name: 'Related tables' });
     const animations = cy.calls.animate.length;
     await user.click(within(related).getByRole('button', { name: /customers/ }));
     await waitFor(() => expect(cy.node('2')!.selected).toBe(true));
     expect(cy.calls.animate.length).toBe(animations + 1);
     // the inspector now shows customers, which joins to orders and regions
-    expect(await screen.findByRole('list', { name: 'Related datasets' })).toHaveTextContent('regions');
+    expect(await screen.findByRole('list', { name: 'Related tables' })).toHaveTextContent('regions');
   });
 });
 

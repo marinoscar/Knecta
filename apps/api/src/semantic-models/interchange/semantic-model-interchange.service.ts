@@ -55,9 +55,11 @@ import {
   readRequestDocument,
   skippedSources,
   sourceWarnings,
-  sourcesAt,
-} from './import-checks';
+  sourcesAt, type LookUpHooks, SourceUnanswered } from './import-checks';
+import { NO_IMPACT, readImportImpact, type ImportImpact, type ImportImpactTarget } from './import-impact';
 import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
+import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
+import { orAborted } from '../catalog/catalog-listing';
 import { commitWithinBudget } from '../../common/request-budget';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
 
@@ -75,6 +77,14 @@ export interface ImportRequest {
   sourceMap?: Record<string, string>;
   /** The file the document came from: on the version of an applied import, never logged or audited. */
   fileName?: string;
+}
+
+/** The listing, or `SourceUnanswered` after `limitMs`; without a limit as it is. */
+function answerWithin<T>(listing: Promise<T>, connectionId: string, limitMs: number | undefined): Promise<T> {
+  if (!limitMs) return listing;
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new SourceUnanswered(connectionId)), limitMs)));
+  return Promise.race([listing, late]).finally(() => clearTimeout(timer));
 }
 
 /** The datasets that one table listing answers for. */
@@ -106,6 +116,8 @@ export interface ImportResult {
   specVersion: string;
   /** What of a 0.3 document is left out, with pointers into it; empty for 0.1.1. */
   lossy: LossyMapping[];
+  /** What the import takes from the ontologies of the model; empty when it changes nothing or cannot be applied. */
+  impact: ImportImpact;
   /** The model version before (dry run) or after (applied) the import. */
   modelVersion: number;
   /** Applied only: what the element reconcile did. */
@@ -160,6 +172,18 @@ export interface WorkbookImportResult {
   sources: SourceCheck;
   /** Before (dry run) or after (applied). */
   modelVersion: number;
+}
+
+/** What a background job adds to an import of a document (OSL.14). Without it, `importDocument` behaves the same. */
+export interface DocumentImportHooks extends LookUpHooks {
+  /** Most values of the document; else that of a request. */
+  maxValues?: number;
+  /** `format` of the audit entry; else that of the request. */
+  format?: ImportFormat;
+  /** Called before each part of the work; `save` only when something is written. */
+  onStep?: (step: 'look_up_tables' | 'save') => Promise<void>;
+  /** The document the import would store or stored; not called when there is none. */
+  onDocument?: (document: Record<string, unknown>) => void;
 }
 
 /** The code of a warning for a problem the stored model already has. */
@@ -267,7 +291,13 @@ export class SemanticModelInterchangeService {
    * texts of it is imported, and any other is 403 `CONNECTION_ACCESS_REQUIRED`,
    * dry runs too, before anything is asked of a connection.
    */
-  async importDocument(id: string, request: ImportRequest, expectedVersion: number | undefined, person: PersonActor): Promise<ImportResult> {
+  async importDocument(
+    id: string,
+    request: ImportRequest,
+    expectedVersion: number | undefined,
+    person: PersonActor,
+    hooks: DocumentImportHooks = {},
+  ): Promise<ImportResult> {
     const { id: userId } = person;
     const dryRun = request.dryRun === true;
     if (!dryRun && expectedVersion === undefined) {
@@ -281,12 +311,15 @@ export class SemanticModelInterchangeService {
     assertModelNotDeleting(existing);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
 
-    const read = readRequestDocument(request);
+    const read = readRequestDocument(request, hooks.maxValues);
     const { specVersion, lossy } = read;
     if (!read.document) return this.unread(id, request, read, existing.modelVersion);
+    // A large document: requests that wait are answered between the parts of the work (#1536)
+    await yieldToEventLoop();
 
     // The imported document on its own: the schema always, the structure in replace mode
     const own = checkDocument(read.document);
+    await yieldToEventLoop();
     own.errors = relocate(own.errors, read);
     own.warnings = relocate(own.warnings, read);
     const ownBlocking = own.errors.filter((p) => request.mode === 'replace' || p.source === 'ossie');
@@ -321,6 +354,7 @@ export class SemanticModelInterchangeService {
       ownBlocking.forEach((p) => (p.document = 'imported'));
       if (ownBlocking.length === 0) {
         const base = existing.model ? checkOssieDocument(existing.model).document : null;
+        await yieldToEventLoop();
         final = checkDocument(mergeDocuments(base, withoutDefaultAiContext(own.checked.document, read.document)));
         final.errors.forEach((p) => (p.document = 'result'));
         final.warnings.forEach((p) => (p.document = 'result'));
@@ -347,10 +381,13 @@ export class SemanticModelInterchangeService {
       });
     }
 
+    await yieldToEventLoop();
     let next = final && problems.length === 0 ? final.checked.document : null;
     const missing = next ? await this.connections.missingOf(person, modelSources) : new Set<string>();
     if (next) assertStructureUnchanged({ document: existing.model, rejected: [] }, { document: next, rejected: [] }, modelSources, missing);
-    let sources = next ? await this.checkSources(existing, next, missing) : skippedSources();
+    await hooks.onStep?.('look_up_tables');
+    let sources = next ? await this.checkSources(existing, next, missing, hooks) : skippedSources();
+    await yieldToEventLoop();
     // In a merge the sources are those of the result
     if (request.mode === 'replace') sources = sourcesAt(sources, read);
     // A table a query reads that the catalog does not list: the query cannot run, so the import is refused
@@ -364,6 +401,8 @@ export class SemanticModelInterchangeService {
       next = null;
     }
     const delta = next ? diffDocuments(existing.model, next) : null;
+    if (next) hooks.onDocument?.(next as Record<string, unknown>);
+    await yieldToEventLoop();
     const warnings = [
       ...(final?.warnings ?? own.warnings),
       ...sourceWarnings(sources).map((w) => (request.mode === 'merge' ? { ...w, document: 'result' as const } : w)),
@@ -385,11 +424,18 @@ export class SemanticModelInterchangeService {
       normalization: (final ?? own).checked.normalization,
       specVersion,
       lossy,
+      // Before the write, and by the same read on a dry run: both answers are the same
+      impact: next && delta?.documentChanged
+        ? await this.impactOfImport(person, { semanticModelId: id, sources: sourcesToRead(existing), before: existing.model, after: next })
+        : NO_IMPACT,
       modelVersion: existing.modelVersion,
     };
     if (dryRun || !next || !delta) return result;
 
     if (delta.documentChanged) {
+      // The last moment a job can be stopped
+      await hooks.onStep?.('save');
+      hooks.signal?.throwIfAborted();
       const meta = { id, existing, next, checked: final!.checked, person, fileName: request.fileName };
       const { modelVersion, elements } = await this.writeImport(meta);
       result.modelVersion = modelVersion;
@@ -405,7 +451,7 @@ export class SemanticModelInterchangeService {
     await auditDocument(this.prisma, this.logger, { actorUserId: userId, action: 'semantic_model.imported', id }, {
       semanticModelId: id,
       mode: request.mode,
-      format: typeof request.document === 'string' ? (request.format ?? 'yaml') : 'object',
+      format: hooks.format ?? (typeof request.document === 'string' ? (request.format ?? 'yaml') : 'object'),
       specVersion,
       lossyMappings: lossy.length,
       documentChanged: delta.documentChanged,
@@ -649,8 +695,14 @@ export class SemanticModelInterchangeService {
       normalization: { versionAdded: false, knectaValuesMoved: { elements: 0, values: 0 } },
       specVersion,
       lossy,
+      impact: NO_IMPACT,
       modelVersion,
     };
+  }
+
+  /** What an import takes from the ontologies of the model, as the person may see it (OSL.9, #1512). */
+  impactOfImport(person: PersonActor, target: ImportImpactTarget): Promise<ImportImpact> {
+    return readImportImpact(this.prisma, this.connections.access, person, target);
   }
 
   /**
@@ -722,7 +774,12 @@ export class SemanticModelInterchangeService {
    * check `inconclusive`, never passed. Nothing is asked of the `missing`
    * sources, whose connection the person may not use.
    */
-  async checkSources(model: { sources: ModelSourceRow[] }, doc: unknown, missing: ReadonlySet<string> = new Set()): Promise<SourceCheck> {
+  async checkSources(
+    model: { sources: ModelSourceRow[] },
+    doc: unknown,
+    missing: ReadonlySet<string> = new Set(),
+    hooks: LookUpHooks = {},
+  ): Promise<SourceCheck> {
     const all = datasetSources(doc);
     const out: SourceCheck = { status: 'checked', checked: 0, missing: [], unchecked: [] };
     if (all.length === 0) return { ...out, status: 'skipped', reason: 'no_datasets' };
@@ -762,7 +819,13 @@ export class SemanticModelInterchangeService {
       if (!bySchema.has(k)) bySchema.set(k, { database, schema: parsed.schema, items: [] });
       bySchema.get(k)!.items.push({ entry, table: parsed.table });
     }
-    const checks = await Promise.all([...groups].map(([source, bySchema]) => this.checkSource(source, [...bySchema.values()], missing.has(source.key))));
+    const total = [...groups.values()].reduce((sum, bySchema) => sum + [...bySchema.values()].reduce((n, g) => n + g.items.length, 0), 0);
+    let done = 0;
+    hooks.onTables?.(done, total);
+    const listed = (count: number) => hooks.onTables?.((done += count), total);
+    const checks = await Promise.all(
+      [...groups].map(([source, bySchema]) => this.checkSource(source, [...bySchema.values()], missing.has(source.key), hooks, listed)),
+    );
     for (const check of checks) {
       out.checked += check.checked;
       out.missing.push(...check.missing);
@@ -796,28 +859,42 @@ export class SemanticModelInterchangeService {
   }
 
   /** The tables of one source, one schema after the other. */
-  private async checkSource({ connectionId }: ModelSource, groups: readonly SchemaGroup[], refused: boolean): Promise<Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'>> {
+  private async checkSource(
+    { connectionId }: ModelSource,
+    groups: readonly SchemaGroup[],
+    refused: boolean,
+    hooks: LookUpHooks,
+    listed: (count: number) => void,
+  ): Promise<Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'>> {
     const out: Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'> = { checked: 0, missing: [], unchecked: [] };
     for (const [i, group] of groups.entries()) {
       if (refused) {
         for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'connection_access_required' });
+        listed(group.items.length);
         continue;
       }
       if (i >= MAX_SOURCE_CHECK_SCHEMAS) {
         for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'limit' });
+        listed(group.items.length);
         continue;
       }
       try {
-        const res = await this.discovery!.listTables(connectionId, group.database, group.schema);
+        hooks.signal?.throwIfAborted();
+        const listing = answerWithin(this.discovery!.listTables(connectionId, group.database, group.schema), connectionId, hooks.listingLimitMs);
+        const res = await orAborted(listing, hooks.signal);
         const names = new Set((res.data ?? []).map((t) => t.name.toLowerCase()));
         for (const item of group.items) {
           out.checked += 1;
           if (!names.has(item.table.toLowerCase())) out.missing.push(item.entry);
         }
       } catch (err) {
+        // Stopped, or a connection that does not answer: the job ends, nothing is left unchecked
+        hooks.signal?.throwIfAborted();
+        if (err instanceof SourceUnanswered) throw err;
         this.logger.warn(`Source check: listing a schema of connection ${connectionId} failed (${(err as Error)?.name ?? 'error'})`);
         for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'listing_failed' });
       }
+      listed(group.items.length);
     }
     return out;
   }

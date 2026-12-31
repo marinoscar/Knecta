@@ -5,10 +5,11 @@ import type { MyJob } from '../../services/jobs';
 import type { OntologyBuild, OntologyBuildStepKey, OntologyDeletionStepKey } from '../../types';
 import { isJobLive } from '../../types/jobProgress';
 import { CATCHES_UP, getDisplayTimeZone, startOfZonedDay, zonedDateKey } from '../../ui';
-import { excelStepTitle, ONTOLOGY_STEPS } from '../excel/excelText';
+import { excelStepTitle, FILE_STEPS, MODEL_FILE_STEPS, ONTOLOGY_STEPS } from '../excel/excelText';
 import { jobStepTitle as suiteStepTitle } from '../benchmarks/jobs/benchmarkJobText';
 import { importStepTitle } from '../data-imports/importText';
 import { stepTitle as buildStepTitle } from '../ontologies/build/buildText';
+import { PACKAGE_EXPORT_STEPS, PACKAGE_STEPS } from '../ontologies/package/packageText';
 import { deletionStepTitle } from '../ontologies/deletion/deletionText';
 import { stepTitle as doctorStepTitle } from '../ontologies/doctor/doctorProgressText';
 import { refreshLine, refreshPercent } from '../ontologies/valueRefreshText';
@@ -60,15 +61,26 @@ const WORDS: Record<string, JobWords> = {
   excel_export: { running: 'Preparing an Excel workbook', done: 'Excel workbook ready', noun: 'Export' },
   excel_check: { running: 'Checking an Excel workbook', done: 'Excel workbook checked', noun: 'Check' },
   excel_import: { running: 'Importing an Excel workbook', done: 'Excel workbook imported', noun: 'Import' },
+  document_check: { running: 'Checking a file', done: 'File checked', noun: 'Check' },
+  document_import: { running: 'Importing a file of concepts', done: 'File of concepts imported', noun: 'Import' },
   context_file: { running: 'Reading a context file', done: 'Context file read', noun: 'Reading' },
+  ontology_package_read: { running: 'Reading a package', done: 'Package read', noun: 'Reading' },
+  ontology_package_check: { running: 'Checking a package', done: 'Package checked', noun: 'Check' },
+  ontology_package_import: { running: 'Importing a package', done: 'Package imported', noun: 'Import' },
+  package_export: { running: 'Preparing a package', done: 'Package ready', noun: 'Export' },
   component_checks: { running: 'Running component checks', done: 'Component checks finished', noun: 'Component checks' },
 };
 const OTHER: JobWords = { running: 'Working', done: 'Work finished', noun: 'Work' };
 
 const own = <T>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
 
-const wordsOf = ({ type, progress }: MyJob): JobWords =>
-  own(WORDS, `${type}:${progress.kind}`) ?? own(WORDS, progress.kind) ?? own(WORDS, type) ?? OTHER;
+/** An ontology's file holds concepts; a semantic model's does not. */
+const MODEL_FILE_IMPORT: JobWords = { running: 'Importing a file', done: 'File imported', noun: 'Import' };
+
+const wordsOf = ({ type, progress, subject }: MyJob): JobWords =>
+  progress.kind === 'document_import' && subject.kind !== 'ontology'
+    ? MODEL_FILE_IMPORT
+    : (own(WORDS, `${type}:${progress.kind}`) ?? own(WORDS, progress.kind) ?? own(WORDS, type) ?? OTHER);
 
 /** "Generating a semantic model". */
 export const runningTitle = (job: MyJob): string => wordsOf(job).running;
@@ -78,7 +90,10 @@ function stepTitle(job: MyJob): string | null {
   const key = progress.steps[progress.stepIndex - 1]?.key;
   if (!key) return null;
   if (progress.kind === 'context_file') return 'Reading the file';
+  if (progress.kind.startsWith('ontology_package_')) return excelStepTitle(key, PACKAGE_STEPS);
   if (progress.kind.startsWith('excel_')) return excelStepTitle(key, job.subject.kind === 'ontology' ? ONTOLOGY_STEPS : undefined);
+  if (progress.kind.startsWith('package_')) return excelStepTitle(key, PACKAGE_EXPORT_STEPS);
+  if (progress.kind.startsWith('document_')) return excelStepTitle(key, job.subject.kind === 'ontology' ? FILE_STEPS : MODEL_FILE_STEPS);
   if (type === 'ontology_build') return buildStepTitle(key as OntologyBuildStepKey, { kind: progress.kind as OntologyBuild['kind'] }) ?? null;
   if (type === 'ontology_deletion') return deletionStepTitle(key as OntologyDeletionStepKey);
   if (type === 'semantic_model_deletion') return modelDeletionStepTitle(key);

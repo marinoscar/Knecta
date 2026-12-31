@@ -8,6 +8,7 @@
 import type { DoctorFinding, TreatmentAction, TreatmentOption } from '../../../services/ontologyDoctor';
 import { needsFullExamination, sameResultText } from './doctorFeatures';
 import { evidenceText, joinNames, metricName, paramList, paramText, plural, treatmentText } from './findingText';
+import { kindWord } from '../../shell/flowText';
 
 export interface TreatmentStep {
   id: 'treat' | 'prove' | 'rebuild' | 'confirm';
@@ -39,7 +40,7 @@ const KEEPS_RELATIONSHIPS: ReadonlySet<TreatmentAction> = new Set<TreatmentActio
 function named(o: TreatmentOption, one: string, many: string, fallback: string | null | undefined): string {
   const list = paramList(o, many);
   const names = list.length > 0 ? list : [paramText(o, one) ?? fallback].filter((n): n is string => !!n);
-  return names.length === 0 ? `the ${one}` : `the ${names.length === 1 ? one : many} ${joinNames(names)}`;
+  return names.length === 0 ? `the ${kindWord(one)}` : `the ${kindWord(names.length === 1 ? one : many)} ${joinNames(names)}`;
 }
 
 const dependents = (o: TreatmentOption) => Number(paramText(o, 'dependents') ?? 0) || 0;
@@ -61,7 +62,7 @@ function storedProofBody(f: DoctorFinding): string {
 function storedMetricBody(f: DoctorFinding): string {
   const reason = String(f.evidence.reason);
   if (reason === 'dry_run_disabled') return 'Checking it again helps only after an administrator switches the dry run on. A full examination tests it either way.';
-  if (reason === 'cross_source_metric') return 'It uses datasets of several connections, so its check gives the same result every time. Check by hand that its formula is right.';
+  if (reason === 'cross_source_metric') return 'It uses tables of several connections, so its check gives the same result every time. Check by hand that its formula is right.';
   if (FORMULA_REPEATS.has(reason)) return 'Its check gives the same result until its formula, or a relationship it needs, is corrected. Then check it again on the same screen.';
   return 'Check it again on its screen, or correct its formula.';
 }
@@ -192,7 +193,7 @@ function confirmStep(f: DoctorFinding, first: TreatmentAction): TreatmentStep {
     id: 'confirm',
     title: 'Run a check-up to confirm',
     body: `The finding closes only when a check-up no longer sees it.${
-      stays ? ` It stays open while ${dataset ? `the dataset ${dataset}` : 'the dataset'} is in the model and its table is not in the warehouse.` : ''
+      stays ? ` It stays open while ${dataset ? `the table ${dataset}` : 'the table'} is in the model and its table is not in the warehouse.` : ''
     }`,
     option,
   };

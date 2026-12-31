@@ -230,9 +230,9 @@ export function regenerationErrorMessage(err: unknown, canOpenProviders = false,
     case 'TABLES_IN_MODEL':
       return `These tables are already in the model: ${keys || 'see the model'}.`;
     case 'UNKNOWN_DATASETS':
-      return `These datasets are not in the model: ${keys || 'unknown'}.`;
+      return `These tables are not in the model: ${keys || 'unknown'}.`;
     case 'DATASET_WITHOUT_TABLE':
-      return `These datasets name neither a table nor a query as their source, so they cannot be regenerated: ${keys || 'unknown'}.`;
+      return `These tables name neither a table nor a query as their source, so they cannot be regenerated: ${keys || 'unknown'}.`;
     case 'NOT_FAILED_TABLES':
       return `These tables are not on the failed list: ${keys || 'unknown'}.`;
     case 'UNKNOWN_SOURCE':

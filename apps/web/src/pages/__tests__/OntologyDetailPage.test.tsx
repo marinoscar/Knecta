@@ -36,6 +36,8 @@ vi.mock('../../services/excelWorkbooks', async (importOriginal) => ({
 vi.mock('../../services/api', () => ({
   ApiError: class ApiError extends Error {},
   getOntology: vi.fn(),
+  getOntologyDataLink: vi.fn(() => new Promise(() => {})),
+  getStarterQuestions: vi.fn(() => new Promise(() => {})),
   getOntologyGraph: vi.fn(),
   getOntologyGraphOverview: vi.fn(),
   exportOntologyRdf: vi.fn(),
@@ -160,11 +162,19 @@ function mockBusinessLayer(exists = true) {
   vi.mocked(listConcepts).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 5 });
 }
 
-/** "Export to RDF" is in the Export menu of the header, after the Excel workbook (#1267). */
+/** RDF is one choice of the Export window of the header (#1513). */
 function openExport() {
   fireEvent.click(screen.getByRole('button', { name: 'Export' }));
 }
-const rdfItem = (name: RegExp = /export to rdf/i) => screen.queryByRole('menuitem', { name });
+const rdfItem = () => screen.queryByRole('radio', { name: 'RDF' });
+function exportRdf() {
+  fireEvent.click(rdfItem()!);
+  fireEvent.click(screen.getByRole('button', { name: 'Export to RDF' }));
+}
+async function closeExport() {
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+}
 
 const mockRdfResponse = {
   rdf: '@prefix ex: <http://example.org/> .\nex:Test ex:prop "value" .',
@@ -209,8 +219,8 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
 
     openExport();
-    expect(screen.getAllByRole('menuitem')[0]).toHaveTextContent('Excel workbook');
-    expect(rdfItem()).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByRole('radio', { name: 'Excel workbook' })).toBeInTheDocument();
+    expect(rdfItem()).toBeEnabled();
   });
 
   it('does not render Export button when ontology is creating', async () => {
@@ -233,8 +243,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     // The RDF file of the data graph is not offered
     openExport();
     expect(rdfItem()).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    await closeExport();
 
     // Verify creating status is shown
     expect(screen.getByText(/creating/i)).toBeInTheDocument();
@@ -260,8 +269,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     // The RDF file of the data graph is not offered
     openExport();
     expect(rdfItem()).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    await closeExport();
 
     // Verify failed status and error message are shown
     expect(screen.getByText('Failed')).toBeInTheDocument(); // Status chip
@@ -287,7 +295,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
 
     openExport();
-    fireEvent.click(rdfItem()!);
+    exportRdf();
 
     // Verify API function was called
     await waitFor(() => {
@@ -314,7 +322,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
 
     openExport();
-    fireEvent.click(rdfItem()!);
+    exportRdf();
 
     // Wait for success message
     await waitFor(() => {
@@ -341,7 +349,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
 
     openExport();
-    fireEvent.click(rdfItem()!);
+    exportRdf();
 
     // Wait for error message
     await waitFor(() => {
@@ -374,15 +382,16 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
 
     openExport();
-    fireEvent.click(rdfItem()!);
+    exportRdf();
 
-    // The menu says it is running and cannot start it twice
-    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    // The window says it is running and cannot start it twice
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     openExport();
-    expect(rdfItem(/exporting/i)).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(rdfItem()!);
+    expect(screen.getByRole('button', { name: 'Exporting...' })).toBeDisabled();
 
     resolveExport!(mockRdfResponse);
-    await waitFor(() => expect(rdfItem()).not.toHaveAttribute('aria-disabled'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Export to RDF' })).toBeEnabled());
   });
 
   it('creates blob with correct type and triggers download', async () => {
@@ -404,7 +413,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
 
     openExport();
-    fireEvent.click(rdfItem()!);
+    exportRdf();
 
     // Wait for export to complete - blob URL should be created
     await waitFor(() => {
@@ -440,8 +449,8 @@ describe('OntologyDetailPage - RDF Export', () => {
     expect(screen.getByText('Test Ontology')).toBeInTheDocument();
     expect(screen.getByText('A test ontology')).toBeInTheDocument();
     expect(screen.getByText(/Ready/i)).toBeInTheDocument();
-    expect(screen.getByText(/Nodes: 5/i)).toBeInTheDocument();
-    expect(screen.getByText(/Relationships: 2/i)).toBeInTheDocument();
+    expect(screen.getByTestId('ontology-counts')).toHaveTextContent('Data from the semantic model No access');
+    expect(screen.queryByText(/Nodes: 5/i)).not.toBeInTheDocument();
   });
 
   it('shows graph visualization when ontology is ready', async () => {
@@ -562,7 +571,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
 
     openExport();
-    fireEvent.click(rdfItem()!);
+    exportRdf();
 
     // Wait for generic error message
     await waitFor(() => {
@@ -676,7 +685,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.getByRole('tab', { name: 'Graph' })).toBeInTheDocument();
       openExport();
       expect(rdfItem()).toBeInTheDocument();
-      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      await closeExport();
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
       // The whole graph waits for the Physical view (#698): the business view reads the small overview.
       expect(getOntologyGraphOverview).toHaveBeenCalledWith('test-ontology-id');
@@ -962,9 +971,8 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.getByText('Retrying')).toBeInTheDocument();
       expect(screen.queryByText(/Rebuilding/)).not.toBeInTheDocument();
       openExport();
-      expect(screen.getByRole('menuitem', { name: 'Export to RDF' })).not.toHaveAttribute('aria-disabled');
-      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+      expect(rdfItem()).toBeEnabled();
+      await closeExport();
       fireEvent.click(screen.getByRole('button', { name: 'More' }));
       expect(await screen.findByRole('menuitem', { name: 'Delete' })).toHaveAttribute('aria-disabled', 'true');
       expect(screen.getByRole('menuitem', { name: 'Retrying…' })).toHaveAttribute('aria-disabled', 'true');
@@ -1474,8 +1482,7 @@ describe('OntologyDetailPage - a semantic model the reader has no access to (#13
 
   it('is an ontology with a model it does not name or link, not one without data', async () => {
     const { container } = await open();
-    expect(screen.getByText('Model: No access')).toBeInTheDocument();
-    expect(screen.getByText('Nodes: 5')).toBeInTheDocument();
+    expect(screen.getByTestId('ontology-counts')).toHaveTextContent('Data from the semantic model No access');
     expect(screen.getByRole('tab', { name: /doctor/i })).toBeInTheDocument();
     expect(container).not.toHaveTextContent('Business concepts only');
     expect(container).not.toHaveTextContent('No data connected');

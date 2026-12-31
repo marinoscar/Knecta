@@ -72,7 +72,7 @@ const list = (items: string[]) => (items.length <= 3 ? items.join(', ') : `${ite
 export function regenerationTitle(target: RegenerationTarget, sources?: readonly SemanticModelSource[], failed: readonly OutstandingFailedTable[] = []): string {
   if (target.scope === 'datasets') {
     const ds = target.datasets ?? [];
-    return ds.length === 1 ? `Regenerate ${ds[0]}` : `Regenerate ${ds.length} datasets`;
+    return ds.length === 1 ? `Regenerate ${ds[0]}` : `Regenerate ${ds.length} tables`;
   }
   if (target.scope === 'failed_tables') {
     const t = target.tables ?? [];
@@ -162,10 +162,10 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
 
   const scopeSentence =
     target.scope === 'datasets'
-      ? `Only ${list(target.datasets ?? [])} ${target.datasets?.length === 1 ? 'is' : 'are'} generated again, with the relationships that touch ${target.datasets?.length === 1 ? 'it' : 'them'}. Other datasets are not changed.`
+      ? `Only ${list(target.datasets ?? [])} ${target.datasets?.length === 1 ? 'is' : 'are'} generated again, with the relationships that touch ${target.datasets?.length === 1 ? 'it' : 'them'}. Other tables are not changed.`
       : target.scope === 'new_tables'
-        ? `${list((target.tables ?? []).map((t) => requestLabel(t, sources)))} ${target.tables?.length === 1 ? 'is' : 'are'} profiled, described and added to the model as new datasets waiting for review, with the relationships that connect ${target.tables?.length === 1 ? 'it' : 'them'} to the model.`
-        : 'Each table that failed is generated again. A table that succeeds becomes a dataset waiting for review and leaves the failed list. A dataset from a query is described again from the result of its query; the query itself is kept.';
+        ? `${list((target.tables ?? []).map((t) => requestLabel(t, sources)))} ${target.tables?.length === 1 ? 'is' : 'are'} profiled, described and added to the model as new tables waiting for review, with the relationships that connect ${target.tables?.length === 1 ? 'it' : 'them'} to the model.`
+        : 'Each table of the database that failed is generated again. One that succeeds becomes a table of the semantic model, waiting for review, and leaves the failed list. A table from a query is described again from the result of its query; the query itself is kept.';
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby="regenerate-dialog-title">
@@ -189,7 +189,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
         {pickFailed && (
           <Box component="fieldset" sx={{ border: 0, m: 0, p: 0 }}>
             <Typography component="legend" variant="subtitle2" sx={{ mb: 0.5 }}>
-              {failedNoun(failedTables) === 'tables' ? 'Tables to retry' : failedNoun(failedTables) === 'queries' ? 'Datasets to retry' : 'Tables and queries to retry'}
+              {failedNoun(failedTables) === 'tables and queries' ? 'Tables and queries to retry' : 'Tables to retry'}
             </Typography>
             {failedTables.length === 0 ? (
               <Typography variant="body2" color="text.secondary">

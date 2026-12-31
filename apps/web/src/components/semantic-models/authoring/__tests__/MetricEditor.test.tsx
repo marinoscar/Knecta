@@ -536,7 +536,7 @@ describe('MetricEditor: the checks', () => {
     });
     expect(rows()[7]).toHaveTextContent('Ran read-only in 42 ms. The result is not shown.');
     // #1345: one dataset and no text filter
-    expect(rows()[8]).toHaveTextContent('One dataset, so no row is repeated.');
+    expect(rows()[8]).toHaveTextContent('One table, so no row is repeated.');
     expect(rows()[9]).toHaveTextContent('It filters on no text value.');
   });
 
@@ -809,7 +809,7 @@ describe('MetricEditor: AI draft', () => {
     serveDraft(drafted());
     open();
     await askBox();
-    await user.click(within(editor()).getByRole('combobox', { name: /Dataset \(optional\)/ }));
+    await user.click(within(editor()).getByRole('combobox', { name: /Table \(optional\)/ }));
     await user.click(await screen.findByRole('option', { name: 'orders' }));
     await ask(user);
     await waitFor(() => expect(of('/elements/draft')[0]?.body.dataset).toBe('orders'));
@@ -876,7 +876,7 @@ describe('MetricEditor: AI draft', () => {
     serveDraft(drafted([], [{ what: 'orders.margin', reason: 'The model has no such column' }]));
     open();
     await ask(user);
-    expect(await within(editor()).findByText('No draft came out of this. Say it another way, or choose a dataset.')).toBeInTheDocument();
+    expect(await within(editor()).findByText('No draft came out of this. Say it another way, or choose a table.')).toBeInTheDocument();
     expect(editor()).toHaveTextContent('orders.margin: The model has no such column');
     expect(input(FORMULA)).toHaveValue('');
   });

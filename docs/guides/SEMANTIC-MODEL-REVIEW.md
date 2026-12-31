@@ -1,8 +1,8 @@
 # Review a semantic model: synonyms, descriptions and context
 
-This guide is for the person who reviews a semantic model. It covers seven things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, where an element comes from, relationships between connections, models over several connections (datasets, schema changes and importing), and **Accept all**.
+This guide is for the person who reviews a semantic model. It covers seven things: AI suggestions for one table or field, synonyms for many fields at once, the model's generation context, where an element comes from, relationships between connections, models over several connections (tables, schema changes and importing), and **Accept all**.
 
-To add or edit a dataset, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
+To add or edit a table, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
 
 The technical detail is in [docs/specs/SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md) and [docs/API.md](../API.md). The design mocks are in [docs/ux/mocks/semantic-model-suggestions/](../ux/mocks/semantic-model-suggestions/README.md).
 
@@ -10,14 +10,14 @@ The technical detail is in [docs/specs/SEMANTIC-MODELS.md](../specs/SEMANTIC-MOD
 
 - You need `semantic_models:write` to use **Suggest**, to save, and to accept. Without it you can still read the model and its context.
 - Suggestions call the language model, so they use tokens.
-- Open a model and go to the **Datasets** tab.
+- Open a model and go to the **Tables** tab.
 
 ## Suggest synonyms or a description
 
 The Data Agent finds a field by its name, description and synonyms. **Suggest** helps you write the last two.
 
 - **For a field:** open the field. **Suggest** is next to **Description** and next to **Synonyms**.
-- **For a dataset:** press **Edit** on the dataset. **Suggest** is next to **Description** and **Synonyms** in that dialog.
+- **For a table:** press **Edit** on the table. **Suggest** is next to **Description** and **Synonyms** in that dialog.
 
 On a phone the suggestions open as a sheet from the bottom.
 
@@ -35,7 +35,7 @@ Each suggestion has a **Grounded** or **Creative** tag and a reason. **Again** a
 ### Synonyms
 
 - Tick the ones you want, then press **Add selected**.
-- A crossed-out synonym is already used by another dataset or field, as its name, label or synonym. The line under it says **Used by** and names it. You cannot tick it.
+- A crossed-out synonym is already used by another table or field, as its name, label or synonym. The line under it says **Used by** and names it. You cannot tick it.
 - A synonym that is already in the form says **Already in the form**.
 
 ### Descriptions
@@ -53,16 +53,16 @@ A suggestion only fills the form. Press **Save** (or **Save and accept** on a fi
 
 ## Synonyms for many fields
 
-When some fields have no synonyms, the **Datasets** tab shows a banner: **N fields in M datasets have no synonyms**. The **X** hides it for this visit.
+When some fields have no synonyms, the **Tables** tab shows a banner: **N fields in M tables have no synonyms**. The **X** hides it for this visit.
 
-<img src="../ux/screenshots/web-semantic-model-synonyms-banner-desktop-dark.png" alt="Datasets tab with a banner counting the fields that have no synonyms and a Suggest synonyms button" width="100%">
+<img src="../ux/screenshots/web-semantic-model-synonyms-banner-desktop-dark.png" alt="Tables tab with a banner counting the fields that have no synonyms and a Suggest synonyms button" width="100%">
 
-Press **Suggest synonyms**. Knecta asks for every field with no synonym, at most 200 at a time. The work runs on the server and shows its steps. You can close the window: the banner on the **Datasets** tab says when suggestions wait for your review. They are kept for 24 hours. **Stop** ends the work.
+Press **Suggest synonyms**. Knecta asks for every field with no synonym, at most 200 at a time. The work runs on the server and shows its steps. You can close the window: the banner on the **Tables** tab says when suggestions wait for your review. They are kept for 24 hours. **Stop** ends the work.
 
-<img src="../ux/screenshots/web-semantic-model-bulk-synonyms-desktop-dark.png" alt="Dialog listing fields by dataset with suggested synonyms as tick boxes, a Grounded or Creative switch and a Save button" width="100%">
+<img src="../ux/screenshots/web-semantic-model-bulk-synonyms-desktop-dark.png" alt="Dialog listing fields by table with suggested synonyms as tick boxes, a Grounded or Creative switch and a Save button" width="100%">
 
 - Grounded suggestions start ticked. Creative ones start unticked.
-- Use **All** and **None** on a row, **Select all** and **Select none**, or the **Dataset** filter.
+- Use **All** and **None** on a row, **Select all** and **Select none**, or the **Table** filter.
 - **Used by** marks a synonym that is taken. You cannot tick it.
 - **Not covered** lists the fields that got no answer, with the reason.
 - Press **Save N synonyms** to write them in one step.
@@ -116,13 +116,13 @@ The dialog shows the text, who saved it, who last edited it and when. **Edit** l
 
 ### After you change it
 
-When you press **Save**, Knecta first says what your change affects: which datasets and metrics. Nothing is saved yet. A changed note, or text that names no table, affects the whole model. Then choose:
+When you press **Save**, Knecta first says what your change affects: which tables and metrics. Nothing is saved yet. A changed note, or text that names no table, affects the whole model. Then choose:
 
 | Choice | What happens |
 |---|---|
-| **Update only what it affects** (recommended) | The context is saved and only those datasets are generated again |
+| **Update only what it affects** (recommended) | The context is saved and only those tables are generated again |
 | **Save only** | The context is saved. Nothing is rebuilt now; the next run uses it |
-| **Rebuild the whole model** | The context is saved and every dataset, relationship and metric is generated again |
+| **Rebuild the whole model** | The context is saved and every table, relationship and metric is generated again |
 
 What you accepted or edited is kept. Where Knecta now proposes something else, the card says how many items have a new version: compare each and keep the one you want. An update uses AI tokens, and needs the permission to generate semantic models.
 
@@ -159,7 +159,7 @@ While a regeneration runs, the model's page shows the step and the percentage, w
 
 ## Where an element comes from
 
-Open a dataset, a field, a relationship or a metric. **Where this comes from** lists what was behind it when the model was generated:
+Open a table, a field, a relationship or a metric. **Where this comes from** lists what was behind it when the model was generated:
 
 | Line | What it means |
 |---|---|
@@ -195,7 +195,7 @@ Write it in the [generation context](#generation-context), in plain words, and n
 - Same key: "The column client_code in invoices is the same as customer_number in customers."
 - Not the same key: "The id in tickets and the id in orders are unrelated."
 
-Then press **Regenerate** for those datasets. **Run the proof again** does not read the context, so on its own it gives the same answer.
+Then press **Regenerate** for those tables. **Run the proof again** does not read the context, so on its own it gives the same answer.
 
 A regeneration keeps what you already accepted or edited, and what you rejected stays rejected. If you already know a **Not proven** relationship is right, you can simply accept it.
 
@@ -203,9 +203,9 @@ Some values look different in the two systems, such as `00042` and `42`. Knecta 
 
 ## Models over several connections
 
-On the **Datasets** tab, each dataset shows the connection it is on, in the list and on its card. **Not known** means Knecta cannot tell which of the model's connections it is.
+On the **Tables** tab, each table shows the connection it is on, in the list and on its card. **Not known** means Knecta cannot tell which of the model's connections it is.
 
-<img src="../ux/screenshots/web-semantic-model-dataset-connection-desktop-dark.png" alt="Datasets tab of a model over two connections, with the connection under each dataset name and on the dataset card" width="100%">
+<img src="../ux/screenshots/web-semantic-model-dataset-connection-desktop-dark.png" alt="Tables tab of a model over two connections, with the connection under each table name and on the table card" width="100%">
 
 When you retry a failed table or add a new one, Knecta names the connection with the table and reads it there.
 
@@ -217,7 +217,7 @@ When you retry a failed table or add a new one, Knecta names the connection with
 - **Only part of this connection was checked** means there may be more changes.
 - **This connection could not be checked** means nothing is known about it. It does not mean nothing changed. Check the connection and try again.
 
-Datasets whose connection Knecta cannot tell are listed under **Connection not known**.
+Tables whose connection Knecta cannot tell are listed under **Connection not known**.
 
 <img src="../ux/screenshots/web-semantic-model-drift-connections-desktop-dark.png" alt="Schema changes dialog with one group for each connection, each with its own result" width="100%">
 
@@ -225,24 +225,32 @@ A link from the Ontology Doctor that adds new tables says which connection they 
 
 ### Import a file
 
-Knecta matches each dataset of the file to one of the model's connections, mostly by its database name. When the file names a database the model does not have, the dry run asks **Which connection is each source?** Choose a connection for each and press **Dry run** again. The names in the file stay as they are.
+See [how the files fit](HOW-KNECTA-FITS-TOGETHER.md#files-out-and-back-in-safely) for what each one holds.
 
-<img src="../ux/screenshots/web-semantic-model-import-connections-desktop-dark.png" alt="Import dialog asking which connection of the model each source of the document is" width="100%">
+Choose **Import**, then **YAML or JSON**, pick the file (at most 10 MB), choose **Merge** or **Replace** and press **Check the file**. Nothing is saved until you confirm the changes. You can close the window: the check or the import goes on, and the model page and the list of your work in the header take you back to it.
 
-A dataset whose source names no database cannot be placed in the dialog. Write its source as `database.schema.table` in the file and import it again.
+Knecta matches each table of the file to one of the model's connections, mostly by its database name. When the file names a database the model does not have, the check asks **Which connection is each source?** Choose a connection for each and press **Check again**. The names in the file stay as they are.
 
-The preview then shows how many datasets go to each connection, and which tables were not found, by connection.
+<img src="../ux/screenshots/web-semantic-model-import-connections-desktop-dark.png" alt="Import window asking which connection of the model each source of the file is" width="100%">
 
-<img src="../ux/screenshots/web-semantic-model-import-connections-checked-desktop-dark.png" alt="Dry run preview with the datasets per connection and the source check grouped by connection" width="100%">
+When the import takes data from an ontology built on this model, the check says which concepts lose their data, which verified queries use a changed element and which ontologies to rebuild, and the button reads **Import and affect N concepts**. No ontology is changed by the import: you rebuild it, then connect the concepts again where needed. Concepts and ontologies you cannot see are only counted.
+
+<img src="../ux/screenshots/web-semantic-model-import-impact-desktop-dark.png" alt="Result of a check saying that two concepts lose their data" width="100%">
+
+A table whose source names no database cannot be placed in the dialog. Write its source as `database.schema.table` in the file and check it again.
+
+The result then shows how many tables go to each connection, and which tables were not found, by connection.
+
+<img src="../ux/screenshots/web-semantic-model-import-connections-checked-desktop-dark.png" alt="Result of the check with the tables per connection and the source check grouped by connection" width="100%">
 
 ## Accept all
 
-**Accept all** accepts the datasets and fields that are still waiting for review.
+**Accept all** accepts the tables and fields that are still waiting for review.
 
-- **All datasets:** **Accept all (N)** above the dataset list.
-- **One dataset:** **Accept all in this dataset (N)** on the dataset.
+- **All tables:** **Accept all (N)** above the table list.
+- **One table:** **Accept all in this table (N)** on the table.
 
-<img src="../ux/screenshots/web-semantic-model-accept-all-desktop-dark.png" alt="Accept all dialog with counts of datasets and fields, the fields left out because a check failed, and an unticked box to include them" width="100%">
+<img src="../ux/screenshots/web-semantic-model-accept-all-desktop-dark.png" alt="Accept all dialog with counts of tables and fields, the fields left out because a check failed, and an unticked box to include them" width="100%">
 
 Before anything changes, the dialog shows the counts.
 
@@ -250,12 +258,12 @@ Before anything changes, the dialog shows the counts.
 - Rejected elements stay rejected.
 - Relationships and metrics are not touched. Review them in their own tabs.
 
-<img src="../ux/screenshots/web-semantic-model-accept-all-dataset-desktop-dark.png" alt="Accept all dialog for one dataset and its fields" width="100%">
+<img src="../ux/screenshots/web-semantic-model-accept-all-dataset-desktop-dark.png" alt="Accept all dialog for one table and its fields" width="100%">
 
 ### Undo
 
 To undo, reopen an element, which puts it back to **Needs review**.
 
-Every accepted or rejected dataset, field, relationship and metric has a **Reopen** button, next to its status: on the dataset card, in the field panel, and in the relationship and metric panels. Reopening a rejected element puts it back into the model. The counts and lists update at once. Reopen needs `semantic_models:write`; without it the button is not shown. If someone changed the model since you opened it, you are asked to reload and try again.
+Every accepted or rejected table, field, relationship and metric has a **Reopen** button, next to its status: on the table card, in the field panel, and in the relationship and metric panels. Reopening a rejected element puts it back into the model. The counts and lists update at once. Reopen needs `semantic_models:write`; without it the button is not shown. If someone changed the model since you opened it, you are asked to reload and try again.
 
 <img src="../ux/screenshots/web-semantic-model-reopen-desktop-dark.png" alt="Field panel of an accepted field with its Accepted status and a Reopen button next to Save and accept, Save and Reject" width="100%">

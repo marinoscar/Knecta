@@ -94,7 +94,7 @@ describe('SemanticModelsPage', () => {
 
     it('renders the page description', async () => {
       render(<SemanticModelsPage />);
-      expect(screen.getByText('Generate and manage semantic models for natural language queries')).toBeInTheDocument();
+      expect(screen.getByText('What is in the data? The tables, fields, joins and metrics Knecta can query.')).toBeInTheDocument();
     });
 
     it('shows a loading skeleton initially', () => {
@@ -119,31 +119,16 @@ describe('SemanticModelsPage', () => {
       expect(screen.queryByRole('button', { name: 'From a file' })).not.toBeInTheDocument();
     });
 
-    it('opens the dialog, and goes to the model it created', async () => {
+    it('takes a YAML or JSON file in the window of the workbook', async () => {
       Object.assign(access, { connections: true, write: true });
-      const answer = {
-        dryRun: true, valid: true, problems: [], warnings: [], fixedIssues: [], counts: { dataset: 1, field: 0, relationship: 0, metric: 0 },
-        sources: { status: 'checked', checked: 1, missing: [], unchecked: [] }, modelSources: [], sourceMapping: [], databasesChanged: [], specVersion: '0.1.1', lossy: [], suggestedName: 'Ventas', semanticModel: null,
-      };
-      server.use(
-        http.get('*/api/catalog/connections', () => HttpResponse.json({ data: [] })),
-        http.post('*/api/semantic-models/import', async ({ request }) => {
-          const { dryRun } = (await request.json()) as { dryRun: boolean };
-          return HttpResponse.json({ data: dryRun ? answer : { ...answer, dryRun: false, semanticModel: { id: 'm-9', name: 'Ventas', modelVersion: 1 } } });
-        }),
-      );
+      server.use(http.get('*/api/catalog/connections', () => HttpResponse.json({ data: [] })));
       const user = userEvent.setup();
       render(<SemanticModelsPage />);
       await user.click(screen.getByRole('button', { name: 'From a file' }));
       // #1266: the kind of file comes first, an Excel workbook unless the person says otherwise
       await user.click(within(screen.getByRole('dialog', { name: 'New semantic model from a file' })).getByRole('button', { name: 'YAML or JSON' }));
       const dialog = await screen.findByRole('dialog', { name: 'New semantic model from a file' });
-      await user.click(await within(dialog).findByRole('button', { name: 'Paste text' }));
-      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Ossie document text' }), { target: { value: 'semantic_model: [{ name: Ventas }]' } });
-      await user.click(within(dialog).getByRole('button', { name: 'Dry run' }));
-      await within(dialog).findByTestId('new-model-preview');
-      await user.click(within(dialog).getByRole('button', { name: 'Create model' }));
-      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/m-9'));
+      expect(await within(dialog).findByLabelText('YAML or JSON file')).toBeInTheDocument();
     });
 
     it('is in the empty state too, and in the More menu on a phone', async () => {

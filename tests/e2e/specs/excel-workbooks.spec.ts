@@ -19,7 +19,7 @@
 import { expect, test, type APIRequestContext, type Download, type Locator, type Page } from '@playwright/test';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { chooseInMore } from '../helpers/header.helper';
 
 const env = (name: string) => process.env[name] ?? '';
@@ -138,11 +138,14 @@ async function saveDownload(download: Download, name: string): Promise<string> {
 
 // ─── The screens ─────────────────────────────────────────────────────────────
 
-/** Export > Excel workbook: the file downloads by itself when the job ends. */
+/** Export > Excel workbook (a menu on a semantic model, a window on an ontology): the file downloads by itself when the job ends. */
 async function exportWorkbook(page: Page, name: string): Promise<string> {
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export', exact: true }).click();
-  await page.getByRole('menuitem', { name: /Excel workbook/ }).click();
+  if (new URL(page.url()).pathname.startsWith('/ontologies/')) {
+    await page.getByRole('radio', { name: 'Excel workbook' }).check();
+    await page.getByRole('button', { name: 'Export workbook' }).click();
+  } else await page.getByRole('menuitem', { name: /Excel workbook/ }).click();
   const path = await saveDownload(await downloaded, name);
   const card = page.getByRole('region', { name: 'Excel export' }).or(page.getByLabel('Excel export', { exact: true }));
   await expect(card.getByText('Your workbook is ready')).toBeVisible();
@@ -272,7 +275,13 @@ test('2. the broken row is listed by sheet and row; fixed, the import makes exac
   await expect(changes.filter({ hasText: 'Renamed' })).toContainText(`Fields, row ${renamedRow}`);
   await expect(changes.filter({ hasText: 'Description' })).toContainText('Datasets, row');
   await expect(changes.filter({ hasText: 'New metric' })).toContainText('Pedidos de Lucía');
-  const done = await confirmImport(page, dialog, /^Import 3 changes$/);
+  // The renamed field is one a concept uses: the dialog says which before the button does it (#1512)
+  const impact = dialog.getByRole('region', { name: 'Concepts that lose their data' });
+  await expect(impact.getByRole('alert')).toContainText('1 concept loses its data');
+  await expect(impact.getByRole('listitem')).toHaveCount(1);
+  await expect(impact.getByRole('listitem')).toContainText(`A field it uses in the table ${renamed.dataset} is renamed.`);
+  await expect(impact.getByRole('listitem')).toContainText(`to the field ${renamed.to} after you rebuild the ontology.`);
+  const done = await confirmImport(page, dialog, /^Import and affect 1 concept$/);
   await expect(done.getByText('Imported 3 changes')).toBeVisible();
 
   const history = await read(page.request, `/semantic-models/${MODEL}/history`);
@@ -482,6 +491,43 @@ test('6. that ontology is exported, changed, checked and imported again', async 
 
   for (const concept of [renamedTo, 'Orden de trabajo']) await expect(conceptList(page).getByRole('row').filter({ hasText: concept })).toHaveCount(1);
   await expectInGraph(page, id, { name: named.get('Orden de trabajo')!, displayName: 'Orden de trabajo' }, 2, 2);
+});
+
+// ─── 6b. The same ontology through a YAML file ──────────────────────────────
+
+test('6b. that ontology is exported as YAML, changed, checked and imported', async ({ page }) => {
+  await signIn(page);
+  const { id, name } = businessOntology;
+  const business = `/ontologies/${id}/business`;
+  await page.goto(`/ontologies/${id}?entry=browse`);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('radio', { name: 'Separate files' }).check();
+  await page.getByRole('button', { name: 'Download ontology as YAML' }).click();
+  const exported = await saveDownload(await downloaded, 'business-only.yaml');
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+  const description = 'Un trabajo que Andrés Castillo revisa.';
+  const text = await readFile(exported, 'utf8');
+  expect(text).toContain('Un trabajo que Gabriela Morales acepta.');
+  const changed = test.info().outputPath('business-only-changed.yaml');
+  await writeFile(changed, text.replace('Un trabajo que Gabriela Morales acepta.', description));
+
+  const before = await read(page.request, `${business}/history`);
+  await chooseInMore(page, 'Import business model');
+  const dialog = importDialog(page, name);
+  await dialog.getByRole('button', { name: 'YAML or JSON' }).click();
+  await dialog.getByLabel('YAML or JSON file', { exact: true }).setInputFiles(changed);
+  await dialog.getByRole('button', { name: 'Check the file' }).click();
+  await expect(dialog.getByRole('region', { name: 'What will change' })).toContainText('Orden de trabajo');
+  expect((await read(page.request, `${business}/history`)).currentVersion).toBe(before.currentVersion);
+
+  await dialog.getByRole('button', { name: /^Import \d+ changes?$/ }).click();
+  await expect(dialog).toBeHidden();
+  const done = page.getByRole('region', { name: 'File import' }).or(page.getByLabel('File import', { exact: true }));
+  await expect(done.getByText(/^Imported \d+ changes?$/)).toBeVisible();
+  expect((await read(page.request, `${business}/history`)).currentVersion).toBe(before.currentVersion + 1);
 });
 
 // ─── 7. A restart of the API during an export ────────────────────────────────

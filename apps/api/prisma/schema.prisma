@@ -50,6 +50,7 @@ model User {
   semanticModelContextFileJobs SemanticModelContextFileJob[] @relation("UserSemanticModelContextFileJobs")
   semanticModelDrafts         SemanticModelDraft[] @relation("UserSemanticModelDrafts")
   excelJobs                   ExcelJob[]                   @relation("UserExcelJobs")
+  ontologyPackageImports      OntologyPackageImport[]      @relation("UserOntologyPackageImports")
   decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
   benchmarks                Benchmark[]      @relation("UserBenchmarks")
@@ -799,6 +800,7 @@ model SemanticModel {
   suggestionJobs SemanticModelSuggestionJob[]
   contextFileJobs SemanticModelContextFileJob[]
   excelJobs      ExcelJob[]
+  packageImports OntologyPackageImport[] @relation("PackageImportSemanticModel")
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
@@ -1075,6 +1077,15 @@ enum ExcelJobKind {
   import
 }
 
+// #1511: what the job's file is. Excel routes use `xlsx`, YAML and JSON ones
+// `document`; `package` is the ontology package (OSL.10). The limits on running jobs do
+// not look at it.
+enum ExcelJobFormat {
+  xlsx
+  document
+  package
+}
+
 enum ExcelJobStatus {
   running
   completed
@@ -1086,6 +1097,7 @@ model ExcelJob {
   id                String         @id @default(uuid()) @db.Uuid
   kind              ExcelJobKind
   status            ExcelJobStatus @default(running)
+  format            ExcelJobFormat @default(xlsx)
   semanticModelId   String?        @map("semantic_model_id") @db.Uuid
   ontologyId        String?        @map("ontology_id") @db.Uuid
   // A model that does not exist yet; cleared by the write that creates it
@@ -1135,6 +1147,68 @@ model ExcelJobContent {
   job ExcelJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
 
   @@map("excel_job_contents")
+}
+
+// OSL.10: a package (`.knecta.zip`) a person brought in, and the job that works
+// on it: one row, so one job per package. The file, manifest, names and report
+// are content: never logged or audited, and a list never selects the file.
+enum OntologyPackagePhase {
+  read
+  check
+  import
+}
+
+enum OntologyPackageStatus {
+  running
+  completed
+  failed
+  cancelled // a stopped read or check
+  stopped // an import that can be continued
+}
+
+model OntologyPackageImport {
+  id              String                @id @default(uuid()) @db.Uuid
+  userId          String                @map("user_id") @db.Uuid
+  phase           OntologyPackagePhase  @default(read)
+  status          OntologyPackageStatus @default(running)
+  // Null once the import completed or the file was not used for 24 hours
+  file            Bytes?
+  fileName        String?               @map("file_name") @db.VarChar(200)
+  // Facts of the manifest; null until the file was read
+  manifest        Json?                 @db.JsonB
+  // Problems, tables found and missing per source, concepts left out
+  report          Json?                 @db.JsonB
+  ontologyName    String?               @map("ontology_name") @db.VarChar(200)
+  modelName       String?               @map("model_name") @db.VarChar(200)
+  // The sourceMap of ModelFromFileService
+  sourceMap       Json?                 @map("source_map") @db.JsonB
+  // When the check of the current choices passed; null: no import
+  checkedAt       DateTime?             @map("checked_at") @db.Timestamptz
+  // Entries { key, state, done, total, errorCode } of the phase: codes and counts only
+  steps           Json                  @db.JsonB
+  errorCode       String?               @map("error_code") @db.VarChar(60)
+  semanticModelId String?               @map("semantic_model_id") @db.Uuid
+  ontologyId      String?               @map("ontology_id") @db.Uuid
+  cancelRequestedAt DateTime?           @map("cancel_requested_at") @db.Timestamptz
+  heartbeatAt     DateTime              @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The process that runs the job; a running row without a live one is abandoned
+  claimToken      String?               @map("claim_token") @db.Uuid
+  // Of the current or latest job
+  startedAt       DateTime              @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt      DateTime?             @map("finished_at") @db.Timestamptz
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  user          User           @relation("UserOntologyPackageImports", fields: [userId], references: [id], onDelete: Cascade)
+  semanticModel SemanticModel? @relation("PackageImportSemanticModel", fields: [semanticModelId], references: [id], onDelete: SetNull)
+  ontology      Ontology?      @relation("PackageImportOntology", fields: [ontologyId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, heartbeatAt])
+  @@index([updatedAt])
+  @@index([semanticModelId])
+  @@index([ontologyId])
+  @@map("ontology_package_imports")
 }
 
 // #638: the sources (connection and database) a semantic model reads.
@@ -1400,6 +1474,7 @@ model Ontology {
   usageRebuilds        DataAgentUsageRebuild[]       @relation("OntologyUsageRebuilds")
   querySuggestionDismissals DataAgentQuerySuggestionDismissal[] @relation("OntologyQuerySuggestionDismissals")
   excelJobs              ExcelJob[]                      @relation("OntologyExcelJobs")
+  packageImports         OntologyPackageImport[]         @relation("PackageImportOntology")
   doctorRuns             OntologyDoctorRun[]             @relation("OntologyDoctorRuns")
   doctorFindings         OntologyDoctorFinding[]         @relation("OntologyDoctorFindings")
   doctorAcknowledgements OntologyDoctorAcknowledgement[] @relation("OntologyDoctorAcknowledgements")

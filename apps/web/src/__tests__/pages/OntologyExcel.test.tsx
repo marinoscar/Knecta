@@ -342,20 +342,23 @@ describe('arriving from "New ontology" (#1295)', () => {
     }
   });
 
-  it('opens the import of a YAML file left by the dialog, and not again', async () => {
+  it('checks a YAML file left by the dialog by itself, and not again', async () => {
     serve();
-    const bodies: unknown[] = [];
+    const checked: string[] = [];
     server.use(
-      http.post('*/api/ontologies/o-x/business/import', async ({ request }) => {
-        bodies.push(await request.json());
-        return data({ dryRun: true, added: ['Rig'], changed: [], removed: [], problems: [], valid: true, layerVersion: 0 });
+      http.get('*/api/ontologies/o-x/business/document/jobs/latest', () => HttpResponse.json({ code: 'EXCEL_JOB_NOT_FOUND', message: 'none' }, { status: 404 })),
+      http.post('*/api/ontologies/o-x/business/document/check', async ({ request }) => {
+        checked.push(await request.text());
+        return data(job({ jobId: 'd1' }), 202);
       }),
+      http.get('*/api/ontologies/o-x/business/document/jobs/d1', () => data(job({ jobId: 'd1', report: allNew() }))),
     );
     putPendingImport('o-x', new File(['name: Rig'], 'rig.yaml'));
     const view = at('/ontologies/o-x');
-    const dialog = await screen.findByRole('dialog', { name: 'Import business model' });
-    await within(dialog).findByTestId('import-preview');
-    expect(bodies).toEqual([{ mode: 'merge', dryRun: true, ontology: 'name: Rig', mapping: null }]);
+    const dialog = await screen.findByRole('dialog', { name: 'Import into Adventure Works' });
+    expect(await within(dialog).findByRole('button', { name: 'Import everything' })).toBeEnabled();
+    expect(checked).toHaveLength(1);
+    expect(checked[0]).toMatch(/name="mode"\r\n\r\nmerge/);
     view.unmount();
     at('/ontologies/o-x');
     await screen.findByRole('button', { name: 'Start from Excel' });

@@ -46,13 +46,13 @@ export interface MetricPanelProps {
 }
 
 /** Why Accept, and Reopen of a rejected metric, are disabled. */
-const DOES_NOT_RUN = 'This formula does not run on the data source, so it cannot be used. Check it again, or regenerate its dataset.';
+const DOES_NOT_RUN = 'This formula does not run on the data source, so it cannot be used. Check it again, or regenerate its table.';
 const DOES_NOT_RUN_IN_MODEL = 'This formula does not run on the data source, but it is in the model, so answers that use it can fail.';
 const CHECK_AGAIN_CONVERTS = 'Check again also converts syntax the data source does not support, when it can.';
 
 /** Where a metric is declared. */
 export function metricScope(metric: Pick<ModelElement, 'dataset'>): string {
-  return metric.dataset ? `Dataset metric · ${metric.dataset}` : 'Model metric';
+  return metric.dataset ? `Table metric · ${metric.dataset}` : 'Model metric';
 }
 
 function DryRunText({ metric }: { metric: ModelElement }) {

@@ -38,7 +38,7 @@ const DATASET_AGAINST: Record<string, string> = {
 };
 
 /** "3 of its 4 attributes have a field." */
-function fieldsText(view: Pick<ConceptView, 'attributes'>): string {
+function fieldsText(view: { attributes: ReadonlyArray<{ field: string | null }> }): string {
   const total = view.attributes.length;
   const found = view.attributes.filter((a) => a.field !== null).length;
   if (total === 1) return found === 1 ? 'its attribute has a field' : 'its attribute has no field';
@@ -46,7 +46,7 @@ function fieldsText(view: Pick<ConceptView, 'attributes'>): string {
 }
 
 /** Why the table was suggested, then what speaks against it. */
-export function datasetReason(view: ConceptView): string {
+export function datasetReason(view: Pick<ConceptView, 'reasons' | 'ownDataset'> & { attributes: ReadonlyArray<{ field: string | null }> }): string {
   const reasons = view.reasons.flatMap((r) => own(DATASET_FOR, r) ?? []);
   if (view.attributes.length > 0) reasons.push(fieldsText(view));
   const against = view.reasons.flatMap((r) => own(DATASET_AGAINST, r) ?? []);
@@ -154,4 +154,25 @@ export function connectedText(r: ConnectedResult): { title: string; body: string
     title: `${countOf(items, 'item')} now ${items === 1 ? 'has' : 'have'} data: ${listOf(parts)}`,
     body: body.length > 0 ? body.join(' ') : 'Nothing was left out of what you connected.',
   };
+}
+
+/** When no table fits (OSL.3), and the way to add one to the semantic model. */
+export const NO_TABLE = {
+  lead: 'No table in the semantic model looks like this concept. What do you want to do?',
+  setAside: 'No table is chosen for this concept. What do you want to do?',
+  knowTitle: 'I know which table it is',
+  missingTitle: 'The table is not there',
+  noDataTitle: 'There is no data for it yet',
+  noDataBody: 'That is fine, do nothing. The Data Agent can explain what it means, and says that it has no data yet.',
+  openModel: 'Open semantic model',
+  notHere: 'Table not here?',
+  addIt: 'Add it to the semantic model.',
+  changedTitle: 'The semantic model changed after this ontology was built.',
+  rebuildFailed: 'The rebuild did not start',
+};
+
+/** What the model's new tables need; `notInGraph` is how many there are. */
+export function changedModelText(notInGraph: number): string {
+  const first = notInGraph > 0 ? `${countOf(notInGraph, 'new table')} ${notInGraph === 1 ? 'is' : 'are'} in this list after a rebuild.` : 'New tables are in this list after a rebuild.';
+  return `${first} Your choices are kept.`;
 }

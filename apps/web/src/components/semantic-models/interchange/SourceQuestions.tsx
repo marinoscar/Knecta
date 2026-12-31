@@ -6,7 +6,7 @@ const NAMES_SHOWN = 5;
 
 export function datasetsText(datasets: string[]): string {
   const more = datasets.length - NAMES_SHOWN;
-  return `${datasets.length === 1 ? 'Dataset' : `${datasets.length.toLocaleString('en-US')} datasets:`} ${datasets.slice(0, NAMES_SHOWN).join(', ')}${more > 0 ? ` and ${more.toLocaleString('en-US')} more` : ''}`;
+  return `${datasets.length === 1 ? 'Table' : `${datasets.length.toLocaleString('en-US')} tables:`} ${datasets.slice(0, NAMES_SHOWN).join(', ')}${more > 0 ? ` and ${more.toLocaleString('en-US')} more` : ''}`;
 }
 
 export function SourceQuestions({ intro, children }: { intro: string; children: ReactNode }) {

@@ -114,8 +114,8 @@ export function driftHeadline(d: SchemaDrift, several = false): { severity: 'suc
       queries === 0
         ? unreadSentence(d)
         : queries === unread
-          ? `${n(queries)} ${queries === 1 ? 'dataset from a query was' : 'datasets from a query were'} not checked.`
-          : `${n(unread)} parts could not be checked, ${n(queries)} of them ${queries === 1 ? 'a dataset' : 'datasets'} from a query.`;
+          ? `${n(queries)} ${queries === 1 ? 'table from a query was' : 'tables from a query were'} not checked.`
+          : `${n(unread)} parts could not be checked, ${n(queries)} of them ${queries === 1 ? 'a table' : 'tables'} from a query.`;
     return {
       severity: 'warning',
       title: changes > 0 ? `${n(changes)} ${changes === 1 ? 'change' : 'changes'} found; part of ${scope} was not checked` : `Part of ${scope} was not checked`,
@@ -293,7 +293,7 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
       {drift.removedTables.length > 0 && (
         <Section inGroup={inGroup} title="Tables no longer in the database" count={drift.counts.removedTables}>
           <Typography variant="body2" color="text.secondary">
-            Their datasets stay in the model until you reject them. Questions that use them will fail.
+            Their tables stay in the model until you reject them. Questions that use them will fail.
           </Typography>
           <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
             {drift.removedTables.map((t) => (
@@ -329,7 +329,7 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
             ))}
             {drift.removedColumns.map((c) => (
               <Typography component="li" variant="body2" key={`gone:${c.field}`}>
-                {isQueryEntry(c) ? 'Column no longer in the query result' : 'Column removed'}: <DatasetName entry={c}>{c.field}</DatasetName>. The field is kept and flagged when the dataset is regenerated.
+                {isQueryEntry(c) ? 'Column no longer in the query result' : 'Column removed'}: <DatasetName entry={c}>{c.field}</DatasetName>. The field is kept and flagged when the table is regenerated.
               </Typography>
             ))}
             {drift.changedTypes.map((c) => (
@@ -439,7 +439,7 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
   );
   const regenerateAction = canGenerate && (
     <Button variant="outlined" size="small" onClick={() => go({ scope: 'datasets', datasets: changedDatasets })} sx={{ minHeight: 44 }}>
-      {changedDatasets.length === 1 ? `Regenerate ${changedDatasets[0]}` : `Regenerate ${n(changedDatasets.length)} datasets`}
+      {changedDatasets.length === 1 ? `Regenerate ${changedDatasets[0]}` : `Regenerate ${n(changedDatasets.length)} tables`}
     </Button>
   );
   const lists = {
@@ -470,7 +470,7 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
       <DialogTitle id="schema-drift-title">Schema changes</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
         <Typography variant="body2" color="text.secondary">
-          {several ? 'Compares the model with the tables on each of its connections now.' : 'Compares the model with the tables in the database now.'} It reads the catalog only: no data and no language model.{hasQuery ? ' A dataset from a query is compared with the columns its query returns, read without a row.' : ''}
+          {several ? 'Compares the model with the tables on each of its connections now.' : 'Compares the model with the tables in the database now.'} It reads the catalog only: no data and no language model.{hasQuery ? ' A table from a query is compared with the columns its query returns, read without a row.' : ''}
         </Typography>
         {error ? (
           <ErrorBanner error={error} onRetry={() => void load()} />
@@ -520,7 +520,7 @@ export function SchemaDriftDialog({ open, modelId, sources, canGenerate, onClose
                         Queries over several connections
                       </Typography>
                       <Typography variant="body2" color="text.secondary">
-                        Datasets whose query reads tables of two or more connections. Each is compared with the result of its query.
+                        Tables from a query that joins tables of two or more connections. Each is compared with the result of its query.
                       </Typography>
                     </Box>
                     <AcrossLabel.Provider value={acrossLabel}>

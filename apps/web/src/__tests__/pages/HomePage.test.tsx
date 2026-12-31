@@ -194,7 +194,7 @@ describe('HomePage, ready to ask', () => {
     const status = screen.getByTestId('home-ontology-status');
     expect(status).toHaveTextContent('Sales is ready');
     expect(status).toHaveTextContent('214 business concepts');
-    expect(status).toHaveTextContent('42 datasets');
+    expect(status).toHaveTextContent('42 tables');
     expect(status).toHaveTextContent('18 verified answers');
     expect(status).toHaveTextContent('Values refreshed 2 h ago');
     expect(within(status).getByRole('link', { name: "Explore what's in Sales" })).toHaveAttribute('href', '/ontologies/ont-sales');
@@ -207,7 +207,7 @@ describe('HomePage, ready to ask', () => {
 
     const status = screen.getByTestId('home-ontology-status');
     expect(status).toHaveTextContent('Field operations may be out of date');
-    expect(status).toHaveTextContent('12 datasets');
+    expect(status).toHaveTextContent('12 tables');
     expect(status).not.toHaveTextContent('business concepts');
     expect(status).not.toHaveTextContent('verified answers');
     expect(status).not.toHaveTextContent('Values refreshed');

@@ -547,11 +547,14 @@ Work runs inside the API process; there is no job queue or worker container.
 | Drafts of new semantic models, deleted 7 days after their last change | Hourly | `semantic-models/model-drafts/` |
 | Clean-up of the shared request limits (ended windows and proofs, old unknown-email locks) | Every 15 minutes, in every process | `common/shared-limits/` |
 | Excel export, check and import of workbooks (interrupted after a restart); their rows, files and reports are deleted hourly, 24 hours after they ended. Exports, checks and imports of a semantic model and of an ontology start one, as do the check and the creation of a new semantic model from a workbook (`docs/specs/EXCEL-WORKBOOKS.md` §7) | After the request returns | `excel-jobs/` |
+| Check and import of YAML and JSON documents of a semantic model or an ontology (rows of the Excel jobs, format `document`; kept as long as they are) | After the request returns | `excel-jobs/` |
+| Ontology package export (a row of the Excel jobs, format `package`; the file is kept 24 hours) | After the request returns | `ontologies/package/`, `excel-jobs/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Semantic model generation and regeneration runs | After the request returns; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
 | Answer benchmarks (resumed after a restart; ends `runner_gave_up` after repeated failures) | After the request returns | `benchmarks/runner/` |
 | Suite installs and uninstalls, generated semantics, public packs and component checks: jobs with steps; one whose process stopped is ended by any process | After the request returns | `benchmarks/`, `common/jobs/` |
 | Sample data install and removal: jobs with steps; one whose process stopped is ended `interrupted` | After the request returns | `sample-data/`, `common/jobs/` |
+| Ontology package import: read, check and import jobs on one row; an import whose process stopped is ended `stopped` and can be continued | After the request returns | `ontologies/package/`, `common/jobs/` |
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
@@ -577,7 +580,7 @@ Files from a person are parsed outside the API process: data import files (`data
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
 | `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
 
-In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, question usage rebuilds, value index refreshes, context file reads, Excel jobs, Ontology Doctor check-ups, the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
+In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, question usage rebuilds, value index refreshes, context file reads, Excel jobs (which also check and import YAML and JSON documents of semantic models and ontologies, and make ontology packages), the ontology package import, Ontology Doctor check-ups, the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
 
 `test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the few small promises that are no job, each with its reason. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
 
@@ -834,6 +837,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 | Benchmarks | `benchmark_suite_installs`, `benchmarks`, `benchmark_trials`, `benchmark_check_runs` |
 | Sample data | `sample_data_installs` |
 | Excel workbooks | `excel_jobs`, `excel_job_contents` |
+| Ontology package import | `ontology_package_imports` |
 
 ### 6.2 JSONB Schema Definitions
 

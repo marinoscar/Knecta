@@ -29,6 +29,9 @@
 // an update of what a changed context affects.
 // `--suite access-control` runs tests/e2e/specs/access-control.spec.ts (#1386):
 // a shared connection and ontology, a Viewer who asks, and the access removed.
+// `--suite connection-to-answer` runs tests/e2e/specs/connection-to-answer.spec.ts
+// (#1515): from a workbook to an answer with data, and the file round trips
+// (workbook, package, YAML), through nginx.
 //
 // Arguments after `--` go to Playwright (`-- -g "data import"`). `--serve` runs
 // no test: it keeps the stack up for a person to look at, until Ctrl+C.
@@ -82,7 +85,7 @@ const BASE_URL = `http://localhost:${WEB_PORT}`;
 /** Behind nginx, the built web app is served here and nginx takes WEB_PORT. */
 const STATIC_PORT = Number(env.E2E_STATIC_PORT || 4387);
 /** The only tables a test may lock, to hold a job in the middle. */
-const LOCKABLE = ['semantic_model_elements'];
+const LOCKABLE = ['semantic_model_elements', 'ontology_concepts'];
 const ADMIN_EMAIL = 'ana.morales@example.com';
 const SUITE = 'knecta-fixture';
 const rebuild = process.argv.includes('--build');

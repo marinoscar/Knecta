@@ -227,7 +227,7 @@ test('from a described business to answers with data', async ({ page }) => {
     await signIn(page, STEWARD);
     await openGaps(page);
     const opener = page.getByRole('region', { name: 'What your business needs and the data does not have' }).getByRole('button', { name: 'Connect data' });
-    const dialog = page.getByRole('dialog', { name: 'Connect data' });
+    const dialog = page.getByRole('dialog', { name: 'Choose a semantic model' });
     await tabTo(page, opener);
     await page.keyboard.press('Enter');
     await expect(dialog.getByRole('radio').first()).toBeVisible();
@@ -240,7 +240,7 @@ test('from a described business to answers with data', async ({ page }) => {
     await tabTo(page, model);
     await page.keyboard.press('Space');
     await expect(model).toBeChecked();
-    await tabTo(page, dialog.getByRole('button', { name: 'Find matches' }));
+    await tabTo(page, dialog.getByRole('button', { name: `Use ${env('E2E_SEMANTIC_MODEL_NAME')}` }));
     await page.keyboard.press('Enter');
     await page.waitForURL(/\/connect$/, { timeout: 120_000 });
     await expect(page.getByRole('heading', { name: 'Connect concepts to data' }).locator('span')).toBeFocused();

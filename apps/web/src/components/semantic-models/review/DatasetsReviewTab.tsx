@@ -145,6 +145,8 @@ export interface DatasetsReviewTabProps {
   sources?: readonly SemanticModelSource[];
   /** #623: opens "Add dataset"; the page owns that dialog. */
   onAddDataset?: () => void;
+  /** #1509: what the list says of a table's use by concepts, or null when it cannot be told. */
+  tableUse?: (table: string) => string | null;
 }
 
 /** Values of the connection filter that are not the key of a source. */
@@ -203,6 +205,7 @@ export function DatasetsReviewTab({
   source = null,
   sources,
   onAddDataset,
+  tableUse,
 }: DatasetsReviewTabProps) {
   const theme = useTheme();
   const { isPhone, isDesktop } = useBreakpoint();
@@ -356,7 +359,7 @@ export function DatasetsReviewTab({
         if (id === dsRequest.current) setDatasets(page);
       })
       .catch((err) => {
-        if (id === dsRequest.current) setDsError(err instanceof Error ? err.message : 'The datasets could not be loaded');
+        if (id === dsRequest.current) setDsError(err instanceof Error ? err.message : 'The tables could not be loaded');
       })
       .finally(() => {
         if (id === dsRequest.current) setDsLoading(false);
@@ -660,7 +663,7 @@ export function DatasetsReviewTab({
       // The list and the document are of different versions: a blank editor would replace the dataset with nothing
       else setDatasetError({ message: STALE_VERSION_MESSAGE, stale: true });
     } catch (err) {
-      setDatasetError({ message: err instanceof Error ? err.message : 'The dataset could not be loaded', stale: false });
+      setDatasetError({ message: err instanceof Error ? err.message : 'The table could not be loaded', stale: false });
     }
   };
   // #673: a link with `?edit=query` (the "Edit query" of Schema changes) opens the editor of its dataset on its query, once; `?edit=1` the editor alone
@@ -703,12 +706,12 @@ export function DatasetsReviewTab({
   );
 
   const listColumn = (
-    <Paper variant="outlined" component="nav" aria-label="Datasets" sx={{ p: 1.5 }}>
+    <Paper variant="outlined" component="nav" aria-label="Tables" sx={{ p: 1.5 }}>
       {canWrite && onAddDataset && (
         <Box sx={{ mb: 1.5 }}>
           <WarehouseAction fullWidth>
             <Button fullWidth variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(onAddDataset)} sx={{ minHeight: 44 }}>
-              Add dataset
+              Add table
             </Button>
           </WarehouseAction>
         </Box>
@@ -721,7 +724,7 @@ export function DatasetsReviewTab({
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder="Name, synonym, description"
-        label="Search datasets and fields"
+        label="Search tables and fields"
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
@@ -755,7 +758,7 @@ export function DatasetsReviewTab({
       )}
       <Box sx={{ mt: 1 }}>
         <SortSelect order={order} fullWidth />
-        <NamesOnlyFilter order={order} of="datasets" />
+        <NamesOnlyFilter order={order} of="tables" />
       </Box>
       {dsError ? (
         <ErrorBanner error={dsError} onRetry={() => setReloadKey((k) => k + 1)} />
@@ -763,11 +766,11 @@ export function DatasetsReviewTab({
         <ListSkeleton rows={5} />
       ) : (datasets?.items.length ?? 0) === 0 && failedOnly.length === 0 ? (
         <Typography variant="body2" color="text.secondary" sx={{ p: 1 }}>
-          {q ? 'No dataset or field matches.' : order.namesOnly ? 'Every dataset here has a source beyond its names.' : sourceFilter !== ANY_SOURCE ? 'No dataset is on this connection.' : 'This model has no datasets.'}
+          {q ? 'No table or field matches.' : order.namesOnly ? 'Every table here has a source beyond its names.' : sourceFilter !== ANY_SOURCE ? 'No table is on this connection.' : 'This model has no tables.'}
         </Typography>
       ) : (
         <>
-          <List dense disablePadding aria-label="Datasets of the model">
+          <List dense disablePadding aria-label="Tables of the model">
             {datasets!.items.map((d) => (
               <ListItemButton
                 key={d.id}
@@ -782,7 +785,7 @@ export function DatasetsReviewTab({
                   sx={{ minWidth: 0, flex: '1 1 0', ...textWrap }}
                   primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' }, color: d.key === datasetKey ? 'primary' : undefined }}
                   secondary={
-                    datasetDomain(document, d.key) || rowSource(d) ? (
+                    datasetDomain(document, d.key) || rowSource(d) || tableUse?.(d.key) ? (
                       <>
                         {rowSource(d) && <ListSource label={rowSource(d)!} />}
                         {datasetDomain(document, d.key) && (
@@ -794,6 +797,11 @@ export function DatasetsReviewTab({
                             title={`Domain: ${datasetDomain(document, d.key)}`}
                             sx={{ height: 20, maxWidth: '100%', mt: 0.25 }}
                           />
+                        )}
+                        {tableUse?.(d.key) && (
+                          <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                            {tableUse(d.key)}
+                          </Typography>
                         )}
                       </>
                     ) : undefined
@@ -830,7 +838,7 @@ export function DatasetsReviewTab({
               </ListItemButton>
             ))}
           </List>
-          {datasets && datasets.total > 0 && <Pager page={datasets} label="Pages of datasets" onChange={setDsPage} large={isPhone} />}
+          {datasets && datasets.total > 0 && <Pager page={datasets} label="Pages of tables" onChange={setDsPage} large={isPhone} />}
         </>
       )}
       {canGenerate && onRegenerate && failedTables.length > 0 && (
@@ -876,7 +884,7 @@ export function DatasetsReviewTab({
       ) : (fields?.items.length ?? 0) === 0 ? (
         <Box sx={{ p: 2 }}>
           <Typography variant="body2" color="text.secondary">
-            {fieldOrder.namesOnly ? 'Every field of this dataset has a source beyond its name.' : 'This dataset has no fields.'}
+            {fieldOrder.namesOnly ? 'Every field of this table has a source beyond its name.' : 'This table has no fields.'}
           </Typography>
         </Box>
       ) : (
@@ -897,7 +905,7 @@ export function DatasetsReviewTab({
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
       {isPhone && (
         <Button startIcon={<BackIcon aria-hidden />} onClick={() => void backToList()} sx={{ alignSelf: 'flex-start', minHeight: 44 }}>
-          All datasets
+          All tables
         </Button>
       )}
       <DatasetDetail
@@ -956,7 +964,7 @@ export function DatasetsReviewTab({
       {fieldsSection}
     </Box>
   ) : (
-    <EmptyState Icon={DatasetIcon} title="Choose a dataset" body="Its description, keys and fields appear here." />
+    <EmptyState Icon={DatasetIcon} title="Choose a table" body="Its description, keys and fields appear here." />
   );
 
   const panelColumn = selectedField ? remapColumn(selectedField) : null;

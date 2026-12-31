@@ -50,7 +50,7 @@ export function SampleDataAbout({ view, children }: { view: SampleDataView; chil
         {[
           `A database of its own on the Knecta PostgreSQL server, with ${sample.tables} tables.`,
           'A connection that can only read it.',
-          `A semantic model with ${sample.datasets} datasets.`,
+          `A semantic model with ${sample.datasets} tables.`,
           `An ontology you can ask, with ${sample.questions} verified questions.`,
         ].map((text) => (
           <Typography key={text} component="li" variant="body2" sx={{ mb: 0.5 }}>

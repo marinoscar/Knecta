@@ -92,7 +92,7 @@ export function usePhysicalGraph({ ontologyId, needsOverview, physical }: Physic
     patch(key, () => ({ error: null }));
     getOntologyGraphOverview(ontologyId)
       .then((next) => live && patch(key, () => ({ overview: next })))
-      .catch((err: unknown) => live && patch(key, () => ({ error: messageOf(err, 'Failed to load the dataset graph') })));
+      .catch((err: unknown) => live && patch(key, () => ({ error: messageOf(err, 'Failed to load the table graph') })));
     return () => {
       live = false;
     };
@@ -105,7 +105,7 @@ export function usePhysicalGraph({ ontologyId, needsOverview, physical }: Physic
     patch(key, () => ({ error: null }));
     getOntologyGraph(ontologyId)
       .then((next) => live && patch(key, () => ({ graph: next })))
-      .catch((err: unknown) => live && patch(key, () => ({ error: messageOf(err, 'Failed to load the dataset graph') })));
+      .catch((err: unknown) => live && patch(key, () => ({ error: messageOf(err, 'Failed to load the table graph') })));
     return () => {
       live = false;
     };
@@ -122,7 +122,7 @@ export function usePhysicalGraph({ ontologyId, needsOverview, physical }: Physic
         .then((data) => put({ data, loading: false, error: null }))
         .catch((err: unknown) => {
           requested.current.delete(asked);
-          put({ data: null, loading: false, error: messageOf(err, 'Failed to load the dataset') });
+          put({ data: null, loading: false, error: messageOf(err, 'Failed to load the table') });
         });
     },
     [ontologyId, key, patch],

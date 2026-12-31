@@ -22,6 +22,12 @@ export interface GraphOverview {
   truncated: boolean;
 }
 
+export interface GraphTable {
+  name: string;
+  kind: 'table' | 'query';
+  fieldCount: number;
+}
+
 export interface GraphDatasetDetail {
   dataset: GraphNode;
   fields: GraphNode[];
@@ -73,6 +79,12 @@ export const GRAPH_SLICE_CYPHER = {
     MATCH (m:Metric {ontologyId: $ontologyId})
     RETURN m.name AS name, m.label AS label,
            [(m)-[:USES]->(d:Dataset) WHERE d.ontologyId = $ontologyId | elementId(d)] AS datasets
+    ORDER BY name
+    LIMIT $limit`,
+  // Names and kind only, for the data link (OSL.1): never a source or a query
+  datasetTables: `
+    MATCH (d:Dataset {ontologyId: $ontologyId})
+    RETURN d.name AS name, d.sourceKind AS sourceKind, COUNT { (d)-[:HAS_FIELD]->() } AS fieldCount
     ORDER BY name
     LIMIT $limit`,
   totals: `
@@ -229,6 +241,22 @@ export class GraphSlicesService {
             metrics: metrics.length,
           };
       return { ontologyId, datasets, relationships, metrics, totals, truncated };
+    });
+  }
+
+  /**
+   * The datasets of the graph by name, whatever the status of the ontology:
+   * what is in the graph now. `limit` rows at most, and whether there are more.
+   */
+  async datasetTables(ontologyId: string, limit: number): Promise<{ tables: GraphTable[]; more: boolean }> {
+    return this.neoGraph.readTransaction(async (tx) => {
+      const { rows, more } = await readRows(tx, GRAPH_SLICE_CYPHER.datasetTables, { ontologyId }, limit);
+      const tables = rows.map((r): GraphTable => ({
+        name: text(r.get('name')),
+        kind: r.get('sourceKind') === 'query' ? 'query' : 'table',
+        fieldCount: num(r.get('fieldCount')),
+      }));
+      return { tables, more };
     });
   }
 

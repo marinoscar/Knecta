@@ -80,7 +80,7 @@ describe('JoinGraphDialog', () => {
       />
     );
 
-    expect(screen.getByText('No datasets found')).toBeInTheDocument();
+    expect(screen.getByText('No tables found')).toBeInTheDocument();
   });
 
   it('calls onClose when close button clicked', () => {
@@ -119,7 +119,7 @@ describe('JoinGraphDialog', () => {
     expect(screen.getByText('Join Graph')).toBeInTheDocument();
 
     // Verify it's not showing empty state
-    expect(screen.queryByText('No datasets found')).not.toBeInTheDocument();
+    expect(screen.queryByText('No tables found')).not.toBeInTheDocument();
 
     // Verify the dialog is rendered
     expect(screen.getByRole('dialog')).toBeInTheDocument();

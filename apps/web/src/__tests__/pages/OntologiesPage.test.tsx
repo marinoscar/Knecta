@@ -67,7 +67,7 @@ describe('OntologiesPage', () => {
 
     it('renders the page description', async () => {
       render(<OntologiesPage />);
-      expect(screen.getByText('Browse and manage knowledge graph ontologies')).toBeInTheDocument();
+      expect(screen.getByText('What does the business mean? The concepts people talk about, and the data that holds them.')).toBeInTheDocument();
     });
 
     it('shows loading state initially', () => {

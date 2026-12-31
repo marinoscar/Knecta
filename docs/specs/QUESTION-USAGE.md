@@ -576,7 +576,7 @@ Then a line with the days the period covers, and:
 
 2. **Four tiles**, each with one line that explains it: Repeated questions (`repeated.answers` of `answers`); Answers with a complete pattern (share of data answers); Close to a verified query (`matched` and `high`); Tokens per answer, by tier.
 3. **What people ask:** the groups, as a table on a desktop and cards on a phone: label, example question, answers, people, helpful and not right, tokens per answer, last asked, pattern status chip ("Complete" or "Partial", its sentence as a hint). Answers without a pattern key are not rows. Sort by answers, people or tokens, 10 rows per page. A row with an example has an **Open** button for that answer's page; a row without one says "No answer to open: its chats were deleted or are older than the history".
-4. **What is used:** Metrics, Fields, Datasets, Concepts or Joins, and **Used** or **Never used**. A line says "N of the M metrics were used" (from `usedInModel` and `modelTotal`), and a note says when the list is cut. For fields it adds what `untracked` counts: "3 more fields are not counted: they are calculated, or share a column with another field, so their use cannot be told."
+4. **What is used:** Metrics, Fields, Tables, Concepts or Joins, and **Used** or **Never used**. A line says "N of the M metrics were used" (from `usedInModel` and `modelTotal`), and a note says when the list is cut. For fields it adds what `untracked` counts: "3 more fields are not counted: they are calculated, or share a column with another field, so their use cannot be told."
 5. **Why an answer has no complete pattern:** each gap sentence with its count.
 6. **Download:** CSV or JSON lines. It sits beside block 5 on a desktop.
 

@@ -150,7 +150,7 @@ describe('?regenerate=, ?addTables= and ?changes=', () => {
     open('?regenerate=orders', { canGenerate: false });
     await waitFor(() => expect(address()).toBe(''));
     expect(start).not.toHaveBeenCalled();
-    expect(onRefused).toHaveBeenCalledWith('Regenerating datasets or adding tables needs someone who may generate semantic models.');
+    expect(onRefused).toHaveBeenCalledWith('Regenerating or adding tables needs someone who may generate semantic models.');
   });
 
   it('waits for the model', () => {

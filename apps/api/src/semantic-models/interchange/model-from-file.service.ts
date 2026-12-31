@@ -3,6 +3,7 @@ import { type DatabaseType, Prisma } from '@prisma/client';
 import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { recordModelCreated } from '../../change-history/model-history';
+import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MAX_SCHEMA_PROBLEMS } from '../agent/osi/ossie-schema-validator';
 import { ossieSpecColumns, type OssieNormalization } from '../agent/osi/ossie-document';
@@ -111,7 +112,9 @@ export class ModelFromFileService {
     if (!read.document) return this.refused(result, read.problems, read.schema?.truncated);
 
     await hooks.onStep?.('check_document');
+    await yieldToEventLoop();
     const own = checkDocument(read.document);
+    await yieldToEventLoop();
     result.fixedIssues = own.fixedIssues;
     result.normalization = own.checked.normalization;
     result.warnings = relocate(own.warnings, read);
@@ -119,6 +122,7 @@ export class ModelFromFileService {
 
     const placed = await this.place(own.checked.document, request, person);
     own.checked.document = placed.document;
+    await yieldToEventLoop();
     result.modelSources = placed.sources;
     result.sourceMapping = placed.mapping;
     result.databasesChanged = placed.databasesChanged;
@@ -129,17 +133,20 @@ export class ModelFromFileService {
 
     await hooks.onStep?.('look_up_tables');
     const rows = placed.sources.map(({ connectionName, dbType, ...source }) => ({ ...source, connection: { name: connectionName, dbType: dbType as DatabaseType } }));
-    result.sources = sourcesAt(await this.interchange.checkSources({ sources: rows }, placed.document), read);
+    result.sources = sourcesAt(await this.interchange.checkSources({ sources: rows }, placed.document, new Set(), hooks), read);
+    await yieldToEventLoop();
     result.warnings = [...result.warnings, ...sourceWarnings(result.sources)];
     const gone = missingQueryTables(result.sources);
     if (gone.length > 0) return this.refused(result, gone, false, importQueriesInvalid);
 
     result.valid = true;
+    hooks.onDocument?.(placed.document);
     const { counts } = diffDocuments(null, placed.document);
     result.counts = Object.fromEntries(ELEMENT_KINDS.map((kind) => [kind, counts[kind].added])) as Record<ElementKind, number>;
     if (result.dryRun) return result;
 
     await hooks.onStep?.('save');
+    hooks.signal?.throwIfAborted();
     result.semanticModel = await this.store(request.name, own, placed.sources, person.id, request.fileName, hooks.onCreated);
     await this.recordCreated(result, hooks.format, person.id);
     return result;

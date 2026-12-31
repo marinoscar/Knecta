@@ -68,6 +68,8 @@ describe('Semantic model import with several sources (#639)', () => {
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
+    // The import reads the ontologies on the model (OSL.9); these models have none
+    context.prismaMock.ontology.findMany.mockResolvedValue([]);
     mockPrismaTransaction();
     useModel(stored(), TWO);
     context.prismaMock.dataConnection.findUnique.mockResolvedValue(null);

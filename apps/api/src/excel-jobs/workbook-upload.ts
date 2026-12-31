@@ -5,7 +5,8 @@ import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { MAX_FILE_BYTES } from '../common/excel/workbook.types';
 
-export class ExcelImportDto extends createZodDto(z.object({ checkJobId: z.string().uuid(), acceptOutdated: z.boolean().optional() })) {}
+export const excelImportSchema = z.object({ checkJobId: z.string().uuid(), acceptOutdated: z.boolean().optional() });
+export class ExcelImportDto extends createZodDto(excelImportSchema) {}
 
 /** The multipart body of a check, for the API reference. */
 export const WORKBOOK_UPLOAD_SCHEMA = {
@@ -18,8 +19,11 @@ export const WORKBOOK_UPLOAD_SCHEMA = {
 };
 
 /** The parts of a multipart body: at most one file, and the other fields by name. */
-export async function readParts(req: FastifyRequest): Promise<{ file?: { bytes: Buffer; name: string }; fields: Record<string, unknown> }> {
-  if (!req.isMultipart?.()) throw new BadRequestException('Send the workbook as multipart/form-data, in the field file');
+export async function readParts(
+  req: FastifyRequest,
+  noun: 'workbook' | 'file' = 'workbook',
+): Promise<{ file?: { bytes: Buffer; name: string }; fields: Record<string, unknown> }> {
+  if (!req.isMultipart?.()) throw new BadRequestException(`Send the ${noun} as multipart/form-data, in the field file`);
   let file: { bytes: Buffer; name: string } | undefined;
   const fields: Record<string, unknown> = {};
   try {
@@ -29,7 +33,7 @@ export async function readParts(req: FastifyRequest): Promise<{ file?: { bytes: 
     }
   } catch (error) {
     if ((error as { code?: string }).code !== 'FST_REQ_FILE_TOO_LARGE') throw error;
-    throw new PayloadTooLargeException('The workbook is larger than 10 MB');
+    throw new PayloadTooLargeException(`The ${noun} is larger than 10 MB`);
   }
   return { file, fields };
 }

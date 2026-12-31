@@ -51,11 +51,11 @@ function GroupBlock({ group, selected, toggle, toggleGroup, disabled }: { group:
               <Chip size="small" variant="outlined" color={group.domain.existing ? 'default' : 'info'} label={group.domain.existing ? 'Already in the model' : 'New domain'} />
             )}
             <Typography variant="caption" color="text.secondary">
-              {plural(group.changes.length, 'dataset', 'datasets')}
+              {plural(group.changes.length, 'table', 'tables')}
             </Typography>
           </Box>
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-            {group.domain ? group.domain.description || 'No description' : 'The AI found no domain for these datasets.'}
+            {group.domain ? group.domain.description || 'No description' : 'The AI found no domain for these tables.'}
           </Typography>
         </Box>
       </Box>
@@ -150,7 +150,7 @@ export function SuggestReviewDialog({ review, busy, onClose, onApply }: SuggestR
           <>
             <Typography variant="body2" color="text.secondary">
               {`Nothing is saved yet. Tick the changes you want, then apply them. ${
-                plan && plan.unchanged > 0 ? `${plural(plan.unchanged, 'dataset stays', 'datasets stay')} where ${plan.unchanged === 1 ? 'it is' : 'they are'}.` : ''
+                plan && plan.unchanged > 0 ? `${plural(plan.unchanged, 'table stays', 'tables stay')} where ${plan.unchanged === 1 ? 'it is' : 'they are'}.` : ''
               }`.trim()}
             </Typography>
             {plan?.groups.map((g) => (

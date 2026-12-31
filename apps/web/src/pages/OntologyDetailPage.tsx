@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, Suspense, lazy, useContext } from 'react';
 import { Link as RouterLink, useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Badge,
@@ -14,9 +14,11 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { AccountTree as AccountTreeIcon, PersonAddAltOutlined as ShareIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon, TableChartOutlined as WorkbookIcon } from '@mui/icons-material';
-import { ontologyExcelSubject } from '../components/excel/excelSubject';
+import { AccountTree as AccountTreeIcon, PersonAddAltOutlined as ShareIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
+import { ontologyExcelSubject, ontologyFileSubject } from '../components/excel/excelSubject';
 import { useExcelPanel } from '../components/excel/useExcelPanel';
+import { ExportOntologyDialog, type ExportScope } from '../components/ontologies/package/ExportOntologyDialog';
+import { usePackageExport } from '../components/ontologies/package/usePackageExport';
 import { getOntology, continueOntologyDeletion, exportOntologyRdf, rebuildOntology, retryOntologyBuild } from '../services/api';
 import { ItemNotFound } from '../components/access/ItemNotFound';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
@@ -38,11 +40,18 @@ import { ShareDialog } from '../components/access/ShareDialog';
 import { useItemAccess } from '../components/access/useItemAccess';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
-import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly, modelNameOf } from '../components/ontologies/businessOnly';
+import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly } from '../components/ontologies/businessOnly';
+import { OntologyCounts } from '../components/ontologies/OntologyCounts';
+import { OntologyDataFlow } from '../components/ontologies/OntologyDataFlow';
 import { ConnectDataDialog } from '../components/ontologies/connect/ConnectDataDialog';
 import { ConnectedBanner, connectedResultOf } from '../components/ontologies/connect/ConnectedBanner';
 import { CONNECT_DATA } from '../components/ontologies/connect/connectText';
-import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
+import { CHOOSE_MODEL } from '../components/ontologies/DataSteps';
+import { AuthContext } from '../contexts/AuthContext';
+import { download as downloadBusiness } from '../components/ontologies/business/downloads';
+import { rememberFileModel } from '../components/ontologies/fileModelName';
+import { linksLeftOut } from '../components/excel/DataLinks';
+import type { ExcelJob } from '../services/excelWorkbooks';
 import { takePendingImport } from '../components/ontologies/pendingImport';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { doctorJobStatus } from '../components/ontologies/doctor/doctorProgressText';
@@ -119,6 +128,7 @@ export default function OntologyDetailPage() {
   const [missing, setMissing] = useState(false);
   const [startingBuild, setStartingBuild] = useState<'rebuild' | 'retry' | null>(null);
   const rebuilding = startingBuild !== null;
+  const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const sectionParam = searchParams.get('section') as Section | null;
@@ -131,8 +141,16 @@ export default function OntologyDetailPage() {
   /** The graph covers the window (#467): the header and tabs are hidden. */
   const [graphFullscreen, setGraphFullscreen] = useState(false);
   const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
-  const [importOpen, setImportOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  // "Connect data" asked for by a link of this page, from a concept (#1509).
+  useEffect(() => {
+    if (searchParams.get('connect') !== 'data') return;
+    setConnectOpen(true);
+    setSearchParams((params) => { params.delete('connect'); return params; }, { replace: true });
+  }, [searchParams, setSearchParams]);
+  /** The ontology whose steps to data the person closed on a phone: until the next visit (#1507). */
+  const [stepsClosedFor, setStepsClosedFor] = useState<string | null>(null);
+  const [graphContentHeight, setGraphContentHeight] = useState(0);
   /** The YAML or JSON file "New ontology" left for this ontology (#1295): its import opens by itself. */
   const [pendingFile, setPendingFile] = useState<{ id: string; file: File } | null>(null);
   useEffect(() => {
@@ -167,20 +185,80 @@ export default function OntologyDetailPage() {
   const businessOnly = isBusinessOnly(ontology);
   /** Bumped after a write in the graph panel that can change the counts of the header. */
   const [conceptsKey, setConceptsKey] = useState(0);
-  const businessCounts = useBusinessCounts(id, (businessOnly || (tab === 'gaps' && canConnect)) && ontology?.status === 'ready', `${businessKey}:${conceptsKey}`);
+  const businessCounts = useBusinessCounts(id, ontology?.status === 'ready', `${businessKey}:${conceptsKey}`);
 
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
   const excelSubject = useMemo(() => ontologyExcelSubject(id ?? '', ontology?.name ?? ''), [id, ontology?.name]);
-  const excel = useExcelPanel(excelSubject, {
+  const fileSubject = useMemo(() => ontologyFileSubject(id ?? '', ontology?.name ?? ''), [id, ontology?.name]);
+  const importable = canWrite && ontology?.status === 'ready' && ontology.id === id && !isBuildRunning(ontology.build ?? null);
+  const userId = useContext(AuthContext)?.user?.id;
+  /** The data links an import left out are said on its card, with the way to connect. */
+  const importNote = (job: ExcelJob) => {
+    const left = linksLeftOut(job.jobId, job.report);
+    if (!left) return null;
+    return {
+      text: `${plural(left, 'data link was', 'data links were')} not imported. ${businessOnly ? 'Choose a semantic model to connect your concepts.' : 'You can connect your concepts to data in Knecta.'}`,
+      action: businessOnly ? (
+        <Button variant="outlined" onClick={() => setConnectOpen(true)}>
+          {CHOOSE_MODEL}
+        </Button>
+      ) : (
+        <Button variant="outlined" component={RouterLink} to={`/ontologies/${id}/connect`}>
+          {CONNECT_DATA}
+        </Button>
+      ),
+    };
+  };
+  const onImportSeen = useCallback(
+    (job: ExcelJob) => {
+      if (userId && id && job.report?.dataLinks) rememberFileModel(userId, id, job.report.dataLinks.file?.name ?? null, job.progress.startedAt);
+    },
+    [userId, id],
+  );
+  const panel = {
     enabled: canRead && !!ontology && ontology.id === id && ontology.status !== 'deleting',
-    canImport: canWrite && ontology?.status === 'ready' && !isBuildRunning(ontology.build ?? null),
+    canImport: importable,
     // Everything that shows the layer reads it again
     onImported: () => {
       setBusinessKey((k) => k + 1);
       setConceptsKey((k) => k + 1);
     },
-    onYaml: () => setImportOpen(true),
+    importNote,
+    onImportSeen,
+  };
+  const exportFile = (scope: ExportScope, format: 'yaml' | 'json') =>
+    void downloadBusiness({ scope, format }, { ontologyId: id ?? '', semanticModelId: ontology?.semanticModelId }).catch(() =>
+      setSnackbar({
+        open: true,
+        message: `The ${scope === 'ontology' ? 'ontology' : scope === 'mapping' ? 'data links' : 'semantic model'} could not be exported`,
+        severity: 'error',
+      }),
+    );
+  /** The model behind the ontology, as the export sees it. */
+  const exportModel = !ontology || businessOnly
+    ? null
+    : (ontology.semanticModel && 'hidden' in ontology.semanticModel) || !ontology.semanticModelId
+      ? ('hidden' as const)
+      : { id: ontology.semanticModelId, name: ontology.semanticModel?.name ?? 'Semantic model' };
+  const packageExport = usePackageExport(id ?? '', ontology?.name ?? '', {
+    enabled: canRead && !!ontology && ontology.id === id && ontology.status !== 'deleting' && hasPermission('semantic_models:read'),
+    modelName: exportModel && exportModel !== 'hidden' ? exportModel.name : null,
+    withoutLinks: businessCounts?.withData === 0,
   });
+  const closeExport = useCallback(() => setExportOpen(false), []);
+  const excel = useExcelPanel(excelSubject, { ...panel, onYaml: () => yaml.openImport() });
+  const yaml = useExcelPanel(fileSubject, {
+    ...panel,
+    onExcel: () => excel.openImport(),
+    onExport: () => exportFile('ontology', 'yaml'),
+  });
+  // "New ontology" with a YAML or JSON file: it is checked as soon as the page can import
+  const { openWithFile } = yaml;
+  useEffect(() => {
+    if (!importable || pendingFile?.id !== id) return;
+    openWithFile(pendingFile!.file);
+    setPendingFile(null);
+  }, [importable, pendingFile, id, openWithFile]);
   const doctor = useOntologyDoctor(id, canRead && !!ontology && !businessOnly && ontology.status !== 'creating' && ontology.status !== 'deleting');
   const breaking = doctor.overview?.latest?.counts.breaking ?? 0;
   const checkUp = doctor.overview?.live ?? null;
@@ -599,25 +677,7 @@ export default function OntologyDetailPage() {
       onClick: excel.openImport,
       hidden: !canImport,
     },
-    {
-      key: 'export',
-      label: 'Export',
-      Icon: DownloadIcon,
-      menu: [
-        {
-          key: 'excel',
-          label: 'Excel workbook',
-          secondary: 'Edit it in Excel, then import it again',
-          Icon: WorkbookIcon,
-          iconColor: 'success.main',
-          divider: rdfOffered,
-          onClick: excel.exportExcel,
-        },
-        // The RDF file holds the graph of the data, not the concepts.
-        ...(rdfOffered ? [{ key: 'rdf', label: exporting ? 'Exporting...' : 'Export to RDF', disabled: exporting, onClick: () => void handleExportRdf() }] : []),
-      ],
-      hidden: !canRead,
-    },
+    { key: 'export', label: 'Export', Icon: DownloadIcon, onClick: () => setExportOpen(true), hidden: !canRead },
     {
       key: 'rebuild',
       lesser: true,
@@ -660,11 +720,7 @@ export default function OntologyDetailPage() {
               </Typography>
             </>
           ) : (
-            <>
-              {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
-              {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
-              <Chip label={`Model: ${modelNameOf(ontology) || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
-            </>
+            <OntologyCounts ontology={ontology} counts={ontology.status === 'ready' ? businessCounts : null} canReadModels={hasPermission('semantic_models:read')} />
           )}
           {ontology.status === 'ready' && !businessOnly && (
             <ValueIndexStatus
@@ -709,6 +765,8 @@ export default function OntologyDetailPage() {
       )}
 
       {excel.status}
+      {yaml.status}
+      {packageExport.status}
 
       {connectedData.result && connectedData.id === ontology.id && <ConnectedBanner ontologyId={ontology.id} result={connectedData.result} onClose={closeConnected} />}
 
@@ -725,6 +783,19 @@ export default function OntologyDetailPage() {
         <Alert severity="info" sx={{ mb: 2 }}>
           The ontology is being built. This can take a few minutes for a large model. This page updates when it is ready.
         </Alert>
+      )}
+
+      {ontology.status !== 'creating' && (
+        <OntologyDataFlow
+          key={ontology.id}
+          ontology={ontology}
+          counts={businessCounts}
+          canWrite={canWrite}
+          canConnect={canConnect}
+          reloadKey={`${businessKey}:${conceptsKey}`}
+          onConnectData={() => setConnectOpen(true)}
+          onEditDefinition={(concept) => setSearchParams(concept ? { concept } : { section: 'glossary' })}
+        />
       )}
 
       {ontology.status !== 'creating' && (
@@ -864,7 +935,7 @@ export default function OntologyDetailPage() {
             role="region"
             aria-label="Ontology graph"
             variant="outlined"
-            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: GRAPH_MIN_HEIGHT.xs + noticeExtra, sm: GRAPH_MIN_HEIGHT.sm + noticeExtra, md: GRAPH_MIN_HEIGHT.md + noticeExtra }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: Math.max(GRAPH_MIN_HEIGHT.xs + noticeExtra, graphContentHeight), sm: Math.max(GRAPH_MIN_HEIGHT.sm + noticeExtra, graphContentHeight), md: Math.max(GRAPH_MIN_HEIGHT.md + noticeExtra, graphContentHeight) }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
               <Box sx={{ position: 'absolute', inset: 0 }}>
@@ -876,11 +947,17 @@ export default function OntologyDetailPage() {
                   canConnect={canConnect}
                   semanticModelName={ontology.semanticModel?.name ?? null}
                   ontologyName={ontology.name}
+                  graphCounts={ontology.status === 'ready' ? { nodes: ontology.nodeCount, relationships: ontology.relationshipCount } : undefined}
                   onStartFromExcel={canImport ? excel.openImport : undefined}
                   onConceptsChanged={() => setConceptsKey((k) => k + 1)}
                   onDatasetOverview={connections.keep}
                   onFullscreenChange={setGraphFullscreen}
                   onNoticeHeightChange={setGraphNoticeHeight}
+                  onChooseModel={offerConnect ? () => setConnectOpen(true) : undefined}
+                  ownerName={ontology.access?.owner?.displayName}
+                  stepsClosed={stepsClosedFor === ontology.id}
+                  onCloseSteps={() => setStepsClosedFor(ontology.id)}
+                  onContentHeightChange={setGraphContentHeight}
                 />
               </Box>
             </Box>
@@ -909,27 +986,6 @@ export default function OntologyDetailPage() {
         />
       )}
 
-      {canWrite && (
-        <ImportBusinessDialog
-          open={importOpen || pendingFile?.id === ontology.id}
-          ontologyId={ontology.id}
-          initialFile={pendingFile?.id === ontology.id ? pendingFile.file : null}
-          onClose={() => {
-            setImportOpen(false);
-            setPendingFile(null);
-          }}
-          onImported={(result) => {
-            setBusinessKey((k) => k + 1);
-            setConceptsKey((k) => k + 1);
-            setSnackbar({
-              open: true,
-              message: `Imported: ${result.added.length} added, ${result.changed.length} changed, ${result.removed.length} removed`,
-              severity: 'success',
-            });
-          }}
-        />
-      )}
-
       {shareOpen && (
         <ShareDialog
           type="ontology"
@@ -941,6 +997,30 @@ export default function OntologyDetailPage() {
       )}
 
       {excel.dialog}
+      {yaml.dialog}
+      {exportOpen && canRead && (
+        <ExportOntologyDialog
+          ontologyId={ontology.id}
+          name={ontology.name}
+          model={exportModel}
+          canReadModels={hasPermission('semantic_models:read')}
+          rdfOffered={rdfOffered}
+          rdfBusy={exporting}
+          counts={businessCounts}
+          job={packageExport.job}
+          onPrepare={packageExport.prepare}
+          onWorkbook={() => {
+            closeExport();
+            excel.exportExcel();
+          }}
+          onRdf={() => {
+            closeExport();
+            void handleExportRdf();
+          }}
+          onFile={exportFile}
+          onClose={closeExport}
+        />
+      )}
       {snackbarElement}
     </Box>
   );

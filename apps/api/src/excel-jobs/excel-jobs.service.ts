@@ -17,6 +17,7 @@ import {
   excelProgressKind,
   type ExcelJobCounts,
   type ExcelJobFile,
+  type ExcelJobFormat,
   type ExcelJobKind,
   type ExcelJobMode,
   type ExcelJobState,
@@ -49,6 +50,8 @@ export type ExcelSubjectGuard = (tx: Prisma.TransactionClient) => Promise<unknow
 
 export type StartExcelJob = {
   kind: ExcelJobKind;
+  /** What the file is; `xlsx` when absent. A job is read, and built on, only by the routes of its format. */
+  format?: ExcelJobFormat;
   userId: string;
   /** Without it, an import takes the mode of its check. */
   mode?: ExcelJobMode;
@@ -83,6 +86,7 @@ const toRow = ({ status, steps, counts, subjectVersion, fileVersion, finishedAt,
 });
 
 const VIEW_SELECT = {
+  format: true,
   id: true,
   kind: true,
   status: true,
@@ -102,8 +106,9 @@ const VIEW_SELECT = {
 } satisfies Prisma.ExcelJobSelect;
 type ViewRow = Prisma.ExcelJobGetPayload<{ select: typeof VIEW_SELECT }>;
 
-/** A person's own jobs on one subject; those of new models are told apart by the flag in `counts`. */
-function ofSubject(subject: ExcelJobSubject, userId: string): Prisma.ExcelJobWhereInput {
+/** A person's own jobs on one subject; those of new models are told apart by the flag in `counts`. Without `format`, of any. */
+function ofSubject(subject: ExcelJobSubject, userId: string, format?: ExcelJobFormat): Prisma.ExcelJobWhereInput {
+  if (format) return { ...ofSubject(subject, userId), format };
   if ('semanticModelId' in subject) return { userId, semanticModelId: subject.semanticModelId };
   if ('ontologyId' in subject) return { userId, ontologyId: subject.ontologyId };
   return { userId, counts: { path: ['newModel'], equals: true } };
@@ -113,9 +118,9 @@ function ofSubject(subject: ExcelJobSubject, userId: string): Prisma.ExcelJobWhe
 const mayStop = (steps: { key: string; state: string }[]) => steps.every(({ key, state }) => key !== 'save' || state === 'waiting');
 
 function toProgress(row: ViewRow): JobProgressView {
-  const definition = excelJobSteps(row.kind, row.ontologyId !== null);
+  const definition = excelJobSteps(row.kind, row.ontologyId !== null, row.format);
   return definition.view(
-    { ...row, kind: excelProgressKind(row.kind), startedByUser: row.user },
+    { ...row, kind: excelProgressKind(row.kind, row.format), startedByUser: row.user },
     { cancel: !row.cancelRequestedAt && mayStop(definition.parse(row.steps)) },
   )!;
 }
@@ -173,7 +178,7 @@ export class ExcelJobsService {
       const id = ontology ? row.ontologyId : row.semanticModelId;
       const page = ontology ? '/ontologies' : '/semantic-models';
       return {
-        type: excelProgressKind(row.kind),
+        type: excelProgressKind(row.kind, row.format),
         id: row.id,
         subject: {
           kind: ontology ? ('ontology' as const) : ('semantic_model' as const),
@@ -181,7 +186,8 @@ export class ExcelJobsService {
           name: (ontology ? row.ontology?.name : row.semanticModel?.name) ?? row.newModelName,
         },
         progress: toProgress(row),
-        href: `${page}${id ? `/${id}` : ''}?excel=${row.id}`,
+        // The page tells by the parameter which dialog follows the job
+        href: `${page}${id ? `/${id}` : ''}?${row.format === 'xlsx' ? 'excel' : row.format}=${row.id}`,
       };
     });
   }
@@ -195,8 +201,8 @@ export class ExcelJobsService {
    * `CHECK_NOT_COMPLETED` when it has not completed.
    */
   async start(input: StartExcelJob): Promise<{ jobId: string; progress: JobProgressView }> {
-    const { kind, subject, userId, checkJobId, work } = input;
-    const check = checkJobId ? await this.completedCheck(subject, checkJobId, userId) : null;
+    const { kind, subject, userId, checkJobId, work, format = 'xlsx' } = input;
+    const check = checkJobId ? await this.completedCheck(subject, checkJobId, userId, format) : null;
     if (kind === 'import' && !check) throw this.notFound();
     const upload = input.file ?? (check ? await this.contentFile(check.id) : null);
     if (kind !== 'export' && !upload) throw this.notFound();
@@ -205,7 +211,7 @@ export class ExcelJobsService {
     const claimToken = randomUUID();
     const state: ExcelJobState = {
       status: 'running',
-      steps: excelJobSteps(kind, ontology).initial(),
+      steps: excelJobSteps(kind, ontology, format).initial(),
       counts: 'newModelName' in subject ? { newModel: true } : {},
       subjectVersion: null,
       fileVersion: null,
@@ -215,6 +221,7 @@ export class ExcelJobsService {
       {
         ...toRow(state),
         kind,
+        format,
         ...subject,
         userId,
         mode,
@@ -239,22 +246,27 @@ export class ExcelJobsService {
       { id, token: claimToken },
       state,
       { ...hooks, onWriteError: (error) => this.logger.warn(`Progress of Excel job ${id} not written (${errorKind(error)})`) },
-      { kind, subject, userId, mode, checkJobId: check?.id ?? null },
+      { kind, format, subject, userId, mode, checkJobId: check?.id ?? null },
       this.storage(id),
     );
     this.jobs.start(ontology ? EXCEL_ONTOLOGY_JOB : EXCEL_MODEL_JOB, job, (_, signal) => this.run(job, signal, work));
     return { jobId: id, progress: toProgress(row) };
   }
 
-  /** One job of the person who started it; 404 `EXCEL_JOB_NOT_FOUND` for anybody else and another subject. */
-  async get(subject: ExcelJobSubject, jobId: string, user: { id: string }): Promise<ExcelJobView> {
-    return this.view(await this.find(subject, jobId, user.id), subject);
+  /** One job of the person who started it; 404 `EXCEL_JOB_NOT_FOUND` for anybody else, another subject and another format. */
+  async get(subject: ExcelJobSubject, jobId: string, user: { id: string }, format: ExcelJobFormat = 'xlsx'): Promise<ExcelJobView> {
+    return this.view(await this.find(subject, jobId, user.id, format), subject);
   }
 
   /** The person's own latest job on the subject, of one kind if given; 404 without one. */
-  async latest(subject: ExcelJobSubject, kind: ExcelJobKind | undefined, userId: string): Promise<ExcelJobView> {
+  async latest(
+    subject: ExcelJobSubject,
+    kind: ExcelJobKind | undefined,
+    userId: string,
+    format: ExcelJobFormat = 'xlsx',
+  ): Promise<ExcelJobView> {
     const row = await this.prisma.excelJob.findFirst({
-      where: { ...ofSubject(subject, userId), ...(kind ? { kind } : {}) },
+      where: { ...ofSubject(subject, userId, format), ...(kind ? { kind } : {}) },
       orderBy: { startedAt: 'desc' },
       select: VIEW_SELECT,
     });
@@ -263,24 +275,29 @@ export class ExcelJobsService {
   }
 
   /** Asks the job to stop (202). 409 `EXCEL_JOB_NOT_RUNNING` once it has ended, or has started to save. */
-  async cancel(subject: ExcelJobSubject, jobId: string, user: { id: string }): Promise<{ jobId: string; progress: JobProgressView }> {
-    const found = await this.find(subject, jobId, user.id);
+  async cancel(
+    subject: ExcelJobSubject,
+    jobId: string,
+    user: { id: string },
+    format: ExcelJobFormat = 'xlsx',
+  ): Promise<{ jobId: string; progress: JobProgressView }> {
+    const found = await this.find(subject, jobId, user.id, format);
     await this.prisma.$transaction(async (tx) => {
       // The update locks the row, so the job cannot start to save between it and the look at the steps
       const { count } = await tx.excelJob.updateMany({ where: { id: jobId, status: 'running' }, data: { cancelRequestedAt: new Date() } });
       if (count === 0) throw this.notRunning('This job has already ended');
       const row = await tx.excelJob.findUniqueOrThrow({ where: { id: jobId }, select: { steps: true } });
-      if (!mayStop(excelJobSteps(found.kind, found.ontologyId !== null).parse(row.steps))) {
+      if (!mayStop(excelJobSteps(found.kind, found.ontologyId !== null, found.format).parse(row.steps))) {
         throw this.notRunning('This job is saving and can no longer be stopped');
       }
     });
     this.jobs.cancel(found.ontologyId !== null ? EXCEL_ONTOLOGY_JOB : EXCEL_MODEL_JOB, jobId);
-    return { jobId, progress: toProgress(await this.find(subject, jobId, user.id)) };
+    return { jobId, progress: toProgress(await this.find(subject, jobId, user.id, format)) };
   }
 
   /** The workbook of a completed export; 409 `EXCEL_FILE_NOT_READY` for any other job. */
-  async file(subject: ExcelJobSubject, jobId: string, user: { id: string }): Promise<ExcelJobFile> {
-    const row = await this.find(subject, jobId, user.id);
+  async file(subject: ExcelJobSubject, jobId: string, user: { id: string }, format: ExcelJobFormat = 'xlsx'): Promise<ExcelJobFile> {
+    const row = await this.find(subject, jobId, user.id, format);
     const file = row.kind === 'export' && row.status === 'completed' ? await this.contentFile(row.id) : null;
     if (!file) throw new ConflictException({ code: 'EXCEL_FILE_NOT_READY', message: 'There is no file to download for this job' });
     return file;
@@ -334,7 +351,7 @@ export class ExcelJobsService {
   private async endAbandoned(id: string): Promise<boolean> {
     const row = await this.prisma.excelJob.findFirst({ where: { id, ...abandoned() } });
     if (!row) return false;
-    const steps = excelJobSteps(row.kind, row.ontologyId !== null).parse(row.steps);
+    const steps = excelJobSteps(row.kind, row.ontologyId !== null, row.format).parse(row.steps);
     // A cancel that was asked for counts only while nothing can have been saved
     const ended =
       row.cancelRequestedAt && mayStop(steps)
@@ -379,9 +396,14 @@ export class ExcelJobsService {
   }
 
   /** The check a new job builds on. */
-  private async completedCheck(subject: ExcelJobSubject, checkJobId: string, userId: string): Promise<{ id: string; mode: string | null }> {
+  private async completedCheck(
+    subject: ExcelJobSubject,
+    checkJobId: string,
+    userId: string,
+    format: ExcelJobFormat,
+  ): Promise<{ id: string; mode: string | null }> {
     const check = await this.prisma.excelJob.findFirst({
-      where: { id: checkJobId, kind: 'check', ...ofSubject(subject, userId) },
+      where: { id: checkJobId, kind: 'check', ...ofSubject(subject, userId, format) },
       select: { id: true, status: true, mode: true },
     });
     if (!check) throw this.notFound();
@@ -441,8 +463,8 @@ export class ExcelJobsService {
     return row === null;
   }
 
-  private async find(subject: ExcelJobSubject, jobId: string, userId: string): Promise<ViewRow> {
-    const row = await this.prisma.excelJob.findFirst({ where: { id: jobId, ...ofSubject(subject, userId) }, select: VIEW_SELECT });
+  private async find(subject: ExcelJobSubject, jobId: string, userId: string, format: ExcelJobFormat): Promise<ViewRow> {
+    const row = await this.prisma.excelJob.findFirst({ where: { id: jobId, ...ofSubject(subject, userId, format) }, select: VIEW_SELECT });
     if (!row) throw this.notFound();
     return row;
   }

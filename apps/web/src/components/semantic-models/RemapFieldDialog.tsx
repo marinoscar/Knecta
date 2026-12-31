@@ -114,7 +114,7 @@ async function loadField(modelId: string, elementId: string, currentColumn: stri
     try {
       const name = element.key.split('.')[0];
       const row = (await listElements(modelId, { kind: 'dataset', dataset: name, pageSize: 1 })).items.find((d) => d.key === name);
-      if (!row) return { ...loaded, columns: null, columnsError: 'The dataset of this field is no longer in the model, so the columns of its query cannot be listed.' };
+      if (!row) return { ...loaded, columns: null, columnsError: 'The table of this field is no longer in the model, so the columns of its query cannot be listed.' };
       const columns = resultColumns(await getDatasetColumns(modelId, row.id));
       if (columns.length > 0) return { ...loaded, columns, columnsError: null };
       return { ...loaded, columns: null, columnsError: 'The query returns no column.' };
@@ -123,7 +123,7 @@ async function loadField(modelId: string, elementId: string, currentColumn: stri
     }
   }
   const table = sourceTable(dataset);
-  if (!table) return { ...loaded, columns: null, columnsError: 'The dataset of this field does not name a table, so its columns cannot be listed.' };
+  if (!table) return { ...loaded, columns: null, columnsError: 'The table of this field does not name a table of the database, so its columns cannot be listed.' };
   if (severalSources(sources) && !place) return { ...loaded, columns: null, columnsError: `The columns cannot be listed. ${reasonSentence('source_unknown')}` };
   try {
     const at = severalSources(sources) && place ? { connectionId: place.source.connectionId, database: place.database ?? '' } : { connectionId: model.connectionId, database: model.databaseName || place?.database || '' };
@@ -474,7 +474,7 @@ export function RemapFieldDialog({
                   )}
                   {loaded.ofQuery && loaded.columns && (
                     <Typography variant="body2" color="text.secondary">
-                      This dataset reads a query: the columns to choose from are those the query returns.
+                      This table reads a query: the columns to choose from are those the query returns.
                     </Typography>
                   )}
                   {currentMissing && (

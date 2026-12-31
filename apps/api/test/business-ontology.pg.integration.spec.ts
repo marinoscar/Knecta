@@ -66,18 +66,20 @@ describeIfDb('Business ontology service on PostgreSQL (integration)', () => {
       { mode: 'replace', ontology: text('flights.ontology.yaml'), mapping: text('flights.mapping.yaml') },
       undefined,
       null as unknown as string,
+      async () => true,
     );
     expect(result).toMatchObject({ dryRun: false, valid: true, removed: [], changed: [], layerVersion: 1 });
     const original = load(text('flights.ontology.yaml')) as any;
-    expect(await reader.exportOntology(ontologyId)).toEqual({ ...original, version: '0.3.0.dev0' });
+    const { annotations: { 'knecta:export': _facts, ...annotations } = {} as any, ...exported } = (await reader.exportOntology(ontologyId)) as any;
+    expect({ ...exported, ...(Object.keys(annotations).length ? { annotations } : {}) }).toEqual({ ...original, version: '0.3.0.dev0' });
     const mapping = await reader.exportMapping(ontologyId, 'yaml', async () => true);
     const sort = (l: any[]) => [...l].sort((a, b) => a.concept.localeCompare(b.concept));
     expect(sort(mapping.concept_mappings)).toEqual(sort((load(text('flights.mapping.yaml')) as any).concept_mappings));
 
-    const again = await service.importLayer(ontologyId, { mode: 'replace', ontology: original }, undefined, null as unknown as string);
-    expect(again).toMatchObject({ added: [], changed: [], removed: [], layerVersion: 2 });
+    const again = await service.importLayer(ontologyId, { mode: 'replace', ontology: original }, undefined, null as unknown as string, async () => true);
+    expect(again).toMatchObject({ added: [], changed: [], removed: [], layerVersion: 1 });
     const summary = await reader.getModel(ontologyId);
-    expect(summary).toMatchObject({ exists: true, version: 2, name: 'Flights' });
+    expect(summary).toMatchObject({ exists: true, version: 1, name: 'Flights' });
     expect(summary.counts.concepts).toBe(original.concepts.length);
     expect(summary.counts.mappings).toBe(mapping.concept_mappings.length);
   });

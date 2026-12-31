@@ -15,8 +15,8 @@ beforeAll(async () => {
   api = await import(/* @vite-ignore */ resolve(__dirname, '../../../../../api/src/common/schemas/settings.schema.ts'));
 }, 30_000);
 
-const toggle = () => screen.getByRole('switch', { name: 'Read datasets only' });
-const save = () => screen.getByRole('button', { name: 'Save the datasets setting' });
+const toggle = () => screen.getByRole('switch', { name: 'Read tables only' });
+const save = () => screen.getByRole('button', { name: 'Save the tables setting' });
 
 function setup(settings?: DatasetsOnlyGuardSettings, disabled?: boolean) {
   const onSave = vi.fn().mockResolvedValue(undefined);

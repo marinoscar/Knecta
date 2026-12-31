@@ -21,6 +21,8 @@ import {
   type RelationshipKind,
   type RelationshipRowData,
 } from './business.types';
+import { exportAnnotation, mappingExtension, withExportAnnotation } from './file-facts';
+import { hereModel } from './here-model';
 import { businessModelRowToOntology, buildMappingDocument, rowToConcept, rowToConceptMapping } from './business-rows';
 import { classifyRelationship } from './business-validator';
 import { composedConcept, ComposeInvalid, rolesOf, type ComposedConcept } from './business-compose';
@@ -708,7 +710,8 @@ export class BusinessOntologyReadService {
 
   /** The whole Ossie ontology document. */
   async exportOntology(ontologyId: string): Promise<OntologyDocument> {
-    return (await this.loadLayer(ontologyId)).document;
+    const layer = await this.loadLayer(ontologyId, { withSemanticModel: false });
+    return ontologyExportDocument(layer, ontologyId, new Date());
   }
 
   /**
@@ -718,21 +721,23 @@ export class BusinessOntologyReadService {
    * the same format. `semantic_model_ref.name` is the name inside that export,
    * which can differ from the model's name in Knecta; without a stored model
    * the reference is the name alone. For a reader who may not use the model
-   * (`mayName`), it is as without one: the name of the ontology.
+   * (`mayName`), it is as without one: the name of the ontology, and no data
+   * link. `nonportable_extensions` says where the file came from (OSL.8).
    */
   async exportMapping(ontologyId: string, format: ExportFormat, mayName: (semanticModelId: string) => Promise<boolean>): Promise<MappingDocument> {
     const layer = await this.loadLayer(ontologyId, { withSemanticModel: true });
     const { semanticModelId } = layer.ontology;
-    if (semanticModelId && !(await mayName(semanticModelId))) {
+    const model = await hereModel(this.prisma, semanticModelId, mayName);
+    if (model?.hidden) {
       layer.ontology.semanticModelName = null;
     }
-    const doc = mappingDocumentOf(layer);
-    doc.ontology_ref.iri = `./${businessExportFileName(layer.document.name, 'ontology', format)}`;
-    const name = definitionOf(layer.ontology.semanticModel)?.name;
-    if (layer.ontology.semanticModelName !== null && typeof name === 'string' && name.length > 0) {
-      doc.semantic_model_ref = { name, iri: `./${semanticModelExportFileName(layer.ontology.semanticModelName, '0.3', format)}` };
-    }
-    return doc;
+    return mappingExportDocument(layer, ontologyId, {
+      model: model?.hidden ? null : model,
+      mappings: model?.hidden ? [] : undefined,
+      ontologyIri: `./${businessExportFileName(layer.document.name, 'ontology', format)}`,
+      semanticModelIri: (name) => `./${semanticModelExportFileName(name, '0.3', format)}`,
+      at: new Date(),
+    });
   }
 
   /** The layer version alone (one indexed read); 0 before the first write. */
@@ -779,6 +784,40 @@ export function findConcept(layer: BusinessLayer, name: string): StoredConcept {
 
 function conceptNotFound(name: string): NotFoundException {
   return new NotFoundException(`Concept "${name}" not found in this ontology`);
+}
+
+/** The ontology document as a file holds it: the layer's document and where it came from. */
+export function ontologyExportDocument(layer: Pick<BusinessLayer, 'document' | 'model'>, ontologyId: string, at: Date): OntologyDocument {
+  return withExportAnnotation(layer.document, exportAnnotation(ontologyId, layer.model?.version ?? 0, at));
+}
+
+/**
+ * The mapping document as a file holds it, for the downloads and the ontology
+ * package. `model` is the semantic model the file may name; the two `iri`s are
+ * the files that lie beside it.
+ */
+export function mappingExportDocument(
+  layer: Pick<BusinessLayer, 'document' | 'model' | 'ontology' | 'mappings'>,
+  ontologyId: string,
+  file: {
+    model: { id: string; name: string; version: number } | null;
+    mappings?: BusinessLayer['mappings'];
+    ontologyIri: string;
+    semanticModelIri: (semanticModelName: string) => string;
+    at: Date;
+  },
+): MappingDocument {
+  const doc = mappingDocumentOf(layer, file.mappings);
+  doc.nonportable_extensions = [
+    ...(doc.nonportable_extensions ?? []),
+    mappingExtension(exportAnnotation(ontologyId, layer.model?.version ?? 0, file.at), file.model),
+  ];
+  doc.ontology_ref.iri = file.ontologyIri;
+  const name = definitionOf(layer.ontology.semanticModel)?.name;
+  if (layer.ontology.semanticModelName !== null && typeof name === 'string' && name.length > 0) {
+    doc.semantic_model_ref = { name, iri: file.semanticModelIri(layer.ontology.semanticModelName) };
+  }
+  return doc;
 }
 
 /** The mapping document of a layer; its name is `<ontology name>_mapping`. */

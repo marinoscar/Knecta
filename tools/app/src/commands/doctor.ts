@@ -568,7 +568,7 @@ export const SOURCE_REASONS: Readonly<Record<string, string>> = {
   source_unresolved: 'The model has several connections and does not say which one it is on.',
   sample_too_small: 'The source table has fewer than 20 different keys, too few to tell a match from chance.',
   unsupported_type: 'The type of a joined column cannot be compared between two connections.',
-  cross_source_metric: 'It uses datasets of several connections, and no single query can run it.',
+  cross_source_metric: 'It uses tables of several connections, and no single query can run it.',
   verified_query_cross_source: 'Its SQL reads tables of several connections, and a verified query runs on one.',
   verified_query_source_invalid: 'The connection chosen for it is no longer in the model, or does not hold its tables.',
   source_ambiguous: 'Its SQL does not tell which connection of the model it runs on.',

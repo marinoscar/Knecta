@@ -122,19 +122,19 @@ async function newModel(request: APIRequestContext): Promise<{ id: string; name:
 
 const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true });
 const sourceStep = (page: Page) => page.getByRole('dialog', { name: 'Which connection does the query read?' });
-const queryStep = (page: Page) => page.getByRole('dialog', { name: 'New dataset from a query' });
+const queryStep = (page: Page) => page.getByRole('dialog', { name: 'New table from a query' });
 const queryText = (page: Page) => page.getByRole('textbox', { name: 'Query', exact: true });
 const testResult = (page: Page) => page.getByRole('region', { name: 'Test result' });
 const testButton = (page: Page) => page.getByRole('button', { name: 'Test query' });
-const continueToDataset = (page: Page) => page.getByRole('button', { name: 'Continue to the dataset' });
+const continueToDataset = (page: Page) => page.getByRole('button', { name: 'Continue to the table' });
 const continueButton = (page: Page) => page.getByRole('button', { name: 'Continue', exact: true });
 const joinNote = (page: Page, name: string) => page.getByRole('note').filter({ hasText: `${name} is not part of this model yet.` });
 const conversation = (page: Page) => page.getByRole('log', { name: 'Conversation with the AI' });
 
 async function openAddDataset(page: Page, modelId: string): Promise<void> {
   await page.goto(`/semantic-models/${modelId}/datasets`);
-  await page.getByRole('button', { name: 'Add dataset', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Add dataset' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add table', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Add table' })).toBeVisible();
 }
 
 async function startWith(page: Page, start: 'From a table' | 'From a query'): Promise<void> {
@@ -183,12 +183,12 @@ async function askAi(page: Page, text: string): Promise<Request> {
 /** The dataset step: a name, the primary key. */
 async function describeDataset(page: Page, name: string, key: string): Promise<void> {
   await continueToDataset(page).click();
-  await expect(heading(page, 'New dataset')).toBeVisible();
+  await expect(heading(page, 'New table')).toBeVisible();
   await page.getByRole('textbox', { name: /^Name/ }).first().fill(name);
   await page.getByRole('combobox', { name: /Primary key/ }).click();
   await page.getByRole('option', { name: key, exact: true }).click();
   // A click elsewhere closes the list; Escape would close the editor once the list is closed
-  await heading(page, 'New dataset').click();
+  await heading(page, 'New table').click();
   await expect(page.getByRole('listbox')).toHaveCount(0);
 }
 
@@ -264,7 +264,7 @@ test('save: the dataset, its source keys and the new source of the model; reload
   await queryText(page).fill(SHIPMENTS_SQL);
   await runTest(page);
   await describeDataset(page, 'shipments_log', 'shipment_id');
-  await expect(page.getByRole('region', { name: 'Source' })).toContainText(`${shipping.name} · PostgreSQL · joins the model when you save the dataset`);
+  await expect(page.getByRole('region', { name: 'Source' })).toContainText(`${shipping.name} · PostgreSQL · joins the model when you save the table`);
 
   // The editor's Check names the same place, and stores nothing
   const checked = page.waitForRequest((r) => r.url().endsWith('/elements/check'));
@@ -302,7 +302,7 @@ test('save: the dataset, its source keys and the new source of the model; reload
   // After a reload the page still says where it is, and its query opens and runs there
   // One navigation at a time: a second one that cuts off the session refresh signs out (#1119)
   await page.reload();
-  const list = page.getByRole('list', { name: 'Datasets of the model' });
+  const list = page.getByRole('list', { name: 'Tables of the model' });
   await expect(list.getByRole('button', { name: /^shipments_log/ })).toContainText(shipping.name);
   await page.goto(`/semantic-models/${id}/datasets?dataset=shipments_log&edit=1`);
   const source = page.getByRole('region', { name: 'Source' });
@@ -504,10 +504,10 @@ test('as before: a table on another connection, then a query across two connecti
   await expect(page.getByRole('dialog', { name: 'Which connection is the table on?' })).toBeVisible();
   await pickOther(page, shipping);
   await continueButton(page).click();
-  const picker = page.getByRole('dialog', { name: 'Add dataset from a table' });
+  const picker = page.getByRole('dialog', { name: 'Add a table from the database' });
   await picker.getByRole('radio', { name: 'shipments' }).check();
   await picker.getByRole('button', { name: 'Use this table' }).click();
-  await expect(heading(page, 'New dataset')).toBeVisible();
+  await expect(heading(page, 'New table')).toBeVisible();
   const table = await save(page, '/elements');
   expect(table.datasetSource).toEqual({ connectionId: shipping.id, database: shipping.database });
 
@@ -597,7 +597,7 @@ test.describe('on a phone', () => {
     await page.screenshot({ path: test.info().outputPath('phone-query-step.png') });
 
     await continueToDataset(page).click();
-    await expect(heading(page, 'New dataset')).toBeVisible();
+    await expect(heading(page, 'New table')).toBeVisible();
     expect(await tooWide(page)).toEqual([]);
   });
 });

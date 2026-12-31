@@ -88,7 +88,7 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
       const name = nameOf(f).trim();
       if (!name) return 'Give the field a name.';
       const own = ownName(stored);
-      if (takenNames.some((n) => n !== own && n.toLowerCase() === name.toLowerCase())) return `The dataset already has a field named ${name}.`;
+      if (takenNames.some((n) => n !== own && n.toLowerCase() === name.toLowerCase())) return `The table already has a field named ${name}.`;
       return numberFormatMissing(fieldValues(f).numberFormat);
     },
     ...(draft
@@ -104,7 +104,7 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
             );
             return fieldResult(result, index, field);
           },
-          apply: { label: draft.index === null ? 'Add to the dataset' : 'Apply', onApply: draft.onApply },
+          apply: { label: draft.index === null ? 'Add to the table' : 'Apply', onApply: draft.onApply },
         }
       : opened
         ? {
@@ -123,7 +123,7 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
     <ElementEditorDialog
       editor={editor}
       title={own === null ? 'New field' : `Edit ${own}`}
-      subtitle={`Dataset ${dataset || 'without a name yet'}`}
+      subtitle={`Table ${dataset || 'without a name yet'}`}
       form={<FieldForm fragment={editor.fragment} onChange={editor.update} nameLocked={nameLocked} isNew={own === null} readOnly={editor.readOnly} textsOnly={textsOnly !== null} fieldProps={editor.fieldProps} problems={editor.problems} />}
       checkView={editor.result?.check ? <FieldCheckView check={editor.result.check} column={fieldSourceColumn(editor.fragment)} /> : null}
       ai={null}
@@ -141,7 +141,7 @@ function FieldCheckView({ check, column }: { check: ElementCheck; column: string
       : check.reasonCode === 'COLUMN_NOT_FOUND'
         ? `The table has no column ${column}`
         : check.reasonCode === 'SOURCE_NOT_FOUND'
-          ? 'The table of the dataset was not found on the connection'
+          ? 'The table of the database was not found on the connection'
           : (reasonSentence(check.reasonCode) ?? 'The column could not be checked');
   return <CheckResultCard status={check.status} title={title} />;
 }

@@ -65,13 +65,17 @@ The new experience puts the business first. The default view shows concepts and 
 
 ## 3. The idea in one picture
 
+The ontology is the third of four parts: connection, semantic model, ontology, Data Agent ([how Knecta fits together](guides/HOW-KNECTA-FITS-TOGETHER.md)). Its page shows that flow with one concept as the example, and **What do you want to change?** links to each part.
+
+![How it fits together on the ontology page](ux/screenshots/web-ontology-detail-flow-desktop-dark.png)
+
 One ontology, three views of it:
 
 | View | Shows | For | Changes when |
 |---|---|---|---|
 | **Business** (default) | Concepts, relationships as sentences, rules, KPIs | Business users | A person edits the business model |
 | **Mapping** | The same graph, tinted by how well the data supports each concept, with the sources named | Data stewards | A person edits the mapping, or the data model changes |
-| **Physical** | Datasets, fields and joins | Engineers, and the Data Agent's SQL | The ontology is rebuilt from the semantic model |
+| **Physical** | The tables of the semantic model (`datasets`), their fields and joins | Engineers, and the Data Agent's SQL | The ontology is rebuilt from the semantic model |
 
 And three ways in, because a large ontology cannot be shown at once:
 
@@ -87,7 +91,7 @@ And three ways in, because a large ontology cannot be shown at once:
 
 **Built (#1295).** "New ontology" has a third choice, **From a file**, beside "From a semantic model" and "From the business". The domain screens are in §4.8b.
 
-- The file is an Excel workbook, or a YAML or JSON file. A blank workbook and a starter file can be downloaded in the dialog.
+- The file is an Excel workbook, a YAML or JSON file, or a **Knecta package** (a complete `.knecta.zip`, which makes a new semantic model and a new ontology after a check that asks which of your connections each source is). A blank workbook and a starter file can be downloaded in the dialog.
 - A workbook goes straight to the preview. A YAML or JSON file opens the import dialog, already checked, and also lists the domains it adds, changes or removes.
 - The ontology is created first, empty, then the file is checked and the ontology page shows what it would add. **Import everything** saves it as one version. **Not now** leaves the empty ontology, which can be imported into later.
 - The name comes from the file name until the person types one.
@@ -98,7 +102,7 @@ And three ways in, because a large ontology cannot be shown at once:
 <tr><td align="center" colspan="2"><b>Phone</b><br><img src="ux/screenshots/web-ontology-new-file-phone-dark.png" width="200" alt="New ontology from a workbook, phone, dark"></td></tr>
 </table>
 
-The approved design mocks:
+The approved design mocks (designs, not pictures of the product):
 
 <table>
 <tr><td align="center"><b>Excel workbook</b><br><img src="ux/mocks/ontology-start-and-domains/01-new-ontology-from-file-dark.png" width="420" alt="Mock: Excel workbook, dark"></td><td align="center"><b>A workbook is chosen</b><br><img src="ux/mocks/ontology-start-and-domains/02-new-ontology-workbook-chosen-dark.png" width="420" alt="Mock: A workbook is chosen, dark"></td></tr>
@@ -125,15 +129,19 @@ The approved design mocks:
 
 The dark theme is shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
 
-**With no data connected (#1229).** An ontology that starts from the business has the same view. A banner says "No data is connected yet"; every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the view offers **New concept** and, second, **Start from Excel**, with "Download a blank template" (§4.11b).
+**With no data connected (#1229).** An ontology that starts from the business has the same view. A panel above it shows the four steps to an answer with data (#1507): **Describe the business**, **Choose a semantic model**, **Match each concept to a table** and **Ask about the numbers**, with a button on the first one not done and a link to the data gaps. A phone can close the panel until the next visit. Every card is dashed and says "No data yet"; the notice about mapping is not shown. Mapping and Physical say "Starts when data is connected". With no concepts, the first step offers **New concept** and **Start from Excel**, with "Download a blank template" (§4.11b).
 
 <table>
-<tr><td align="center"><b>Business only, desktop, dark</b><br><img src="ux/screenshots/web-ontology-business-only-desktop-dark.png" width="420" alt="A business-only ontology with its chips, banner and graph, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-only-phone-dark.png" width="200" alt="A business-only ontology on a phone, the list of concepts, dark"></td></tr>
+<tr><td align="center"><b>Business only, desktop, dark</b><br><img src="ux/screenshots/web-ontology-business-only-desktop-dark.png" width="420" alt="A business-only ontology with its chips and the four steps to an answer with data, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-only-phone-dark.png" width="200" alt="A business-only ontology on a phone, the list of concepts, dark"></td></tr>
 <tr><td align="center"><b>Mapping waits for data, dark</b><br><img src="ux/screenshots/web-ontology-business-only-mapping-desktop-dark.png" width="420" alt="The Mapping view that says it starts when data is connected, dark"></td><td align="center"><b>No concepts yet, dark</b><br><img src="ux/screenshots/web-ontology-business-only-empty-phone-dark.png" width="200" alt="An empty business-only ontology that offers a new concept and a start from Excel, phone, dark"></td></tr>
 <tr><td align="center"><b>Many links between few concepts, dark</b><br><img src="ux/screenshots/web-ontology-readable-links-desktop-dark.png" width="420" alt="A purchasing process of five concepts and eight relationships: every line and every name can be read, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-readable-links-phone-dark.png" width="200" alt="The same purchasing process on a phone, dark"></td></tr>
 </table>
 
 ### 4.2 Open a concept
+
+The Data tab of a concept starts with its path: concept, table and connection, each a link (#1509).
+
+![The path from a concept to its connection](ux/screenshots/web-ontology-concept-data-path-desktop-dark.png)
 
 **Built.** Selecting a concept lights its neighbours and opens the details drawer (640 px on a desktop, full screen on a phone). Design intent: [03-open-a-concept.png](ux/mocks/ontology/03-open-a-concept.png).
 
@@ -165,13 +173,19 @@ Editing says what the form does not show and links to the YAML tab. Saving keeps
 <tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-desktop-dark.png" width="420" alt="A saved concept with the link to its version, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-form-saved-phone-dark.png" width="200" alt="A saved concept with the link to its version, phone, dark"></td></tr>
 </table>
 
-**Connect concepts to data.** An ontology that began with the business gets its data later. **Connect data** asks for the semantic model once and says what happens to the work. How to use it: [the guide](guides/BUSINESS-FIRST-ONTOLOGY.md). Design intent: [06](ux/mocks/business-first-ontology/06-connect-data-dark.png), [07](ux/mocks/business-first-ontology/07-confirm-matches-dark.png), [08](ux/mocks/business-first-ontology/08-graph-with-data-dark.png).
+**Connect concepts to data.** An ontology that began with the business gets its data later. **Connect data**, or **Choose a semantic model** in the steps panel, asks for the semantic model once, says what happens next and that the choice is for good, and links to the chosen model and to creating one. How to use it: [the guide](guides/BUSINESS-FIRST-ONTOLOGY.md). Design intent: [06](ux/mocks/business-first-ontology/06-connect-data-dark.png), [07](ux/mocks/business-first-ontology/07-confirm-matches-dark.png), [08](ux/mocks/business-first-ontology/08-graph-with-data-dark.png).
 
 <table>
-<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-desktop-dark.png" width="420" alt="The Connect data dialog, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-phone-dark.png" width="200" alt="The Connect data dialog, phone, dark"></td></tr>
+<tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-desktop-dark.png" width="420" alt="The Choose a semantic model dialog, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-data-phone-dark.png" width="200" alt="The Choose a semantic model dialog, phone, dark"></td></tr>
 </table>
 
 Knecta suggests a table and fields for each concept and says why, and how sure it is. A person confirms each concept; what has no match stays without data. On a phone: the list, then one concept per screen.
+
+When no table fits, the concept offers three ways in words: choose a table, add the missing one to the semantic model and come back, or leave it. After the model changed, the same screen rebuilds the ontology and keeps the choices.
+
+<table>
+<tr><td align="center"><b>No table fits, desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-no-table-desktop-dark.png" width="420" alt="Three choices for a concept that no table looks like, desktop, dark"></td><td align="center"><b>The model changed, phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-model-changed-phone-dark.png" width="200" alt="The notice that the semantic model changed, with Rebuild ontology, phone, dark"></td></tr>
+</table>
 
 <table>
 <tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-concepts-desktop-dark.png" width="420" alt="Connecting concepts to data, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-concepts-phone-dark.png" width="200" alt="Connecting concepts to data, phone, dark"></td></tr>
@@ -302,10 +316,9 @@ In the app (BO.12, #214), each way in keeps its state in the address, so a view 
 - The API behind these screens is #1291. The workbook has a Domains sheet (#1293; [EXCEL-WORKBOOKS](specs/EXCEL-WORKBOOKS.md), 2.3). On an ontology with no concept, the preview of a filled workbook shows totals and what will be added, by domain.
 
 <table>
-<tr><td align="center"><b>Empty ontology with Add domain</b><br><img src="ux/mocks/ontology-start-and-domains/05-empty-ontology-dark.png" width="420" alt="Mock: Empty ontology with Add domain, dark"></td><td align="center"><b>Add domain</b><br><img src="ux/mocks/ontology-start-and-domains/06-add-domain-dark.png" width="420" alt="Mock: Add domain, dark"></td></tr>
-<tr><td align="center"><b>Domains view with empty domains</b><br><img src="ux/mocks/ontology-start-and-domains/07-domains-view-dark.png" width="420" alt="Mock: Domains view with empty domains, dark"></td><td align="center"><b>Edit domains</b><br><img src="ux/mocks/ontology-start-and-domains/08-edit-domains-dark.png" width="420" alt="Mock: Edit domains, dark"></td></tr>
-<tr><td align="center"><b>Domain field, no domains yet</b><br><img src="ux/mocks/ontology-start-and-domains/09-domain-picker-first-dark.png" width="420" alt="Mock: Domain field, no domains yet, dark"></td><td align="center"><b>Domain field with descriptions</b><br><img src="ux/mocks/ontology-start-and-domains/10-domain-picker-list-dark.png" width="420" alt="Mock: Domain field with descriptions, dark"></td></tr>
-<tr><td align="center"><b>A new name is typed</b><br><img src="ux/mocks/ontology-start-and-domains/11-domain-picker-new-name-dark.png" width="420" alt="Mock: A new name is typed, dark"></td><td align="center"><b>Phone: Domain field</b><br><img src="ux/mocks/ontology-start-and-domains/14-phone-domain-picker-dark.png" width="200" alt="Mock: Phone: Domain field, dark"></td></tr>
+<tr><td align="center"><b>Empty ontology with Add domain</b><br><img src="ux/screenshots/web-domains-empty-ontology-desktop-dark.png" width="420" alt="Empty ontology with Add domain"></td><td align="center"><b>Add domain</b><br><img src="ux/screenshots/web-domains-add-desktop-dark.png" width="420" alt="Add domain dialog"></td></tr>
+<tr><td align="center"><b>Domains view with empty domains</b><br><img src="ux/screenshots/web-domains-without-concepts-desktop-dark.png" width="420" alt="Domains view with domains that have no concepts"></td><td align="center"><b>Edit domains</b><br><img src="ux/screenshots/web-domains-edit-desktop-dark.png" width="420" alt="Edit domains dialog"></td></tr>
+<tr><td align="center"><b>Domain field with descriptions</b><br><img src="ux/screenshots/web-domains-list-desktop-dark.png" width="420" alt="Domain field of a new concept, with descriptions"></td><td align="center"><b>Phone: Domain field</b><br><img src="ux/screenshots/web-domains-list-phone-dark.png" width="200" alt="Domain field on a phone"></td></tr>
 </table>
 
 ### 4.8a Glossary
@@ -381,8 +394,8 @@ Download offers the concept as YAML or JSON, and the whole ontology, mapping or 
 
 **Built (#1267).** The same screens as a semantic model ([EXCEL-WORKBOOKS](specs/EXCEL-WORKBOOKS.md), "Web behaviour"), for filling in and checking the business layer with people who work in Excel.
 
-- **Export**, in the page header, has **Excel workbook** first and, for an ontology with a data graph, **Export to RDF** after it.
-- **Import business model** first asks **Excel workbook** (default) or **YAML or JSON** (the dialog of §4.12, unchanged). It is not offered while the ontology is built or deleted, and the page says why. A viewer without `ontologies:write` sees Export only.
+- **Export**, in the page header, opens a window with **Complete package** (first and selected), **Excel workbook**, **Separate files** (ontology, data links and semantic model as YAML or JSON) and, for an ontology with a data graph, **RDF**.
+- **Import business model** first asks **Excel workbook** (default) or **YAML or JSON** (the same window: the file is checked and imported in the background, and its data links are shown after the changes). It is not offered while the ontology is built or deleted, and the page says why. A viewer without `ontologies:write` sees Export only.
 - **No concepts yet:** **New concept**, **Start from Excel** and "Download a blank template". The template has example rows, and the screen says to replace them.
 - **Preview:** grouped by concept, so a renamed concept and its new attributes read as one thing. A heading says `Renamed, was “Salesperson”` or "New concept"; the title counts both ("3 concepts, 7 changes"). At most 500 changes are listed, and it says so. A concept that has data already keeps its data columns: a warning names it and leads to it.
 - After an import the graph, the Glossary and the concept drawer read the layer again, and the card "Imported n changes" leads to the version in History.
@@ -400,6 +413,8 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 ### 4.13 Data: the mapping behind a concept
 
 **Built.** Every attribute and relationship with its source expression and status in words, and the mapping as YAML (editable on a larger screen). Design intent: [15-data-tab-mapping.png](ux/mocks/ontology/15-data-tab-mapping.png).
+
+The tab starts with the path from the concept to its table and connection. A concept without data offers **Connect concepts to data**; there **Change table** opens a chooser over the tables of the semantic model, and **Open semantic model** leads to adding a missing table and back ([guide](guides/BUSINESS-FIRST-ONTOLOGY.md#connect-the-data)).
 
 ### 4.14 Relationship shapes
 
@@ -711,6 +726,7 @@ What the product had before this work, and what it has now.
 | Data Agent | Keyed on dataset, field and relationship names | Reads concepts for meaning, answers "no data yet" (#215). **Built, always on** (#538); not measured by a benchmark (no LLM key) |
 | History | None | Every version of the business layer, compare and restore (#1176). **Built** |
 | MCP | Listed datasets and relationships | Read-only `list_concepts` and `get_concept` (#216). **Built** |
+| Flow and file work | None | "How it fits together" on the ontology page, a strip on the semantic model page, the steps to data, a table chooser, a complete package export and import, background file jobs (#1503). **Built** |
 | Phone layout | Required by the design system | Every screen captured on a phone with no sideways scroll (#217). **Built** |
 | Scale | Not measured | Measured on a generated 3,000-concept ontology by `scripts/ontology-scale-check.mjs` (#217; results in the pull request). **Built** |
 

@@ -68,8 +68,8 @@ describe('SchemaDriftDialog, datasets from a query', () => {
     // A table keeps its own words
     expect(items[2]).toHaveTextContent('public.stores (stores): Knecta may not read this table.');
     expect(within(dialog).getByRole('heading', { name: 'Not checked (3)' })).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('2 of them datasets from a query');
-    expect(dialog).toHaveTextContent('A dataset from a query is compared with the columns its query returns');
+    expect(dialog).toHaveTextContent('2 of them tables from a query');
+    expect(dialog).toHaveTextContent('A table from a query is compared with the columns its query returns');
     expect(dialog).not.toHaveTextContent('(query)');
 
     expect(within(dialog).getByRole('region', { name: 'Tables no longer in the database' })).toHaveTextContent('store_salesQuery reads public.stores, which is gone.');
@@ -112,7 +112,7 @@ describe('SchemaDriftDialog, datasets from a query', () => {
     const head = driftHeadline(drift);
     expect(head.severity).toBe('warning');
     expect(head.title).toBe('Part of the database was not checked');
-    expect(head.body).toBe('1 dataset from a query was not checked. No change was found in what was read, but the rest is unknown.');
+    expect(head.body).toBe('1 table from a query was not checked. No change was found in what was read, but the rest is unknown.');
     expect(driftHeadline(EMPTY).title).toBe('No changes found');
 
     serve(drift);

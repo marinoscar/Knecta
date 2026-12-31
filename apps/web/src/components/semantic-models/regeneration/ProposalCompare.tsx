@@ -62,7 +62,7 @@ export function ProposalChip({ size = 'small' }: { size?: 'small' | 'medium' }) 
 }
 
 const KIND_WORD: Record<string, string> = {
-  dataset: 'dataset',
+  dataset: 'table',
   field: 'field',
   relationship: 'relationship',
   metric: 'metric',
@@ -344,7 +344,7 @@ export function ProposalCompareDialog({
             <Typography variant="body2" color="text.secondary">
               {`Your version is in the model. The new version comes from a regeneration run. ${counts.removed + counts.added === 0 ? 'The two are the same.' : `${counts.removed.toLocaleString('en-US')} ${counts.removed === 1 ? 'line differs' : 'lines differ'} in yours, ${counts.added.toLocaleString('en-US')} in the new one.`}`}
               {detail.kind === 'dataset'
-                ? ' Applying a dataset changes its own properties only; its fields and metrics stay as they are.'
+                ? ' Applying a table changes its own properties only; its fields and metrics stay as they are.'
                 : ''}
             </Typography>
             <Box

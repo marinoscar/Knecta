@@ -47,7 +47,7 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
     >
       {display && <Chip label={display.label} color={display.color} size="small" variant="outlined" />}
       {datasetCount > 0 && (
-        <Chip size="small" variant="outlined" label={`${datasetCount} ${datasetCount === 1 ? 'dataset' : 'datasets'}`} />
+        <Chip size="small" variant="outlined" label={`${datasetCount} ${datasetCount === 1 ? 'table' : 'tables'}`} />
       )}
       <ConnectionsChip sourceKeys={connectionsRead(metadata)} />
       {verified && (

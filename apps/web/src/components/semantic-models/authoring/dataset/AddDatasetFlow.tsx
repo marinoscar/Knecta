@@ -16,7 +16,7 @@
  * connection keeps the text of the query and what was typed in the dataset,
  * and drops what was known about the query: its test and the conversation.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, IconButton, Radio, RadioGroup, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import { Close as CloseIcon, DataObject as QueryIcon, Edit as HandIcon, TableChartOutlined as TableIcon } from '@mui/icons-material';
@@ -62,9 +62,11 @@ export interface AddDatasetFlowProps {
   onSaved: (outcome: SaveOutcome) => void;
   onClose: () => void;
   onReload: () => void;
+  /** Why the table is added, said in the steps that find it (OSL.3). */
+  notice?: ReactNode;
 }
 
-export function AddDatasetFlow({ modelId, modelVersion, document, modelName, source: only, sources = [], canReadConnections = false, table, tableScope, onSaved, onClose, onReload }: AddDatasetFlowProps) {
+export function AddDatasetFlow({ modelId, modelVersion, document, modelName, source: only, sources = [], canReadConnections = false, table, tableScope, onSaved, onClose, onReload, notice }: AddDatasetFlowProps) {
   const listed = sources.length > 0;
   const several = severalSources(sources);
   /** Where the table is: the only connection of the model until another one is chosen. */
@@ -187,10 +189,11 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
       />
     );
   if (step.at === 'load') return <TableLoader modelId={modelId} table={step.table} onLoaded={edit} choice={source?.choice} onOther={source ? () => setStep({ at: 'pick' }) : undefined} onClose={onClose} />;
-  if (step.at === 'pick' && source) return <TablePicker modelId={modelId} source={source} onUse={edit} onBack={() => setStep({ at: asksSource ? 'source' : 'choose' })} onClose={() => void requestClose()} />;
+  if (step.at === 'pick' && source) return <TablePicker notice={notice} modelId={modelId} source={source} onUse={edit} onBack={() => setStep({ at: asksSource ? 'source' : 'choose' })} onClose={() => void requestClose()} />;
   if (step.at === 'source')
     return (
       <SourceStep
+        notice={notice}
         sources={sources}
         canReadConnections={canReadConnections}
         chosen={chosenStart === 'query' ? queryFrom : source}
@@ -207,6 +210,7 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
     );
   return (
     <ChooseStart
+      notice={notice}
       subtitle={several ? `${modelName} · ${sources.length} connections` : only ? `${modelName} · connection ${only.connectionName}` : modelName}
       hasConnection={hasConnection}
       withQuery={feature.enabled}
@@ -242,19 +246,19 @@ const CHOICES: { value: Start; title: string; text: string; Icon: typeof TableIc
   {
     value: 'hand',
     title: 'By hand',
-    text: 'Start from an empty dataset. Type the name, the source and the fields yourself, in a form or in YAML.',
+    text: 'Start from an empty table. Type the name, the source and the fields yourself, in a form or in YAML.',
     Icon: HandIcon,
   },
 ];
 
-function ChooseStart({ subtitle, hasConnection, withQuery, start, onStart, onContinue, onClose }: { subtitle: string; hasConnection: boolean; withQuery: boolean; start: Start; onStart: (s: Start) => void; onContinue: () => void; onClose: () => void }) {
+function ChooseStart({ notice, subtitle, hasConnection, withQuery, start, onStart, onContinue, onClose }: { notice?: ReactNode; subtitle: string; hasConnection: boolean; withQuery: boolean; start: Start; onStart: (s: Start) => void; onContinue: () => void; onClose: () => void }) {
   const { isPhone } = useBreakpoint();
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby="add-dataset-title">
       <Box component="header" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, px: { xs: 2, sm: 3 }, pt: 2, pb: 1.5 }}>
         <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
           <Typography id="add-dataset-title" component="h2" variant="h6">
-            Add dataset
+            Add table
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
             {subtitle}
@@ -265,6 +269,7 @@ function ChooseStart({ subtitle, hasConnection, withQuery, start, onStart, onCon
         </IconButton>
       </Box>
       <DialogContent dividers>
+        {notice && <Box sx={{ mb: 2 }}>{notice}</Box>}
         <RadioGroup aria-label="How to start" value={start} onChange={(e) => onStart(e.target.value as Start)} sx={{ gap: 2 }}>
           {CHOICES.filter((c) => c.value !== 'query' || withQuery).map(({ value, title, text, Icon, isNew }) => {
             const on = start === value;
@@ -307,11 +312,11 @@ function ChooseStart({ subtitle, hasConnection, withQuery, start, onStart, onCon
           })}
         </RadioGroup>
         <Alert severity="info" sx={{ mt: 2 }}>
-          The dataset starts as <strong>Needs review</strong> and <strong>Not checked</strong>, like a generated one. You can ask AI to draft descriptions in the editor.
+          The table starts as <strong>Needs review</strong> and <strong>Not checked</strong>, like a generated one. You can ask AI to draft descriptions in the editor.
         </Alert>
         {withQuery && (
           <Alert severity="info" sx={{ mt: 1.5 }}>
-            Tables that hold <strong>different things</strong> (orders, customers, products) are better as one dataset each, connected by relationships.
+            Tables that hold <strong>different things</strong> (orders, customers, products) are better as one table each, connected by relationships.
           </Alert>
         )}
       </DialogContent>
@@ -343,7 +348,7 @@ function TableLoader({ modelId, table, choice, onLoaded, onOther, onClose }: { m
     <Dialog open onClose={onClose} fullWidth maxWidth="md" fullScreen={isPhone} aria-labelledby="table-loader-title">
       <DialogContent>
         <Typography id="table-loader-title" component="h2" variant="h6" sx={{ mb: 2, overflowWrap: 'anywhere' }}>
-          {error ? `The dataset of ${table} could not be made` : `Reading ${table} from the database catalog`}
+          {error ? `The table of ${table} could not be made` : `Reading ${table} from the database catalog`}
         </Typography>
         {error ? <ErrorBanner error={error} onRetry={() => setAttempt((a) => a + 1)} /> : <ListSkeleton rows={6} />}
       </DialogContent>

@@ -8,9 +8,12 @@
 import { useMemo, type ReactNode } from 'react';
 import { dump } from 'js-yaml';
 import { Box, Button, Paper, Typography } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
+import { usePermissions } from '../../../hooks/usePermissions';
 import type { ConceptDetail, ConceptMappingResponse, ConceptRelationshipView, MappingStatus, MappingStatusReason } from '../../../services/businessOntology';
 import { ErrorBanner, ResponsiveList, YamlCodeEditor, type Column } from '../../../ui';
 import { WaitsForData } from '../businessOnly';
+import { ConceptDataPath } from './ConceptDataPath';
 import {
   attributeLabel,
   conceptLabel,
@@ -110,6 +113,9 @@ const columns: Column<DataRow>[] = [
 ];
 
 export interface ConceptDataTabProps {
+  /** With it the tab shows the path concept → table → connection (#1509). */
+  ontologyId?: string;
+  semanticModelId?: string | null;
   detail: ConceptDetail;
   mapping: ConceptMappingResponse | null;
   mappingError?: string | null;
@@ -130,6 +136,8 @@ export interface ConceptDataTabProps {
 }
 
 export function ConceptDataTab({
+  ontologyId,
+  semanticModelId,
   detail,
   mapping,
   mappingError,
@@ -143,14 +151,30 @@ export function ConceptDataTab({
   readOnlyOnPhone = false,
   businessOnly = false,
 }: ConceptDataTabProps) {
+  const { hasPermission } = usePermissions();
   const rows = useMemo(() => dataRows(detail, mapping, valueTypes), [detail, mapping, valueTypes]);
   const yamlText = useMemo(() => (mapping?.mapping ? dump(mapping.mapping, { noRefs: true, lineWidth: -1 }) : ''), [mapping]);
   const editing = !!mappingEditor;
 
-  if (businessOnly) return <WaitsForData area="concept" />;
+  // With no semantic model the way to data starts on the ontology's page, in its "Connect data".
+  if (businessOnly) {
+    return (
+      <Box sx={{ textAlign: 'center' }}>
+        <WaitsForData area="concept" />
+        {ontologyId && canWrite && hasPermission('semantic_models:read') && (
+          <Button variant="outlined" component={RouterLink} to={`/ontologies/${ontologyId}?connect=data`} sx={{ minHeight: { xs: 44, sm: 36 } }}>
+            Connect data
+          </Button>
+        )}
+      </Box>
+    );
+  }
 
   return (
     <Box>
+      {ontologyId && (
+        <ConceptDataPath ontologyId={ontologyId} detail={detail} semanticModelId={semanticModelId} semanticModelName={semanticModelName} canWrite={canWrite} />
+      )}
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Typography variant="body2" sx={{ fontWeight: 600 }}>
           {dataSummaryText(detail)}

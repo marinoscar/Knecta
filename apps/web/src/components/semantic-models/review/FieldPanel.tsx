@@ -441,7 +441,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
             onChange={(e) => set('expression', e.target.value)}
             required
             error={!readOnly && expressionMissing}
-            helperText={!readOnly && expressionMissing ? 'A field needs an expression' : 'SQL over the columns of the dataset'}
+            helperText={!readOnly && expressionMissing ? 'A field needs an expression' : 'SQL over the columns of the table'}
             InputProps={{ ...inputProps, ...(textsOnly ? { readOnly: true } : {}), sx: { fontFamily: 'monospace' } }}
           />
           {onRemap && (

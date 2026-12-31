@@ -171,6 +171,8 @@ import type {
   Ontology,
   CreateOntologyPayload,
   OntologyDeletionPreview,
+  OntologyDataLink,
+  SemanticModelOntologies,
   OntologyGraph,
   OntologyGraphDataset,
   OntologyGraphOverview,
@@ -554,6 +556,16 @@ export async function getOntologies(params?: {
 
 export async function getOntology(id: string): Promise<Ontology> {
   return api.get<Ontology>(`/ontologies/${id}`);
+}
+
+/** The semantic model of an ontology, its tables and whether the graph is current. */
+export async function getOntologyDataLink(id: string): Promise<OntologyDataLink> {
+  return api.get<OntologyDataLink>(`/ontologies/${id}/data-link`);
+}
+
+/** The ontologies that use a semantic model, and the concepts on each of its tables. */
+export async function getSemanticModelOntologies(id: string): Promise<SemanticModelOntologies> {
+  return api.get<SemanticModelOntologies>(`/semantic-models/${id}/ontologies`);
 }
 
 /** Switch an ontology on or off for the Data Agent (`ontologies:write`). */

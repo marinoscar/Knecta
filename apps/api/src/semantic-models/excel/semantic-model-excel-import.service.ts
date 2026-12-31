@@ -7,20 +7,20 @@
  * Logs, the audit and a job's steps and counts hold ids, codes and numbers
  * only: never a cell, a name of an element or of a file, or a person's name.
  */
-import { ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PersonActor } from '../../access/access-actor';
-import { itemNotFound } from '../../access/access-items';
 import { WorkbookProcess } from '../../common/excel/workbook-process';
 import type { ReadWorkbook } from '../../common/excel/workbook.types';
 import { ExcelJobError, type ExcelJob, type ExcelJobFile, type ExcelJobMode } from '../../excel-jobs/excel-job';
 import { ExcelJobsService } from '../../excel-jobs/excel-jobs.service';
 import { ExcelRateLimit } from '../../excel-jobs/excel-rate-limit';
 import { PrismaService } from '../../prisma/prisma.service';
-import { assertModelNotDeleting, holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
+import { holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
 import { elementId, type ElementKind } from '../elements/element-document';
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
 import { SemanticModelInterchangeService, type WorkbookImportResult } from '../interchange/semantic-model-interchange.service';
+import { NO_IMPACT } from '../interchange/import-impact';
 import { formulaEngineOfDataset } from '../sources/run-sources';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import {
@@ -36,6 +36,7 @@ import {
 import { overlayModelYielding, type ModelOverlayResult } from './model-overlay';
 import { MODEL_FORMAT } from './model-workbook';
 import { changedSince } from './workbook-outdated';
+import { importableModelCheck, requireModel } from './model-file-import';
 import { readModelWorkbook } from './read-model-workbook';
 
 interface ReadModel {
@@ -48,6 +49,7 @@ interface ReadModel {
 /** What a check and an import both do with the file: read it, and lay it over the model. */
 interface Laid {
   model: ReadModel;
+  sources: Awaited<ReturnType<SemanticModelSourcesService['sourcesOf']>>;
   overlay: ModelOverlayResult;
   file: ModelWorkbookReport['file'];
   /** The version the file was exported from, when it is of this model and older. */
@@ -76,7 +78,7 @@ export class SemanticModelExcelImportService {
 
   /** Starts a check of an uploaded file: 404, 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`. */
   async check(semanticModelId: string, file: ExcelJobFile, mode: ExcelJobMode, person: PersonActor) {
-    await this.requireModel(semanticModelId);
+    await requireModel(this.prisma, semanticModelId);
     return this.jobs.start({
       kind: 'check',
       subject: { semanticModelId },
@@ -96,47 +98,15 @@ export class SemanticModelExcelImportService {
   async import(semanticModelId: string, body: { checkJobId: string; acceptOutdated?: boolean }, person: PersonActor) {
     const { id: userId } = person;
     await this.imports.assert(userId);
-    const model = await this.requireModel(semanticModelId);
-    const check = await this.jobs.get({ semanticModelId }, body.checkJobId, { id: userId });
-    if (check.kind !== 'check') throw new NotFoundException({ code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' });
-    const report = check.report as ModelWorkbookReport | null;
-    if (check.progress.status !== 'completed' || !report) {
-      throw new ConflictException({ code: 'CHECK_NOT_COMPLETED', message: 'The check of this file has not completed' });
-    }
-    if (!report.valid) {
-      throw new ConflictException({ code: 'CHECK_HAS_PROBLEMS', message: 'Rows of this file need fixing; fix them and check it again' });
-    }
-    if (report.outdated && body.acceptOutdated !== true) {
-      throw new ConflictException({
-        code: 'WORKBOOK_OUTDATED',
-        message: 'The model changed after this file was exported. Look at the changes, then import with acceptOutdated.',
-        details: { fileVersion: report.outdated.fileVersion, currentVersion: report.outdated.currentVersion },
-      });
-    }
-    const row = await this.prisma.excelJob.findUniqueOrThrow({ where: { id: check.jobId }, select: { subjectVersion: true } });
-    const version = row.subjectVersion!;
-    if (version !== model.modelVersion) {
-      throw new ConflictException({
-        code: 'MODEL_VERSION_STALE',
-        message: 'The semantic model changed since the file was checked; check it again',
-        details: { modelVersion: model.modelVersion },
-      });
-    }
+    const { jobId, version } = await importableModelCheck(this.prisma, this.jobs, semanticModelId, body, userId, 'xlsx');
     return this.jobs.start({
       kind: 'import',
       subject: { semanticModelId },
       userId,
-      checkJobId: check.jobId,
+      checkJobId: jobId,
       guard: (tx) => holdModelUnlessDeleting(tx, semanticModelId),
       work: (job) => this.runImport(job, semanticModelId, version, person),
     });
-  }
-
-  private async requireModel(id: string) {
-    const model = await this.prisma.semanticModel.findUnique({ where: { id }, select: { status: true, modelVersion: true } });
-    if (!model) throw itemNotFound('semantic_model', id);
-    assertModelNotDeleting(model);
-    return model;
   }
 
   // ─── The jobs ──────────────────────────────────────────────────────────────
@@ -159,7 +129,7 @@ export class SemanticModelExcelImportService {
     const { result } = await this.importWorkbook(job, semanticModelId, laid, person, true);
 
     await job.stepStarted('compare');
-    const report = await this.report(semanticModelId, laid, result, mode);
+    const report = await this.report(semanticModelId, laid, result, mode, person);
     job.record({ counts: { changes: report.changesTotal, problems: report.problemsTotal } });
     await job.storeReport(report);
     await job.stepEnded('compare', 'done');
@@ -179,8 +149,8 @@ export class SemanticModelExcelImportService {
     await job.stepEnded('read_file', 'done');
     if (laid.overlay.problems.some((p) => p.severity === 'error')) throw new ExcelJobError('import_refused');
 
-    // Before the write: the history it reads is that of the version the check saw
-    const before = await this.report(semanticModelId, laid, null, mode);
+    // Before the write: the history it reads is that of the version the check saw, and the impact that of the model as it was
+    const before = await this.report(semanticModelId, laid, null, mode, person);
     const { result, warnings } = await this.importWorkbook(job, semanticModelId, laid, person, false);
     const report: ModelWorkbookReport = {
       ...before,
@@ -242,6 +212,7 @@ export class SemanticModelExcelImportService {
     });
     return {
       model,
+      sources,
       overlay,
       file: {
         name: file.name,
@@ -302,9 +273,10 @@ export class SemanticModelExcelImportService {
 
   private async report(
     semanticModelId: string,
-    { model, overlay, file, olderVersion, foreign }: Laid,
+    { model, sources, overlay, file, olderVersion, foreign }: Laid,
     result: WorkbookImportResult | null,
     mode: ExcelJobMode,
+    person: PersonActor,
   ): Promise<ModelWorkbookReport> {
     const since = olderVersion === null ? null : await changedSince(this.prisma, semanticModelId, olderVersion, model.version);
     const changes: ReportChange[] = overlay.changes.map((change) => ({ ...change, changedSince: since?.touches(change) ?? false }));
@@ -324,10 +296,16 @@ export class SemanticModelExcelImportService {
       ...overlay.problems,
       ...(result ? placeProblems([...result.errors, ...result.warnings], overlay) : []),
     ]);
+    const valid = !problems.some((p) => p.severity === 'error');
+    // Of a file that cannot be imported, or that says what the model holds, nothing is lost
+    const impact = valid && changes.length > 0
+      ? await this.interchange.impactOfImport(person, { semanticModelId, sources, before: model.document, after: overlay.document, renames: overlay.renames })
+      : NO_IMPACT;
     return {
       kind: 'semantic_model',
       mode,
-      valid: !problems.some((p) => p.severity === 'error'),
+      valid,
+      impact,
       file,
       outdated: since?.outdated ?? null,
       counts: countChanges(model.document, changes),

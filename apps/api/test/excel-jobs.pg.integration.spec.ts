@@ -223,6 +223,42 @@ describeIfDb('Excel jobs (PostgreSQL, #1260)', () => {
     expect((await a.jobs.get(model(), jobId, user())).progress).toMatchObject({ status: 'cancelled', errorCode: null });
   });
 
+  it('keeps a job of a document file apart from a workbook, also from another process (OSL.8)', async () => {
+    const [a, b] = [api(), api(db2)];
+    const wait = gate();
+    const reached = gate();
+    const started = await start(a, {
+      kind: 'check',
+      mode: 'merge',
+      format: 'document',
+      subject: ontology(),
+      file: upload(),
+      work: holdAt('check_document', wait, reached),
+    });
+    await reached.opened;
+
+    expect(await rowOf(started.jobId)).toMatchObject({ format: 'document', status: 'running' });
+    expect(await b.jobs.get(ontology(), started.jobId, user(), 'document')).toMatchObject({ jobId: started.jobId, progress: { kind: 'document_check' } });
+    for (const call of [
+      () => b.jobs.get(ontology(), started.jobId, user()),
+      () => b.jobs.latest(ontology(), 'check', userId),
+      () => b.jobs.cancel(ontology(), started.jobId, user()),
+    ]) {
+      expect(await refusal(call())).toMatchObject({ status: 404, code: 'EXCEL_JOB_NOT_FOUND' });
+    }
+    // One running job per person and subject, whatever the file
+    expect(await refusal(start(b, { kind: 'check', mode: 'merge', subject: ontology(), file: upload(), work: checkWork }))).toMatchObject({
+      status: 409,
+      code: 'EXCEL_JOB_RUNNING',
+      details: { jobId: started.jobId },
+    });
+
+    await b.jobs.cancel(ontology(), started.jobId, user(), 'document');
+    wait.open();
+    await done(a, started.jobId);
+    expect(await b.jobs.latest(ontology(), 'check', userId, 'document')).toMatchObject({ jobId: started.jobId, progress: { status: 'cancelled' } });
+  });
+
   it('cannot be stopped once it saves, nor afterwards', async () => {
     const a = api();
     const check = await run(a, { kind: 'check', subject: ontology(), file: upload(), mode: 'replace', work: checkWork });
@@ -354,6 +390,24 @@ describeIfDb('Excel jobs (PostgreSQL, #1260)', () => {
       expect(view.progress).toMatchObject({ status: 'failed', errorCode: 'interrupted' });
       expect(view.progress.steps[1]).toMatchObject({ state: 'failed', errorCode: 'interrupted' });
       // The first process wakes up: it writes nothing more
+      wait.open();
+      await sleep(200);
+      expect((await rowOf(jobId)).errorCode).toBe('interrupted');
+    });
+
+    it('ends the check of a model document as interrupted, seen from another process (OSL.14)', async () => {
+      const a = api();
+      const wait = gate();
+      const reached = gate();
+      const { jobId } = await start(a, { kind: 'check', mode: 'merge', format: 'document', file: upload(), work: holdAt('look_up_tables', wait, reached) });
+      await reached.opened;
+      await kill(jobId);
+
+      const b = api(db2);
+      await b.runner.sweep(EXCEL_MODEL_JOB);
+      const view = await b.jobs.get(model(), jobId, user(), 'document');
+      expect(view.progress).toMatchObject({ kind: 'document_check', status: 'failed', errorCode: 'interrupted' });
+      expect(view.progress.steps.map((s) => s.key)).toEqual(['read_file', 'check_document', 'look_up_tables', 'compare']);
       wait.open();
       await sleep(200);
       expect((await rowOf(jobId)).errorCode).toBe('interrupted');

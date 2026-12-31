@@ -3166,11 +3166,49 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | POST | `/semantic-models/:id/excel/export` | `semantic_models:read` | 202: write the model as an Excel workbook in the background; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
 | POST | `/semantic-models/excel/check`, `/semantic-models/excel/import` | `semantic_models:write`, `connections:read` | 202: check a filled workbook, then create a new model from it; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
 | GET | `/semantic-models/excel/jobs/latest`, `.../excel/jobs/:jobId`; POST `.../excel/jobs/:jobId/cancel` | `semantic_models:read` | The caller's own jobs of new models from a workbook |
+| POST | `/semantic-models/document/check`, `/semantic-models/document/import`, `/semantic-models/:id/document/check`, `.../:id/document/import` | `semantic_models:write` (a new model also `connections:read`) | 202: check and import a YAML or JSON document in the background; see [Documents in the background](#yaml-and-json-documents-in-the-background-1536) |
+| GET | `.../document/jobs/latest`, `.../document/jobs/:jobId`; POST `.../cancel` (also under `/:id`) | `semantic_models:read` | The caller's own document jobs |
 | POST | `/semantic-models/:id/excel/check`, `.../excel/import` | `semantic_models:write` | 202: check an edited workbook, then apply it, in the background; see [Excel workbook](#excel-workbook-of-a-semantic-model-1261) |
 | GET | `/semantic-models/:id/excel/jobs/latest`, `.../jobs/:jobId`, `.../jobs/:jobId/file`; POST `.../jobs/:jobId/cancel` | `semantic_models:read` | The caller's own Excel jobs and the workbook of an export |
 | POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 or 0.3.0.dev0 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
 | POST | `/semantic-models/import` | `semantic_models:write` and `connections:read` | A new model from an Ossie document, with `dryRun`; 200 dry run, 201 created; audited `semantic_model.created_from_file`; see below |
 | POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
+
+##### GET /semantic-models/:id/ontologies
+
+The ontologies that use a model (OSL.1), and which of their concepts read each table. `semantic_models:read` and level `use`; no access or an unknown id is 404. Read only: no warehouse statement, no model call, not audited, and never a description, expression or query text.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "id": "uuid",
+        "name": "Sales",
+        "status": "ready",
+        "graph": "current",
+        "canEdit": true,
+        "dataAgentEnabled": true,
+        "concepts": { "total": 4, "withData": 3 }
+      }
+    ],
+    "hidden": 1,
+    "tables": [
+      { "dataset": "orders", "concepts": [{ "ontologyId": "uuid", "name": "order", "displayName": "Order" }] },
+      { "dataset": "regions", "concepts": [] }
+    ]
+  }
+}
+```
+
+| Field | Content |
+|---|---|
+| `items` | The ontologies on the model that you can reach, by name, of any status. `graph` as in [`data-link`](#get-ontologiesiddata-link). `canEdit`: level `edit` on the ontology and `ontologies:write` |
+| `items[].concepts` | `total`: entity concepts that are not calculated. `withData`: those of them whose mapping status is `mapped` or `partial` |
+| `hidden` | How many other ontologies use the model: a count, never a name |
+| `tables` | Every dataset of the stored model, with the concepts of the ontologies in `items` whose stored mapping reads it (`[]` when none does) |
+
+Without `ontologies:read`, `items` and `tables` are empty and `hidden` counts every ontology on the model.
 
 ##### Deleting a semantic model (#826)
 
@@ -3322,7 +3360,7 @@ A person has at most 2 Excel jobs running, over all subjects: a third is 409 `EX
 
 All but the check and the import need `semantic_models:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. `progress` is the view every job has (`JobProgressView`), with `kind` `excel_export` and the steps `read_content`, `write_workbook`, `store_file`. An export changes nothing on the model; a model without review rows gets them first, as the elements route does. A completed export is audited `semantic_model.exported` with `{ semanticModelId, format: "xlsx", datasets, fields, relationships, metrics, domains }` (counts only).
 
-**Check and import.** A check changes nothing on the model (but for the first review rows) and stores a report as the job's `report`: `{ kind: "semantic_model", mode, valid, file, outdated, counts, changes, changesTotal, problems, problemsTotal, sources }`, described in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check); a check with problems completes with `valid: false`. The steps are `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare`. An import applies the file of one completed check, on the model version that check read, as one change-history version (`imported`) and only what the file changed; its steps are `read_file`, `check_document`, `look_up_tables`, `save` and its report adds `modelVersion` and `needsReview`. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `semantic_model.imported` with `format: "xlsx"` and counts.
+**Check and import.** A check changes nothing on the model (but for the first review rows) and stores a report as the job's `report`: `{ kind: "semantic_model", mode, valid, file, outdated, counts, changes, changesTotal, problems, problemsTotal, sources, impact }`, described in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check) (`impact`, the same field as [the import of a file](#post-semantic-modelsidimport), is what the workbook takes from the ontologies on the model; the report of the import repeats it); a check with problems completes with `valid: false`. The steps are `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare`. An import applies the file of one completed check, on the model version that check read, as one change-history version (`imported`) and only what the file changed; its steps are `read_file`, `check_document`, `look_up_tables`, `save` and its report adds `modelVersion` and `needsReview`. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `semantic_model.imported` with `format: "xlsx"` and counts.
 
 **A new model from a workbook** (#1263). A filled [blank template](#excel-workbook-of-a-semantic-model-1261) (or an exported workbook) creates a new model. The model's name is in the request, not in the file. All rows are new: Knecta IDs are ignored.
 
@@ -3334,6 +3372,21 @@ All but the check and the import need `semantic_models:read` (a personal access 
 | POST | `/semantic-models/excel/jobs/:jobId/cancel` | `semantic_models:read`. 202; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
 
 A check writes nothing. A source of the file that has no connection yet is no failure: the check completes with `valid: false` and `unmapped: [{ key, datasets, databases }]`. `key` is the name to put in `sourceMap` (the `Source key` of the rows, or the database their `Source` names); `""` stands for the datasets that name neither, which go to `defaultSource`. A source that covers several databases and is mapped to one is reported the same way, as `severalDatabases: [{ key, databases }]` and the problem `SOURCE_SEVERAL_DATABASES`. The report has the same fields as the check of an existing model (`mode` `merge`, `outdated` null, every change `added`), plus `choices` (`{ name, sourceMap?, defaultSource? }` as asked) and, once the sources are resolved, `modelSources`, `sourceMapping` and `databasesChanged` as in the dry run of an import from a file. The import repeats every check and creates the model, all or nothing, with one change-history version; its job view has `semanticModelId`, and its report adds `modelVersion` and `needsReview`. Steps: `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare` (check); `read_file`, `check_document`, `look_up_tables`, `save` (import). Job codes add `import_refused` (also a name taken or a connection gone meanwhile). Audited `semantic_model.created_from_file` with `format: "xlsx"`, ids and counts only.
+
+#### YAML and JSON documents in the background (#1536)
+
+What `POST /semantic-models/:id/import` and `POST /semantic-models/import` do, as two steps of background jobs, for files up to 10 MB (and 1,500,000 values). The routes above stay as they are.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| POST | `/semantic-models/:id/document/check` | `semantic_models:write`, level `edit`. multipart: `file` (`.yaml`, `.yml`, `.json`), `mode` (`merge` default, `replace`), `sourceMap?` (JSON text, as in the import). 202 `{ jobId, progress }`. 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 over 10 per user per minute |
+| POST | `/semantic-models/:id/document/import` | The same access. `{ "checkJobId", "acceptOutdated"? }`. 202. 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED`, `MODEL_VERSION_STALE`, `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 429 |
+| GET, GET, POST | `/semantic-models/:id/document/jobs/latest?kind=check\|import`, `.../jobs/:jobId`, `.../jobs/:jobId/cancel` | `semantic_models:read`. The caller's own jobs; 404 `EXCEL_JOB_NOT_FOUND`; cancel 202, 409 `EXCEL_JOB_NOT_RUNNING` |
+| POST | `/semantic-models/document/check` | `semantic_models:write` and `connections:read`. multipart: `name`, `file` or `checkJobId`, `sourceMap?`, `defaultSource?` (JSON text, as in the import of a new model). 202. As `excel/check` |
+| POST | `/semantic-models/document/import` | Both permissions. `{ "checkJobId", "name"?, "sourceMap"?, "defaultSource"? }`. 202. As `excel/import` of a new model; the job view has `semanticModelId` |
+| GET, GET, POST | `/semantic-models/document/jobs/latest?kind=`, `.../jobs/:jobId`, `.../jobs/:jobId/cancel` | `semantic_models:read`. The caller's own jobs of new models |
+
+The job view, the report, the steps and the codes are in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#yaml-and-json-documents-of-a-semantic-model-osl14-1536). Job codes: `document_unreadable`, `document_too_complex`, `document_process_stopped`, `document_too_slow`, `source_unavailable`, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. An import writes what the route writes: the same stored model, one change-history version, audited `semantic_model.imported` (or `created_from_file`) with `format` `yaml` or `json`.
 
 #### POST /semantic-models/import
 
@@ -3430,9 +3483,17 @@ Response (200):
   "sourceMapping": [{ "dataset": "products", "sourceKey": "shop-warehouse" }],
   "normalization": { "versionAdded": false, "knectaValuesMoved": { "elements": 0, "values": 0 } },
   "specVersion": "0.1.1", "lossy": [], "modelVersion": 4,
+  "impact": {
+    "concepts": [{ "ontologyId": "...", "ontologyName": "Sales", "name": "Note", "displayName": "Note", "reason": "table_removed", "table": "notes" }],
+    "verifiedQueries": 1,
+    "ontologiesToRebuild": [{ "id": "...", "name": "Sales" }],
+    "hidden": { "concepts": 0, "verifiedQueries": 0, "ontologies": 0 }
+  },
   "elements": { "created": 3, "removed": 3, "renamed": 0, "reinstated": 0, "reset": 4 }
 }
 ```
+
+`impact` (#1512), the same on a dry run and once applied, is what the import takes from the ontologies on the model; no ontology is changed ([rules](specs/SEMANTIC-MODELS.md#impact-on-the-ontologies-osl9)). `concepts` (at most 200) lose their data: `reason` is `table_removed`, `table_renamed`, `field_removed` or `field_renamed`, `table` the dataset's current name, and `renamedTo` the new name of the dataset or field. The rename reasons come only from a [workbook](#excel-workbook-of-a-semantic-model-1261), whose check report has this field too; here a new name is a removal. `verifiedQueries` counts active verified queries that use what goes; `ontologiesToRebuild` are the ontologies whose graph would no longer match. `hidden` counts what is in ontologies you cannot reach. All is empty when the import changes nothing or cannot be applied.
 
 `modelVersion` is the current version on a dry run and the new one once applied; `elements` is present only when applied and the document changed; `sourceMapping` only on a dry run without problems, of a model with a source. A rename reads as a removed key and an added key in `diff` (the element row keeps its id when the source or expression is the same).
 
@@ -4302,6 +4363,39 @@ Datasets, metrics and fields whose name or label contains `q`, ignoring case. Da
 
 `dataset` is the dataset itself, or the dataset of a field; it is `null` for a metric, which has `datasets`. `truncated: true` means there are more matches than `limit`.
 
+#### GET /ontologies/:id/data-link
+
+Where the data of an ontology lives (OSL.1): its semantic model, the connections, the tables and whether the graph is the one of the stored model. `ontologies:read` and level `use`. Read only: no warehouse statement, no model call, not audited, and never a description, expression or query text.
+
+```json
+{
+  "data": {
+    "semanticModel": { "id": "uuid", "name": "Sales", "version": 7, "canEdit": true },
+    "graph": "out_of_date",
+    "sources": [
+      { "key": "sales_db", "connectionName": "Sales warehouse", "dbType": "postgresql", "databaseName": "sales" }
+    ],
+    "tables": [
+      { "name": "orders", "kind": "table", "sourceKey": "sales_db", "fieldCount": 8, "inGraph": true },
+      { "name": "monthly_orders", "kind": "query", "sourceKey": "sales_db", "fieldCount": 3, "inGraph": false }
+    ],
+    "notInGraph": 1,
+    "truncated": false
+  }
+}
+```
+
+| Field | Content |
+|---|---|
+| `semanticModel` | `null` for an ontology with business concepts only; `{ "hidden": true }` for a model you may not use. `canEdit`: level `edit` on the model and `semantic_models:write` |
+| `graph` | `current`, `out_of_date` or `unknown` (no model, or no hash recorded). Told by the hash of the model the graph was built from, never by a version: a changed description leaves it `current` |
+| `sources` | The connections of the model. `connectionName` can be `null` |
+| `tables` | The datasets of the stored model, in its order. `kind` is `table` or `query`; `sourceKey` is a key of `sources`, `null` when it cannot be told; `inGraph` says whether the graph has a dataset of that name |
+| `notInGraph` | How many datasets of the stored model the graph does not have |
+| `truncated` | `true` when there are more than 5,000 tables; the first 5,000 are listed |
+
+With a hidden model, `sources` is empty, `tables` holds the datasets of the graph only (by name, `sourceKey: null`, `inGraph: true`) and `notInGraph` is 0; `graph` is still told. Without a model: `graph: "unknown"`, empty lists. The route answers for an ontology of any status, with what the graph holds now. When the graph database does not answer it fails as the graph routes do, never with an empty list. No access or an unknown id is 404.
+
 #### POST /ontologies
 Create an ontology, from a semantic model or [without one](#an-ontology-without-a-semantic-model). With a semantic model, the API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
 
@@ -4853,7 +4947,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
 | GET | `/ontologies/business/template?format=yaml\|json` | `ontologies:read` | A starter file for a new ontology, attachment `knecta-ontology-starter.yaml` or `.json` (default `yaml`, another value 400): the examples of the Excel template as an Ossie document, with the domain `Sales`. The YAML starts with a comment on how to use it; JSON has that text as the ontology's `description`, which an import stores. A `merge` import keeps the ontology's name; a `replace` gives the business record the file's `name`, `Example`. No job, not audited |
 | POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" \| "fill_domains" \| "map_unmapped" \| "refresh_descriptions", dryRun?, includeUnrecorded? }` (body optional; 409 `ONTOLOGY_NO_SEMANTIC_MODEL` in every mode without a semantic model) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept, and adds no second concept for a dataset whose seeded concept exists without a mapping (paired by the name a first seed gives the dataset, so a renamed unmapped concept does not count and its dataset is still seeded). `datasets[].skipped` is `already_mapped` or `unmapped_concept`; an `unmapped_concept` entry is `{ dataset, concept, mapped: false, skipped }` (also for a dataset without fields whose concept exists), and `map_unmapped` is what gives such a concept its mapping (it reports the one without fields as `no_matching_dataset`). A new concept links to an unmapped stored concept by its stored name. When nothing is added nothing is written and `datasets[]` is still returned. The key of a concept is the dataset's `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name; with none the concept is mapped by row identity (every field, no `identify_by`). `keySource` is `primary_key`, `unique_key`, `relationship`, `row` or `none` (no fields, so no mapping). 400 when the semantic model has no data. `fill_domains` seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset's domain; 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`; a concept that has a domain is never changed; no `If-Match`. `map_unmapped` seeds nothing: each entity concept with no mapping takes the seed's mapping for the concept of the same name; a concept that has a mapping is never changed, and `identify_by` is set only where there is none; 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason: "no_matching_dataset" \| "relationships_changed" }], layerVersion }`; no write when there is nothing to map; no `If-Match`; audited `ontology.business_seeded` (mode and counts). `refresh_descriptions` seeds nothing and calls no model: each concept of a dataset or field of the current model that is a seeded draft and still has the description the seed wrote takes that element's current description; nothing else of a concept changes, and a concept whose element is gone is left alone and not counted; 201 `{ mode: "refresh_descriptions", dryRun, refreshed, skipped: { not_seeded, reviewed, edited, no_seed_record, unchanged }, layerVersion }` (counts). `not_seeded`: not made by the seed; `reviewed`: no longer a draft; `edited`: the description no longer has the recorded hash, or changed between the read and the write; `no_seed_record`: seeded before the hash was recorded; `unchanged`: has the model's text already. `includeUnrecorded` also refreshes a `no_seed_record` concept at concept version 1 (never written since the seed); one that a domain fill, a mapping repair or a rename has touched stays `no_seed_record`, so an earlier edit is never overwritten, and can only be corrected by hand in the concept editor. `dryRun` writes nothing and answers the same counts. `dryRun` or `includeUnrecorded` with another mode is 400; 409 `ONTOLOGY_DELETING` on a write; no `If-Match`; a write is audited `ontology.business_seeded` (mode and counts, never a description). See [Domains](#business-layer-domains-smq20). See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
-| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, domains: { added, changed, removed }, problems, valid, layerVersion }` (`domains` holds domain names; `changed` is a new description or spelling); a `merge` merges `knecta:domains` by name and keeps every domain, a `replace` takes the file's; `If-Match` (layer version) optional. Mappings on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) are 409 `ONTOLOGY_NO_SEMANTIC_MODEL`, dry run included |
+| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping?, dataLinks?: "use_fitting" \| "leave_out", fileName?, acceptOutdated? }` (documents as JSON objects or YAML/JSON text, up to 20 MB; the ontology document needs `version: "0.3.0.dev0"`, else a `shape` problem, dry run included) → 200 `{ dryRun, added, changed, removed, domains: { added, changed, removed }, problems, valid, layerVersion, dataLinks, outdated: { exportedVersion, currentVersion } \| null, losingData }` (`domains` holds domain names; `changed` is a new description or spelling); a `merge` merges `knecta:domains` by name and keeps every domain, a `replace` takes the file's; `If-Match` (layer version) optional. 409 `FILE_OUTDATED` for a file of an older version without `acceptOutdated` (a dry run answers `outdated`). Data links that do not fit the semantic model, or all of them without one, are left out and listed in `dataLinks`; a concept with data keeps it (`EXCEL-WORKBOOKS.md`, "Data links") |
 | GET | `/ontologies/:id/business/search?q=&types=&limit=&conceptKind=` | `ontologies:read` | Search by meaning over concepts, relationship sentences, KPIs and rules → 200 `{ results, tookMs, mode }`. `q` 2-200 characters, `types` a comma-separated subset of `concept,relationship,kpi,rule` (default all), `limit` 1-50 (default 20), `conceptKind` `entity` or `value` (default both); 60 searches per user per minute (429). See **Search** below |
 
 **Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
@@ -4942,7 +5036,7 @@ The business concepts as a formatted `.xlsx` with the sheets Domains, Concepts, 
 | GET | `/ontologies/excel/template` | 200 attachment `knecta-ontology-template.xlsx`: the same sheets with a small example, no ids and no version. No job |
 | POST | `/ontologies/:id/business/excel/export` | 202 `{ jobId, progress }`. No body. 404 unknown ontology; 409 `BUSINESS_MODEL_EMPTY` (no concept), `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING` (`details.jobId`); 429 `RATE_LIMITED` over 10 exports per user per minute |
 | POST | `/ontologies/:id/business/excel/check` | `ontologies:write`. multipart: `file` (`.xlsx`, at most 10 MB), `mode` (`merge` default, `replace`). 202 `{ jobId, progress }`. 400 no file, not `.xlsx` or another `mode`; 404; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 `RATE_LIMITED` over 10 per user per minute |
-| POST | `/ontologies/:id/business/excel/import` | `ontologies:write`. `{ "checkJobId": "<uuid>", "acceptOutdated": false }`. 202 `{ jobId, progress }`. 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED` (`details.fileVersion`, `currentVersion`), `LAYER_VERSION_STALE` (`details.layerVersion`), `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 429 over 10 per user per minute |
+| POST | `/ontologies/:id/business/excel/import` | `ontologies:write`. `{ "checkJobId": "<uuid>", "acceptOutdated": false, "dataLinks": "use_fitting" }` (`dataLinks` optional). 202 `{ jobId, progress }`. 404 `EXCEL_JOB_NOT_FOUND`; 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `WORKBOOK_OUTDATED` (`details.fileVersion`, `currentVersion`), `LAYER_VERSION_STALE` (`details.layerVersion`), `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 429 over 10 per user per minute |
 | GET | `/ontologies/:id/business/excel/jobs/latest?kind=export\|check\|import` | The caller's latest job on the ontology, as by its id; 404 `EXCEL_JOB_NOT_FOUND` |
 | GET | `/ontologies/:id/business/excel/jobs/:jobId` | 200 `{ jobId, kind, progress, report, file }`, as for [a semantic model](#excel-workbook-of-a-semantic-model-1261); 404 `EXCEL_JOB_NOT_FOUND` |
 | POST | `/ontologies/:id/business/excel/jobs/:jobId/cancel` | 202 `{ jobId, progress }`; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
@@ -4953,6 +5047,46 @@ A person has at most 2 Excel jobs running, over all subjects: a third is 409 `EX
 All but the check and the import need `ontologies:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. The `kind` of an export job is `excel_export` and its steps `read_content`, `write_workbook`, `store_file`. An export reads the layer as it stood at one moment and changes nothing. A completed export is audited `ontology.business_exported` with `{ ontologyId, format: "xlsx", domains, concepts, attributes, relationships }` (counts of rows; never content).
 
 **Check and import.** A check changes nothing and stores a report as the job's `report`, in the shape of a semantic model's without `sources`: `{ kind: "ontology", mode, valid, file, outdated, counts: { domain, concept, attribute, relationship }, changes, changesTotal, problems, problemsTotal }`; each change also has `concept`, the display name of its concept (empty for a domain), an added concept `domain` (its domain's name or null) and an added domain `description` ([`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check)). The steps are `read_file`, `check_rows`, `check_document`, `compare`. An import applies the file of one completed check, on the layer version that check read, as one change-history version (`imported`); its steps are `read_file`, `check_document`, `save`, `update_graph` (the last two are skipped when the file changes nothing) and its report adds `modelVersion` and `needsReview` (0). Rules, calculated concepts and existing data connections stay. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `ontology.business_imported` with `{ ontologyId, mode, format: "xlsx", added, changed, removed, warnings }` (counts only).
+
+#### YAML and JSON ontology files as jobs (OSL.8)
+
+For large files, the import above in the background, with a check first. The job and report are those of the workbook routes (`progress.kind` is `document_check` or `document_import`; the report's problems have null `sheet`, `row` and `column`).
+
+| Method | Path | Answer |
+|--------|------|--------|
+| POST | `/ontologies/:id/business/document/check` | `ontologies:write`. multipart: `file` (`.yaml`, `.yml`, `.json`), `mappingFile?`, `mode` (`merge` default, `replace`); 10 MB in all. 202 `{ jobId, progress }`. 400; 404; 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 over 10 per user per minute |
+| POST | `/ontologies/:id/business/document/import` | `ontologies:write`. `{ checkJobId, dataLinks?, acceptOutdated? }`. 202. The refusals of the workbook import |
+| GET | `/ontologies/:id/business/document/jobs/latest?kind=check\|import` and `.../jobs/:jobId` | `ontologies:read`. The caller's own job; 404 `EXCEL_JOB_NOT_FOUND` |
+| POST | `/ontologies/:id/business/document/jobs/:jobId/cancel` | `ontologies:read`. 202; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
+
+Job error codes: `document_unreadable`, `document_too_complex`, `document_process_stopped`, `document_too_slow`, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`.
+
+#### Ontology package (OSL.10)
+
+One `.knecta.zip` with the ontology, its data links and its semantic model; the format is in [`ONTOLOGY.md`](specs/ONTOLOGY.md#package-osl10-1513). All routes need `ontologies:read` and `semantic_models:read` and level `use` on the ontology (a personal access token is accepted).
+
+| Method | Path | Answer |
+|--------|------|--------|
+| POST | `/ontologies/:id/package/export` | 202 `{ jobId, progress }`. No body. 403 `PACKAGE_MODEL_NO_ACCESS` (you cannot use its semantic model); 404; 409 `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING` (`details.jobId`); 429 `RATE_LIMITED` over 10 per user per minute |
+| GET | `/ontologies/:id/package/jobs/latest` and `.../jobs/:jobId` | `{ jobId, kind: "export", progress, report: null, file }`; `file` `{ name, size, version, availableUntil }` once completed, else null. 404 `EXCEL_JOB_NOT_FOUND` |
+| GET | `/ontologies/:id/package/jobs/:jobId/file` | Attachment `<name>.knecta.zip`, `application/zip`. 403 `PACKAGE_MODEL_NO_ACCESS`; 404; 409 `EXCEL_FILE_NOT_READY` |
+| POST | `/ontologies/:id/package/jobs/:jobId/cancel` | 202, at any step. 404; 409 `EXCEL_JOB_NOT_RUNNING` |
+
+`progress.kind` is `package_export`; steps `read_content`, `read_model` (skipped `not_needed` without a model), `write_package`, `store_file`. Job codes: `package_too_large`, `package_model_no_access` (access lost while it ran), `subject_deleting`, `interrupted`, `internal`. In [`GET /jobs/mine`](#work-in-progress) the type is `package_export` and `href` is `/ontologies/:id?package=:jobId`. A job and its file are deleted 24 hours after it ended.
+
+**Import (OSL.11).** A package becomes a new semantic model and a new ontology. All routes need `ontologies:write`, `semantic_models:write` and `connections:read`; only the person who uploaded a package sees it (404 `PACKAGE_NOT_FOUND`). Each `POST` answers 202 with the package view; poll `GET` while `status` is `running`.
+
+| Method | Path | Answer and errors |
+|---|---|---|
+| POST | `/ontologies/packages` | multipart `file` (`.zip`, 20 MB). Starts the read job. 400 `PACKAGE_UNREADABLE`; 409 `PACKAGE_LIMIT` (5 stored, `details.max`); 413; 429 `RATE_LIMITED` over 10 per user per minute |
+| GET | `/ontologies/packages/:packageId` | The view |
+| POST | `.../:packageId/check` | `{ ontologyName, modelName?, sourceMap? }` (`modelName` required with a semantic model; `sourceMap` as for a new model from a file, keyed by `sourceNames[].name`). 404 for a connection without `use`; 409 `PACKAGE_JOB_RUNNING`, `PACKAGE_NOT_READ`, `PACKAGE_FILE_GONE`, `PACKAGE_IMPORT_STARTED`, `SEMANTIC_MODEL_NAME_TAKEN`, `ONTOLOGY_NAME_TAKEN` |
+| POST | `.../:packageId/import` | After a passed check. 409 `PACKAGE_NOT_CHECKED`, `PACKAGE_JOB_RUNNING`, `PACKAGE_FILE_GONE`; 429 `TOKEN_BUDGET_EXCEEDED` |
+| POST | `.../:packageId/continue` | A stopped import goes on. 409 `PACKAGE_NOT_STOPPED`, `PACKAGE_JOB_RUNNING`, `PACKAGE_FILE_GONE`; 429 `TOKEN_BUDGET_EXCEEDED` |
+| POST | `.../:packageId/cancel` | Read and check stop at once; an import stops after the running step. 409 `PACKAGE_NOT_RUNNING` |
+| DELETE | `.../:packageId` | 204; forgets the file, keeps what was made. 409 `PACKAGE_JOB_RUNNING` |
+
+The view: `{ packageId, fileName, hasFile, phase: read|check|import, status: running|completed|failed|cancelled|stopped, errorCode, progress, manifest, sourceNames, problems, links, choices, check, linksLeftOut, semanticModelId, ontologyId, canContinue, createdAt, updatedAt }`. In [`GET /jobs/mine`](#work-in-progress) the type is `ontology_package` and `href` is `/ontologies/import/:packageId`. The codes of a job are in [`ONTOLOGY.md`](specs/ONTOLOGY.md#package-import-osl11-1514).
 
 #### A concept as a form (BF.3)
 

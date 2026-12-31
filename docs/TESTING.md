@@ -624,11 +624,12 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Long-running Work on PostgreSQL `*` | `apps/api/**` and the same root files | Every long-running process over real API processes, on PostgreSQL 16 and Neo4j 5 service containers (see "Long-running Work") |
 | Dataset Query Integration `*` | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting, the S3 and Azure credential specs and the semantic context component checks |
 | Ontology Doctor End to End (1/3 to 3/3) `*` | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 3 shards |
-| Semantic Model and Ontology Integration (1/3 to 3/3) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 3 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, change history, interrupted work, synonym jobs, element review, regeneration and run traces; part 2 runs deletions, context files and Excel import; part 3 runs access control, answer usage, Answers, work in progress, and Excel jobs and export |
+| Semantic Model and Ontology Integration (1/3 to 3/3) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 3 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, change history, interrupted work, synonym jobs, element review, regeneration and run traces; part 2 runs deletions, the data link of ontologies and semantic models, the ontology package import, context files and Excel import; part 3 runs access control, answer usage, Answers, work in progress, and Excel jobs and export |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test, and part 2 the change history test and the semantic context journey (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
 | Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, and then the access control flow, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey" and "In the browser: access control flow") |
+| Connection to Answer in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | From a connection to an answer, and the workbook, package and YAML round trips, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: from a connection to an answer") |
 | Ontology Start in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | New ontologies from a file and domains, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: ontology start and domains") |
 | Excel Workbooks in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The Excel workbook journey through nginx, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: Excel workbooks") |
 | Query Connection in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dataset from a query on a connection the model does not read, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: a dataset from a query on another connection") |
@@ -1080,17 +1081,27 @@ When you filter specs with `--testPathIgnorePatterns`, do not use `e2e` in a wor
 
 `apps/api/test/semantic-model-excel.pg.integration.spec.ts` exports semantic models as workbooks through the real API (#1261). It runs when `EXCEL_EXPORT_IT_DATABASE` names a database it may create, migrate and drop, on the server of the `AUTH_E2E_PG_*` variables; CI runs it beside the Excel job specs. It prints the time for 5,000 fields; `EXCEL_EXPORT_IT_EVIDENCE=<file>` keeps the Adventure Works workbook.
 
+`apps/api/test/ontology-package.pg.integration.spec.ts` exports ontology packages (#1513) with the same switch, on the database `<EXCEL_EXPORT_IT_DATABASE>_package`: the entries against the manifest, a marked secret searched in every entry, and access.
+
+`apps/api/test/ontology-package-import.pg.integration.spec.ts` imports such a package (#1514) with PostgreSQL and Neo4j: the round trip, stop and continue in each step, two API processes, hostile files and access. It runs when `PACKAGE_IMPORT_IT_DATABASE` names a database it may create, migrate and drop (and `<name>_data`); CI runs it in part 2 of the same job.
+
 `apps/api/test/ontology-excel.pg.integration.spec.ts` does the same for ontologies (#1264), with the graph stubbed (no Neo4j). It uses the database `<EXCEL_EXPORT_IT_DATABASE>_ontology`, prints the time for 3,000 concepts with 10,000 attributes and how `GET /api/health/live` answered meanwhile; `EXCEL_EXPORT_IT_ONTOLOGY_EVIDENCE=<file>` keeps the Adventure Works workbook.
 
 ```bash
 cd apps/api
-EXCEL_EXPORT_IT_DATABASE=excel_export npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg'
+EXCEL_EXPORT_IT_DATABASE=excel_export npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg' 'ontology-package\.pg'
 ```
 
 `apps/api/test/semantic-model-excel-import.pg.integration.spec.ts` edits exported workbooks and checks and imports them (#1262). It runs when `EXCEL_IMPORT_IT_DATABASE` names such a database; `EXCEL_IMPORT_IT_EVIDENCE=<file>` keeps the report of the Adventure Works check.
 
 ```bash
 EXCEL_IMPORT_IT_DATABASE=excel_import npx jest --config ./test/jest.config.js 'semantic-model-excel-import\.pg'
+```
+
+`apps/api/test/semantic-model-document-jobs.pg.integration.spec.ts` checks and imports YAML and JSON semantic model documents as jobs (OSL.14), beside the routes that do it inside a request, with a 10 MB document while health calls are timed. It takes the same variable and makes `<name>_doc` and `<name>_doc_wh`; CI runs it with the Excel import specs.
+
+```bash
+EXCEL_IMPORT_IT_DATABASE=excel_import npx jest --config ./test/jest.config.js -w 1 'semantic-model-document-jobs\.pg'
 ```
 
 #### Browser test (headful)
@@ -1654,6 +1665,18 @@ xvfb-run -a node scripts/e2e/long-running.mjs --suite ontology-start
 It needs `nginx` on the path (`E2E_NGINX_BIN` overrides; `E2E_NO_NGINX=1` runs without it, which CI never does). It reaches no outside host and calls no model.
 
 **CI:** the `ontology-start-e2e` job, under the same condition as `excel-workbooks-e2e`.
+
+### In the browser: from a connection to an answer (#1515)
+
+`tests/e2e/specs/connection-to-answer.spec.ts` covers the whole path of epic #1503: a new ontology from a workbook with data links (left out and listed), the choice of a semantic model, matching concepts to tables, a table added for a concept that has none, the flow on the ontology and semantic model pages, a question, the workbook round trip, a package prepared and followed through "Work in progress", imported under new names with a reload while it runs, stopped and continued, YAML files checked while the window is closed and opened again, a file that would take data away, the first steps on a phone and a person with `use` only. It runs on the same kind of throwaway stack, ports and `E2E_*` variables as "Long-running Work", served through nginx. Work is held in the middle by locking a table of Knecta or holding statements on the warehouse, never by waiting.
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite connection-to-answer
+```
+
+The data is the small invented purchasing schema of `scripts/e2e/connection-to-answer-setup.mjs`, and the stand-in model gives the question the reply of `connection-to-answer-questions.mjs`. No provider is called.
+
+**CI:** the `connection-to-answer-e2e` job, under the same condition as `ontology-start-e2e`.
 
 ### In the browser: a dataset from a query on another connection (#1324)
 

@@ -59,7 +59,19 @@ export interface OntologyWorkbookLayer {
 export interface OntologyWorkbookInput {
   layer: Pick<BusinessLayer, 'ontology' | 'model' | 'document' | 'concepts'>;
   exportedAt: Date;
+  /** The semantic model the data is read from; `hidden` when the person may not use it. */
+  model?: WorkbookModel | 'hidden' | null;
 }
+
+export interface WorkbookModel {
+  id: string;
+  name: string;
+  version: number;
+  /** Names of its connections. */
+  connections: string[];
+}
+
+export const HIDDEN_MODEL = 'A semantic model you have no access to';
 
 export const VALUE_KIND_LABELS: Record<ValueKind, string> = {
   text: 'Text',
@@ -252,7 +264,8 @@ function domainRows(layer: OntologyWorkbookLayer): SheetRow[] {
 
 const list = (values: string[]): CellText => (values.length > 0 ? joinList(values) : null);
 
-export function ontologyRows(layer: OntologyWorkbookLayer): OntologyRows {
+/** `hideData`: the data columns stay empty, for a person who may not use the semantic model. */
+export function ontologyRows(layer: OntologyWorkbookLayer, { hideData = false } = {}): OntologyRows {
   const { byName, forms } = formsOf(layer.concepts);
   const labels = conceptLabels(byName.values());
   const semanticModel = layer.ontology.semanticModel ?? null;
@@ -289,7 +302,7 @@ export function ontologyRows(layer: OntologyWorkbookLayer): OntologyRows {
           valueKind: VALUE_KIND_LABELS[attribute.valueKind],
           identifier: attribute.identifier ? 'Yes' : 'No',
           description: attribute.description,
-          dataField: mapping ? dataField(attribute.name, mapping, links) : null,
+          dataField: mapping && !hideData ? dataField(attribute.name, mapping, links) : null,
         },
       });
     }
@@ -303,7 +316,7 @@ export function ontologyRows(layer: OntologyWorkbookLayer): OntologyRows {
           verb: relationship.verb,
           related: labels.get(relationship.concept) ?? relationship.conceptDisplayName,
           description: relationship.description,
-          dataRelationship: used ? dataRelationship(used, own, datasetsOfObjects(mappingOf.get(relationship.concept)), declared) : null,
+          dataRelationship: used && !hideData ? dataRelationship(used, own, datasetsOfObjects(mappingOf.get(relationship.concept)), declared) : null,
         },
       });
     }
@@ -374,7 +387,7 @@ export function ontologySheetSpecs(): Record<OntologySheetKey, SheetSpec> {
       required('valueKind', 'Kind of value', 16, 'What sort of value it is.', listOf('ValueKinds')),
       optional('identifier', 'Identifier', 11, 'Yes when it tells one from another.', listOf('YesNo')),
       optional('description', 'Description', 60, 'What the value means.'),
-      optional('dataField', 'Data field', 32, 'dataset.field, to connect a new concept. May stay empty.', { code: true }),
+      optional('dataField', 'Data field', 32, 'dataset.field, to connect a new concept; change the others in Knecta.', { code: true }),
     ],
     check: [
       missing('tblAttributes', 'Concept'),
@@ -398,7 +411,7 @@ export function ontologySheetSpecs(): Record<OntologySheetKey, SheetSpec> {
       required('verb', 'Verb', 26, 'The words between the two, for example "belongs to".'),
       required('related', 'Related concept', 28, 'A name from the Concepts sheet.', listOf('ConceptNames')),
       optional('description', 'Description', 60, 'What the relationship means.'),
-      optional('dataRelationship', 'Data relationship', 36, 'A join of the semantic model, for a new concept. May stay empty.', {
+      optional('dataRelationship', 'Data relationship', 36, 'A join of the semantic model, for a new concept; change others in Knecta.', {
         code: true,
       }),
     ],
@@ -485,9 +498,11 @@ function keptButNotShown(document: OntologyDocument, concepts: OntologyWorkbookL
   );
   if (otherParent) words.push('kinds that are not concepts');
   if (moreOfDomains) words.push('other facts about domains');
-  return words.length > 0
-    ? `Kept as it is, with no column here: ${words.join(', ')}.`
-    : 'Anything Knecta stores that has no column here stays as it is.';
+  const rules = (document.requires ?? []).length + concepts.reduce((n, c) => n + (c.document.requires ?? []).length, 0);
+  const named = words.map((word) => (word === NOT_SHOWN_WORDS.rules && rules > 0 ? `${rules} ${rules === 1 ? 'rule' : 'rules'}` : word));
+  return named.length > 0
+    ? `${named.join(', ')}. ${named.length === 1 && rules === 1 ? 'It stays' : 'They stay'} in Knecta when you import this file.`
+    : 'Anything Knecta stores that has no column here stays in Knecta when you import this file.';
 }
 
 /** What an ontology workbook and the template share: the sheets and their lists. */
@@ -509,13 +524,41 @@ function sheetsAndLists(rows: OntologyRows): Pick<WorkbookInput, 'sheets' | 'lis
   };
 }
 
-export function ontologyWorkbook({ layer, exportedAt }: OntologyWorkbookInput): WorkbookInput {
+const COLUMNS_MEAN =
+  'Required: write a value in every row. Optional: may stay empty. Information: Knecta fills it in and does not read it. ' +
+  'Data link: for a new concept only; change the others in Knecta.';
+
+const IMPORT_SAFELY =
+  'Open the ontology and choose Import. Knecta shows every change before it saves. If the ontology reads another semantic model, ' +
+  'Knecta tells you and asks what to do with the data links. You can go back in History. Do not rename the sheets or column headers.';
+
+/** How much of the ontology is connected to data, in words. */
+function withData(layer: OntologyWorkbookInput['layer'], rows: OntologyRows): string {
+  const entities = layer.concepts.filter((c) => c.document.type === 'EntityType');
+  const count = (all: SheetRow[], key: string) => `${all.filter((r) => r.cells[key]).length} of ${all.length}`;
+  return (
+    `${entities.filter((c) => c.mapping).length} of ${entities.length} concepts. ` +
+    `${count(rows.attributes, 'dataField')} attributes. ${count(rows.relationships, 'dataRelationship')} relationships.`
+  );
+}
+
+export function ontologyWorkbook({ layer, exportedAt, model = null }: OntologyWorkbookInput): WorkbookInput {
   const at = exportedAt.toISOString();
   const version = String(layer.model?.version ?? 0);
   const { name } = layer.ontology;
+  const hidden = model === 'hidden';
+  const named = model !== null && model !== 'hidden' ? model : null;
+  const all = ontologyRows(layer);
+  const rows = hidden ? ontologyRows(layer, { hideData: true }) : all;
   return {
     format: ONTOLOGY_FORMAT,
-    meta: { ontology_id: layer.ontology.id, layer_version: version, exported_at: at, other_sheets_note: META_NOTE },
+    meta: {
+      ontology_id: layer.ontology.id,
+      layer_version: version,
+      exported_at: at,
+      ...(named ? { semantic_model_id: named.id, semantic_model_name: named.name, semantic_model_version: String(named.version) } : {}),
+      other_sheets_note: META_NOTE,
+    },
     start: {
       title: name,
       subtitle: SUBTITLE,
@@ -525,11 +568,16 @@ export function ontologyWorkbook({ layer, exportedAt }: OntologyWorkbookInput): 
         ['Description', layer.document.description ?? layer.ontology.description ?? ''],
         ['Exported (UTC)', at.slice(0, 16).replace('T', ' ')],
         ['Version', version],
+        ['Data from', named ? `${named.name}, version ${named.version}` : hidden ? HIDDEN_MODEL : 'No semantic model yet'],
+        ...(named ? [['Connections', named.connections.join(', ') || 'None'] as [string, string]] : []),
+        ['With data', withData(layer, all)],
         NO_DATA_NEEDED,
-        ['Kept but not shown', keptButNotShown(layer.document, layer.concepts)],
+        ['Not in this file', keptButNotShown(layer.document, layer.concepts)],
+        ['What the columns mean', COLUMNS_MEAN],
+        ['Import it safely', IMPORT_SAFELY],
       ],
     },
-    ...sheetsAndLists(ontologyRows(layer)),
+    ...sheetsAndLists(rows),
   };
 }
 

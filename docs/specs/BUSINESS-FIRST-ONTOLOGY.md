@@ -89,15 +89,17 @@ The sample story is Supplier management at a company that buys goods and service
 
 ### Connect data when it arrives
 
-<img src="../ux/screenshots/web-ontology-connect-data-desktop-dark.png" alt="The Connect data dialog listing two semantic models, what happens to the person's work, and that the choice is for good" width="900">
+<img src="../ux/screenshots/web-ontology-connect-data-desktop-dark.png" alt="The Choose a semantic model dialog listing two semantic models, what happens next, and that the choice is for good" width="900">
 
-*Choose the semantic model that describes the data. The dialog states that concepts stay as they are, nothing is matched without confirmation, and the model stays connected.*
+*Choose the semantic model that describes the data. The dialog states that concepts stay as they are, nothing is matched without confirmation, more tables can be added to the model later, and there is no switching to another one.*
 
-"Find matches" connects the model to the ontology and builds the graph from it in the background. Matching comes after. The connection is kept even when no match is confirmed (see [Limits and rollback](#limits-and-rollback)).
+"Use <model>" connects the model to the ontology and builds the graph from it in the background. Matching comes after. The connection is kept even when no match is confirmed (see [Limits and rollback](#limits-and-rollback)).
 
 ### Stay in control of every match
 
 <img src="../ux/screenshots/web-ontology-connect-concepts-desktop-dark.png" alt="The Connect concepts to data page matching Supplier to vendor_master, with field suggestions marked Strong match, Check this one or No match" width="900">
+
+When no table fits, the person chooses one themselves, adds the missing table to the semantic model (and comes back to the concept), or leaves the concept without data. A changed semantic model is taken in by rebuilding the ontology from the same page; the choices made so far are kept.
 
 *Each suggestion says why. "Risk level" has no field and stays "No data yet". A relationship uses a join the semantic model already declares.*
 
@@ -149,7 +151,7 @@ The business layer already held concepts with no data and showed them as "No dat
 | Database | `ontologies.semantic_model_id` is `NOT NULL`, delete is restricted | A nullable column | [`schema.prisma`](../../apps/api/prisma/schema.prisma) |
 | Web dialog | With no ready model it says to create a semantic model first | A second way to start | [`CreateOntologyDialog.tsx`](../../apps/web/src/components/ontologies/CreateOntologyDialog.tsx) |
 | Concepts without data | Concepts, attributes and relationships can exist with no mapping. Status is derived in code: No data yet, Partly mapped, Sources disagree, Mapped | Used as it is | [`mapping-status.ts`](../../apps/api/src/ontologies/business/mapping-status.ts) |
-| Creating a concept | `POST .../business/concepts` creates one concept per call. The whole layer is validated, so a role must name a declared or built-in concept | A form. The web has no button that creates a concept, only import and YAML editing | [`business-ontology.controller.ts`](../../apps/api/src/ontologies/business/business-ontology.controller.ts), [`ImportBusinessDialog.tsx`](../../apps/web/src/components/ontologies/business/ImportBusinessDialog.tsx), [`ConceptYamlTab.tsx`](../../apps/web/src/components/ontologies/business/ConceptYamlTab.tsx) |
+| Creating a concept | `POST .../business/concepts` creates one concept per call. The whole layer is validated, so a role must name a declared or built-in concept | A form. The web has no button that creates a concept, only import and YAML editing | [`business-ontology.controller.ts`](../../apps/api/src/ontologies/business/business-ontology.controller.ts), [`ExcelImportDialog.tsx`](../../apps/web/src/components/excel/ExcelImportDialog.tsx), [`ConceptYamlTab.tsx`](../../apps/web/src/components/ontologies/business/ConceptYamlTab.tsx) |
 | Data Agent with no model | Fails with "Semantic model not found". With 0 datasets it answers "No datasets found in the ontology..." before any routing | A separate module that answers from the business model | [`agent.service.ts`](../../apps/api/src/data-agent/agent/agent.service.ts) |
 | Missing concept | A required measure or entity that names a concept with no data is refused: "The business model defines Supplier, but no data is mapped to it yet." The definition is shown and no query runs | Used as it is | [`concept-coverage.ts`](../../apps/api/src/data-agent/agent/utils/concept-coverage.ts) |
 | Missing attribute or filter value | Does **not** block. It is counted as unresolved and left to later checks. A missing attribute is not named as a data gap | Naming it | the same file |
@@ -190,12 +192,12 @@ What waits for data:
 
 Built. The rule and the texts are in [`businessOnly.tsx`](../../apps/web/src/components/ontologies/businessOnly.tsx); [ONTOLOGY.md](ONTOLOGY.md#3-ontologydetailpage) lists what each place shows.
 
-- **New ontology** offers both starts. From a semantic model stays the default while a ready model exists.
-- **The ontology page** has the chips "Business only" and "No data connected" and a banner. What needs data says "Starts when data is connected", with no button that would be refused.
+- **New ontology** offers both starts. From a semantic model stays the default while a ready model exists. The other two say that a semantic model is chosen later, to answer with data (#1507).
+- **The ontology page** has the chips "Business only" and "No data connected", and on the Graph tab the four steps to an answer with data (#1507). What needs data says "Starts when data is connected", with no button that would be refused.
 - **An ontology with no concepts** offers **New concept** and, second, the import.
 - **The Data Agent switch** is on from the start and works as for any other ontology (BF.5).
 
-<img src="../ux/screenshots/web-ontology-business-only-desktop-dark.png" alt="The Supplier management ontology with the chips Business only and No data connected, the banner and the graph" width="900">
+<img src="../ux/screenshots/web-ontology-business-only-desktop-dark.png" alt="The Supplier management ontology with the chips Business only and No data connected and the four steps to an answer with data" width="900">
 
 *The page of a business-only ontology.*
 
@@ -390,7 +392,7 @@ sequenceDiagram
 |---|---|---|---|
 | 01 Start from the business | Process owner, `ontologies:write` | The choice of starting point, creating with no model | Ontology list, semantic model path |
 | 02 New concept | Process owner, `ontologies:write` | The form, saving everything in one write | Concepts, domains, synonyms, validation, change history |
-| 03 Graph without data | Anyone who can view the ontology | "Business only" chip, banner, "Connect data", "New concept", Data gaps tab | Graph views, search by meaning, status legend |
+| 03 Graph without data | Anyone who can view the ontology | "Business only" chip, steps to data, "Connect data", "New concept", Data gaps tab | Graph views, search by meaning, status legend |
 | 04 Question without data | Anyone with access to the Data Agent | Answering with no model, naming missing attributes, list of missing items, follow-up questions | Refusal for a concept with no data, definition answers |
 | 05 and 10 Data gaps | `ontologies:read` | The tab and its download | The usage record it is built on |
 | 06 Connect data | `ontologies:write` and `semantic_models:read`, once a semantic model for the data exists | Connecting a model to an existing ontology | Semantic models, build steps |
@@ -398,7 +400,7 @@ sequenceDiagram
 | 08 Graph with data | Anyone who can view the ontology | Summary banner | Statuses |
 | 09 Partial answer | Anyone with access to the Data Agent | The partial answer, in mode `on` | The answer, the table, the verification chip |
 
-The numbers are those of the [design previews](../ux/mocks/business-first-ontology/README.md). Every screen works on a phone, with 44 px touch targets; on a phone the matching screen shows the list first and then one concept at a time. The "Reviewed" chip in the Connect data dialog marks a semantic model with no element waiting for review.
+The numbers are those of the [design previews](../ux/mocks/business-first-ontology/README.md). Every screen works on a phone, with 44 px touch targets; on a phone the matching screen shows the list first and then one concept at a time. The "Reviewed" chip in the Choose a semantic model dialog marks a semantic model with no element waiting for review.
 
 ## Protecting the Data Agent
 

@@ -330,6 +330,22 @@ describe('Excel import', () => {
     expect(onImported).toHaveBeenCalledTimes(1);
   });
 
+  it('says which concepts lose their data, and on the button (#1512)', async () => {
+    const impact = {
+      concepts: [{ ontologyId: 'o-1', ontologyName: 'Ventas', name: 'Order', displayName: 'Order', reason: 'field_renamed' as const, table: 'Order', renamedTo: 'Order total' }],
+      verifiedQueries: 0,
+      ontologiesToRebuild: [{ id: 'o-1', name: 'Ventas' }],
+      hidden: { concepts: 1, verifiedQueries: 0, ontologies: 1 },
+    };
+    serve({ check: checkJob({}, report({ impact })) });
+    const user = userEvent.setup();
+    show();
+    const dialog = await seeResult(user);
+    expect(within(dialog).getByRole('region', { name: 'Concepts that lose their data' })).toHaveTextContent('and 1 concept in ontologies you cannot see');
+    expect(within(dialog).getByRole('button', { name: 'Import and affect 2 concepts' })).toBeEnabled();
+    expect(within(dialog).queryByRole('button', { name: 'Import 3 changes' })).not.toBeInTheDocument();
+  });
+
   it('shows five changes and then the rest', async () => {
     const changes = Array.from({ length: 12 }, (_, i) => ({ kind: 'metric', key: `M${i}`, change: 'added' as const, fields: [], sheet: 'Metrics', row: i + 2, changedSince: false }));
     serve({ check: checkJob({}, report({ changes, changesTotal: 12, counts: { metric: counts({ added: 12 }) } })) });
@@ -703,7 +719,7 @@ describe('a new model from a workbook: what the API can answer', () => {
     expect(within(dialog).queryByRole('button', { name: /^Import/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('list', { name: 'Rows to fix' })).not.toBeInTheDocument();
     // Datasets without a source state nothing: the person chooses their connection
-    await user.click(within(dialog).getByRole('combobox', { name: 'Connection for datasets without a source' }));
+    await user.click(within(dialog).getByRole('combobox', { name: 'Connection for tables without a source' }));
     await user.click(screen.getByRole('option', { name: /sales/ }));
     await waitFor(() => expect(again).toBeEnabled());
     await user.click(again);
@@ -755,7 +771,7 @@ describe('a new model from a workbook: what the API can answer', () => {
     const user = userEvent.setup();
     const dialog = await checkFile(user);
     const importButton = await within(dialog).findByRole('button', { name: 'Import 3 changes' });
-    expect(within(dialog).getByText('2 datasets will read the database prod in place of dev.')).toBeInTheDocument();
+    expect(within(dialog).getByText('2 tables will read the database prod in place of dev.')).toBeInTheDocument();
     const name = within(dialog).getByRole('textbox', { name: /Name of the model/ });
     await user.clear(name);
     await user.type(name, 'Ventas 2');

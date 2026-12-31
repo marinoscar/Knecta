@@ -7,7 +7,9 @@ import { MAX_REPORTED, orderChanges, orderProblems, type KindCounts } from '../.
 import type { RowChange, RowProblem } from '../../common/excel/row-types';
 import { elementAtPointer, type LocatedProblem } from '../interchange/import-document';
 import type { SourceTarget } from '../interchange/file-sources';
+import type { ImportImpact } from '../interchange/import-impact';
 import type { SourceCheck } from '../interchange/import-checks';
+import type { LossyMapping } from '../interchange/import-ossie-03';
 import { definitionOf, elementId } from '../elements/element-document';
 import type { ModelSource } from '../sources/source-rows';
 import type { ModelChangeKind, ModelOverlayResult } from './model-overlay';
@@ -32,10 +34,27 @@ export interface ModelWorkbookReport {
   problems: RowProblem[];
   problemsTotal: number;
   sources: SourceCheck;
+  /** What the file takes from the ontologies of the model (OSL.9, #1512). Not of a new model, which has none. */
+  impact?: ImportImpact;
   /** Of an `import` job: the version of the model after it. */
   modelVersion?: number;
   /** Of an `import` job: how many new elements wait for a review. */
   needsReview?: number;
+
+  // ─── A YAML or JSON document only (OSL.14); `sheet` and `row` are null ──────
+
+  /** The Ossie version of the document. */
+  specVersion?: string;
+  /** What of a 0.3 document is left out. */
+  lossy?: LossyMapping[];
+  fixedIssues?: string[];
+  /** The model's own properties change; anything at all changes. */
+  modelChanged?: boolean;
+  documentChanged?: boolean;
+  /** Of an existing model: the `sourceMap` of the check, which the import uses. */
+  modelSourceMap?: Record<string, string>;
+  /** Of a check or import that ended `source_unavailable`: the connections that did not answer. */
+  unavailable?: { connectionId: string; connectionName: string }[];
 
   // ─── A new model only (#1263) ──────────────────────────────────────────────
 

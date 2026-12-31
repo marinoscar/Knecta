@@ -1,6 +1,6 @@
 /** What a dry run says, in the parts that the import dialogs share (#958). */
 import { Alert, AlertTitle, Box, Typography } from '@mui/material';
-import { sourceCheckSentence, type ImportResult, type InterchangeFormat, type LocatedProblem, type SourceCheck } from '../../../services/semanticModelInterchange';
+import { sourceCheckSentence, type SourceMapping, type InterchangeFormat, type LocatedProblem, type SourceCheck } from '../../../services/semanticModelInterchange';
 import type { SemanticModelSource } from '../../../types';
 import { lineOfPointer } from '../../ontologies/business/yamlPointer';
 import { severalSources } from '../modelSources';
@@ -19,14 +19,14 @@ export function lineInDocument(text: string, format: InterchangeFormat, p: Locat
 export function DatasetsPerConnection({ items }: { items: { key: string; label: string; count: number }[] }) {
   if (items.length === 0) return null;
   return (
-    <Box component="section" aria-label="Datasets per connection">
+    <Box component="section" aria-label="Tables per connection">
       <Typography variant="subtitle2" component="h4">
-        Datasets per connection
+        Tables per connection
       </Typography>
       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
         {items.map((s) => (
           <Typography key={s.key} component="li" variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-            {s.label}: {plural(s.count, 'dataset')}
+            {s.label}: {plural(s.count, 'table')}
           </Typography>
         ))}
       </Box>
@@ -36,7 +36,7 @@ export function DatasetsPerConnection({ items }: { items: { key: string; label: 
 
 export interface SourceCheckAlertProps {
   check: SourceCheck;
-  mapping: ImportResult['sourceMapping'];
+  mapping: SourceMapping | undefined;
   /** The sources of the model: with several, the check is told per connection. */
   sources: readonly SemanticModelSource[];
 }
@@ -72,16 +72,6 @@ export function ImportWarnings(props: Located) {
     <Alert severity="warning">
       <AlertTitle>{plural(props.problems.length, 'warning')}</AlertTitle>
       <ProblemList {...props} aria-label="Import warnings" />
-    </Alert>
-  );
-}
-
-export function ImportProblems(props: Located) {
-  if (props.problems.length === 0) return null;
-  return (
-    <Alert severity="error">
-      <AlertTitle>{plural(props.problems.length, 'problem')}</AlertTitle>
-      <ProblemList {...props} aria-label="Import problems" />
     </Alert>
   );
 }

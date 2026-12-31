@@ -103,7 +103,7 @@ export function DraftRelationships({ rows, dataset, result, readOnly, onTick, on
         )}
       </Heading>
       <Typography variant="body2" color="text.secondary">
-        Saved together with the dataset. Each starts as Needs review.
+        Saved together with the table. Each starts as Needs review.
       </Typography>
 
       {keys > MAX_DATASET_RELATIONSHIPS && (
@@ -121,16 +121,16 @@ export function DraftRelationships({ rows, dataset, result, readOnly, onTick, on
       {ai.result && (
         <Typography variant="body2" color="text.secondary" role="status">
           {ai.result.drafts.length === 0 ? 'The AI found no other relationship.' : `The AI found ${plural(ai.result.drafts.length, 'candidate', 'candidates')}. Tick the ones to save.`}
-          {ai.result.dropped.length > 0 && ` ${plural(ai.result.dropped.length, 'proposal was', 'proposals were')} left out because the model has no such dataset or column.`}
+          {ai.result.dropped.length > 0 && ` ${plural(ai.result.dropped.length, 'proposal was', 'proposals were')} left out because the model has no such table or column.`}
         </Typography>
       )}
 
       {rows.length === 0 ? (
         <Typography variant="body2" color="text.secondary" sx={{ border: 1, borderStyle: 'dashed', borderColor: 'divider', borderRadius: 1, p: 2 }}>
-          No relationships yet. They can also be added after the dataset is saved.
+          No relationships yet. They can also be added after the table is saved.
         </Typography>
       ) : (
-        <Box component="ul" aria-label="Relationships of the dataset" sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden', '& > li + li': { borderTop: 1, borderColor: 'divider' } }}>
+        <Box component="ul" aria-label="Relationships of the table" sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden', '& > li + li': { borderTop: 1, borderColor: 'divider' } }}>
           {rows.map((row) => (
             <Row key={row.id} row={row} rows={rows} dataset={dataset} result={result} readOnly={readOnly} onTick={onTick} onEdit={onEdit} onRemove={onRemove} />
           ))}
@@ -172,7 +172,7 @@ function Row({ row, rows, dataset, result, readOnly, onTick, onEdit, onRemove }:
         ...(failed ? { boxShadow: (t: Theme) => `inset 4px 0 0 ${t.palette.error.main}`, bgcolor: (t: Theme) => alpha(t.palette.error.main, 0.1) } : {}),
       }}
     >
-      <Checkbox checked={row.ticked} disabled={readOnly} onChange={(e) => onTick(row.id, e.target.checked)} inputProps={{ 'aria-label': `Save ${ends} with the dataset` }} sx={{ width: 44, height: 44 }} />
+      <Checkbox checked={row.ticked} disabled={readOnly} onChange={(e) => onTick(row.id, e.target.checked)} inputProps={{ 'aria-label': `Save ${ends} with the table` }} sx={{ width: 44, height: 44 }} />
       <Box sx={{ minWidth: 0 }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
           <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, fontWeight: 600, ...mono }}>
@@ -267,10 +267,10 @@ export function StoredRelationships({ modelId, dataset, modelVersion, onAdd, onE
         <ListSkeleton rows={2} />
       ) : page.items.length === 0 ? (
         <Typography variant="body2" color="text.secondary">
-          The model has no relationship with this dataset.
+          The model has no relationship with this table.
         </Typography>
       ) : (
-        <Box component="ul" aria-label="Relationships of the dataset" sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 1, '& > li + li': { borderTop: 1, borderColor: 'divider' } }}>
+        <Box component="ul" aria-label="Relationships of the table" sx={{ listStyle: 'none', m: 0, p: 0, border: 1, borderColor: 'divider', borderRadius: 1, '& > li + li': { borderTop: 1, borderColor: 'divider' } }}>
           {page.items.map((r) => (
             <Box component="li" key={r.id} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', px: 2, py: 1.25 }}>
               <Box sx={{ flex: '1 1 240px', minWidth: 0 }}>

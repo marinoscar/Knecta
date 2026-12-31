@@ -140,7 +140,7 @@ function renderTab(props: Partial<React.ComponentProps<typeof DatasetsReviewTab>
   return { onChanged, onReload };
 }
 
-const datasetList = () => screen.getByRole('list', { name: 'Datasets of the model' });
+const datasetList = () => screen.getByRole('list', { name: 'Tables of the model' });
 const code = (root: HTMLElement) => within(root).getByTestId('code') as HTMLTextAreaElement;
 
 let restoreViewport: (() => void) | null = null;
@@ -162,7 +162,7 @@ describe('DatasetsReviewTab', () => {
   it('lists datasets with their chips, a failed table, and opens the first one with every property', async () => {
     viewport(1400);
     renderTab();
-    const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+    const list = await screen.findByRole('list', { name: 'Tables of the model' });
     const items = within(list).getAllByRole('button');
     expect(items.map((i) => i.textContent)).toEqual(['orders2 to review', 'customersReviewed', 'inventory_snapshotsFailed']);
     expect(calls[0].get('kind')).toBe('dataset');
@@ -181,7 +181,7 @@ describe('DatasetsReviewTab', () => {
     expect(within(detail).getByText('sales orders')).toBeInTheDocument();
     expect(within(detail).getByText('Count orders, not lines.')).toBeInTheDocument();
     // SMQ.16: regenerating needs semantic_models:generate (canGenerate); without it there is no button
-    expect(within(detail).queryByRole('button', { name: 'Regenerate this dataset' })).not.toBeInTheDocument();
+    expect(within(detail).queryByRole('button', { name: 'Regenerate this table' })).not.toBeInTheDocument();
 
     const table = await screen.findByRole('table', { name: 'Fields of orders' });
     const rows = within(table).getAllByRole('row');
@@ -198,7 +198,7 @@ describe('DatasetsReviewTab', () => {
     viewport(1400);
     const user = userEvent.setup();
     renderTab();
-    await user.click(await within(await screen.findByRole('list', { name: 'Datasets of the model' })).findByText('inventory_snapshots'));
+    await user.click(await within(await screen.findByRole('list', { name: 'Tables of the model' })).findByText('inventory_snapshots'));
     expect(await screen.findByText(/A generation run could not build this table. The warehouse did not answer in time./)).toBeInTheDocument();
   });
 
@@ -206,8 +206,8 @@ describe('DatasetsReviewTab', () => {
     viewport(1400);
     const user = userEvent.setup();
     renderTab();
-    await screen.findByRole('list', { name: 'Datasets of the model' });
-    await user.type(screen.getByRole('searchbox', { name: 'Search datasets and fields' }), 'cust');
+    await screen.findByRole('list', { name: 'Tables of the model' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search tables and fields' }), 'cust');
     await waitFor(() => expect(calls.some((c) => c.get('kind') === 'dataset' && c.get('q') === 'cust')).toBe(true));
     await waitFor(() => expect(within(datasetList()).queryByText('orders')).not.toBeInTheDocument());
     expect(within(datasetList()).getByText('customers')).toBeInTheDocument();
@@ -223,7 +223,7 @@ describe('DatasetsReviewTab', () => {
     const doc = { semantic_model: [{ name: 'big', datasets: datasets.map((d) => ({ name: d.key, source: `db.${d.key}`, fields: d.key === 't000' ? fields.map((f) => ({ name: f.name, expression: expr(f.name) })) : [] })) }] };
     renderTab({ document: doc, lastRun: null });
 
-    const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+    const list = await screen.findByRole('list', { name: 'Tables of the model' });
     expect(within(list).getAllByRole('button')).toHaveLength(50);
     expect(screen.getByText('1–50 of 300')).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Fields of t000' });
@@ -234,7 +234,7 @@ describe('DatasetsReviewTab', () => {
     await user.click(within(screen.getByRole('navigation', { name: 'Pages of fields' })).getByRole('button', { name: 'Go to page 2' }));
     await waitFor(() => expect(screen.getByText('51–100 of 400')).toBeInTheDocument());
     expect(calls.at(-1)!.get('page')).toBe('2');
-    await user.click(within(screen.getByRole('navigation', { name: 'Pages of datasets' })).getByRole('button', { name: 'Go to page 6' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Pages of tables' })).getByRole('button', { name: 'Go to page 6' }));
     await waitFor(() => expect(screen.getByText('251–300 of 300')).toBeInTheDocument());
     expect(within(datasetList()).getAllByRole('button')).toHaveLength(50);
   });
@@ -503,7 +503,7 @@ describe('DatasetsReviewTab', () => {
     expect(within(detail).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
 
     // An accepted field neither
-    await user.click(within(screen.getByRole('list', { name: 'Datasets of the model' })).getByText('orders'));
+    await user.click(within(screen.getByRole('list', { name: 'Tables of the model' })).getByText('orders'));
     await user.click(within(await screen.findByRole('table', { name: 'Fields of orders' })).getByText('order_id'));
     const panel = await screen.findByRole('complementary');
     await waitFor(() => expect(within(panel).getByRole('heading', { name: 'orders.order_id' })).toBeInTheDocument());
@@ -526,7 +526,7 @@ describe('DatasetsReviewTab', () => {
     doc.semantic_model[0].datasets = doc.semantic_model[0].datasets.filter((d) => d.name !== 'customers');
     const { onChanged } = renderTab({ document: doc }, `/semantic-models/${MODEL}/datasets?dataset=customers`);
     const detail = await screen.findByRole('region', { name: 'customers' });
-    expect(await within(detail).findByText(/This dataset was rejected, so it is not in the model.*Reopen it to put it back/)).toBeInTheDocument();
+    expect(await within(detail).findByText(/This table was rejected, so it is not in the model.*Reopen it to put it back/)).toBeInTheDocument();
     await user.click(within(detail).getByRole('button', { name: 'Reopen' }));
     await waitFor(() => expect(sent).toEqual({ url: 'd-2', body: { reviewStatus: 'needs_review' }, ifMatch: '"7"' }));
     expect(onChanged).toHaveBeenCalled();
@@ -563,19 +563,19 @@ describe('DatasetsReviewTab', () => {
     viewport(390);
     const user = userEvent.setup();
     renderTab();
-    const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+    const list = await screen.findByRole('list', { name: 'Tables of the model' });
     expect(screen.queryByRole('region', { name: 'orders' })).not.toBeInTheDocument();
     await user.click(within(list).getByText('orders'));
     expect(await screen.findByRole('region', { name: 'orders' })).toBeInTheDocument();
-    expect(screen.queryByRole('list', { name: 'Datasets of the model' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Tables of the model' })).not.toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Open orders.order_date' }));
     const drawer = await screen.findByRole('presentation');
     expect(within(drawer).getByRole('heading', { name: 'orders.order_date' })).toBeInTheDocument();
     await user.click(within(drawer).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'orders.order_date' })).not.toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'All datasets' }));
-    expect(await screen.findByRole('list', { name: 'Datasets of the model' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'All tables' }));
+    expect(await screen.findByRole('list', { name: 'Tables of the model' })).toBeInTheDocument();
   });
 
   // SMQ.16 (#324)
@@ -587,7 +587,7 @@ describe('DatasetsReviewTab', () => {
     renderTab({ canGenerate: true, onRegenerate, failedTables, lastRun: null });
 
     const detail = await screen.findByRole('region', { name: 'orders' });
-    await user.click(within(detail).getByRole('button', { name: 'Regenerate this dataset' }));
+    await user.click(within(detail).getByRole('button', { name: 'Regenerate this table' }));
     expect(onRegenerate).toHaveBeenLastCalledWith({ scope: 'datasets', datasets: ['orders'] });
 
     await user.click(screen.getByRole('button', { name: 'Retry the failed table' }));
@@ -603,10 +603,10 @@ describe('DatasetsReviewTab', () => {
     datasets = [{ ...DATASETS[0], reviewStatus: 'accepted', regeneratedProposal: { runId: 'run-9', summary: {} } }, DATASETS[1]];
     fields = [FIELDS[0], FIELDS[1], { ...FIELDS[2], regeneratedProposal: { runId: 'run-9', summary: {} } }];
     renderTab({ lastRun: null });
-    const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+    const list = await screen.findByRole('list', { name: 'Tables of the model' });
     expect(within(list).getAllByRole('button')[0]).toHaveTextContent('ordersNew version available');
     const detail = await screen.findByRole('region', { name: 'orders' });
-    expect(await within(detail).findByText(/A regeneration produced a different version of this dataset/)).toBeInTheDocument();
+    expect(await within(detail).findByText(/A regeneration produced a different version of this table/)).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Fields of orders' });
     expect(within(table).getAllByRole('row')[3]).toHaveTextContent('New version available');
   });
@@ -645,7 +645,7 @@ describe('connection of a dataset', () => {
     await user.click(screen.getByRole('combobox', { name: 'Connection' }));
     await user.click(await screen.findByRole('option', { name }));
   };
-  const names = () => within(screen.getByRole('list', { name: 'Datasets of the model' })).getAllByRole('button').map((b) => b.textContent);
+  const names = () => within(screen.getByRole('list', { name: 'Tables of the model' })).getAllByRole('button').map((b) => b.textContent);
 
   it('keeps the datasets of one connection over every page of the list, not only the page on screen', async () => {
     const user = userEvent.setup();
@@ -688,7 +688,7 @@ describe('connection of a dataset', () => {
       expect(await screen.findByText('1–1 of 1')).toBeInTheDocument();
       expect(names()[0]).toContain('lost');
       await choose(user, 'Operations Snowflake');
-      expect(await screen.findByText('No dataset is on this connection.')).toBeInTheDocument();
+      expect(await screen.findByText('No table is on this connection.')).toBeInTheDocument();
     } finally {
       datasets = DATASETS;
     }
@@ -698,7 +698,7 @@ describe('connection of a dataset', () => {
     mockViewportWidth(1440);
     serve();
     renderTab({ sources: [sales] });
-    await screen.findByRole('list', { name: 'Datasets of the model' });
+    await screen.findByRole('list', { name: 'Tables of the model' });
     expect(screen.queryByRole('combobox', { name: 'Connection' })).not.toBeInTheDocument();
   });
 });
@@ -735,16 +735,16 @@ describe('DatasetsReviewTab, a dataset from a query', () => {
     const onRegenerate = vi.fn();
     renderTab({ document: withQuery(), canGenerate: true, onRegenerate, failedTables: FAILED, lastRun: null });
 
-    const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+    const list = await screen.findByRole('list', { name: 'Tables of the model' });
     // One row, marked failed: never a second row for a table that does not exist
     await waitFor(() => expect(within(list).getAllByRole('button')).toHaveLength(3));
     expect(list).not.toHaveTextContent('(query)');
     await user.click(within(list).getByText('order_names'));
 
     const detail = await screen.findByRole('region', { name: 'order_names' });
-    expect(detail).toHaveTextContent('The last generation run could not describe this dataset again from its query. The query reads a table that no longer exists.');
+    expect(detail).toHaveTextContent('The last generation run could not describe this table again from its query. The query reads a table that no longer exists.');
     expect(detail).not.toHaveTextContent('(query)');
-    await user.click(within(detail).getByRole('button', { name: 'Regenerate this dataset' }));
+    await user.click(within(detail).getByRole('button', { name: 'Regenerate this table' }));
     expect(onRegenerate).toHaveBeenLastCalledWith({ scope: 'datasets', datasets: ['order_names'] });
   });
 
@@ -809,11 +809,11 @@ describe('DatasetsReviewTab: order and source (#1350)', () => {
     datasets = Array.from({ length: 60 }, (_, i) => element({ id: `d-${i}`, key: `t${i}`, name: `t${i}` }));
     renderTab({ lastRun: null });
     const page = () => calls.filter((c) => c.get('kind') === 'dataset').at(-1)!.get('page');
-    fireEvent.click(within(await screen.findByRole('navigation', { name: 'Pages of datasets' })).getByRole('button', { name: 'Go to page 2' }));
+    fireEvent.click(within(await screen.findByRole('navigation', { name: 'Pages of tables' })).getByRole('button', { name: 'Go to page 2' }));
     await waitFor(() => expect(page()).toBe('2'));
 
     // A letter typed and deleted at once is no search either.
-    const box = screen.getByRole('searchbox', { name: 'Search datasets and fields' });
+    const box = screen.getByRole('searchbox', { name: 'Search tables and fields' });
     fireEvent.change(box, { target: { value: 'x' } });
     fireEvent.change(box, { target: { value: '' } });
     await new Promise((done) => setTimeout(done, 450)); // past the search delay
@@ -832,14 +832,14 @@ describe('DatasetsReviewTab: order and source (#1350)', () => {
     expect(last('dataset').source).toBeUndefined();
     expect(last('field').source).toBeUndefined();
 
-    await user.click(within(screen.getByRole('navigation', { name: 'Pages of datasets' })).getByRole('button', { name: 'Go to page 2' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Pages of tables' })).getByRole('button', { name: 'Go to page 2' }));
     await waitFor(() => expect(last('dataset').page).toBe('2'));
     await user.click(screen.getByRole('combobox', { name: 'Order' }));
     await user.click(await screen.findByRole('option', { name: 'Name' }));
     await waitFor(() => expect(last('dataset')).toMatchObject({ sort: 'name', page: '1' }));
     await waitFor(() => expect(last('field')).toMatchObject({ sort: 'name' }));
 
-    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names, datasets' }));
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names, tables' }));
     await waitFor(() => expect(last('dataset')).toMatchObject({ source: 'names_only', page: '1' }));
     expect(last('field').source).toBeUndefined();
 
@@ -851,9 +851,9 @@ describe('DatasetsReviewTab: order and source (#1350)', () => {
     viewport(1400);
     fields = [];
     renderTab({}, `/semantic-models/${MODEL}/datasets?sort=name&fieldSource=names_only`);
-    expect(await screen.findByText('Every field of this dataset has a source beyond its name.')).toBeInTheDocument();
+    expect(await screen.findByText('Every field of this table has a source beyond its name.')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'No source beyond names, fields' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'No source beyond names, datasets' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'No source beyond names, tables' })).not.toBeChecked();
     expect(screen.getByRole('combobox', { name: 'Order' })).toHaveTextContent('Name');
     expect(calls.find((c) => c.get('kind') === 'dataset')!.get('source')).toBeNull();
     expect(calls.find((c) => c.get('kind') === 'field')!.get('source')).toBe('names_only');
@@ -863,7 +863,7 @@ describe('DatasetsReviewTab: order and source (#1350)', () => {
     viewport(1400);
     datasets = [];
     renderTab({}, `/semantic-models/${MODEL}/datasets?source=names_only`);
-    expect(await screen.findByText('Every dataset here has a source beyond its names.')).toBeInTheDocument();
+    expect(await screen.findByText('Every table here has a source beyond its names.')).toBeInTheDocument();
     expect(screen.queryByText('inventory_snapshots')).not.toBeInTheDocument();
   });
 

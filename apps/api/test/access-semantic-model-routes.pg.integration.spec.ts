@@ -48,6 +48,7 @@ const MODEL_ROUTES: Record<string, Level> = {
     'use',
     `GET
      GET /access
+     GET /ontologies
      GET /yaml
      GET /export
      GET /runs
@@ -73,7 +74,10 @@ const MODEL_ROUTES: Record<string, Level> = {
      GET /excel/jobs/latest
      GET /excel/jobs/:jobId
      GET /excel/jobs/:jobId/file
-     POST /excel/jobs/:jobId/cancel`,
+     POST /excel/jobs/:jobId/cancel
+     GET /document/jobs/latest
+     GET /document/jobs/:jobId
+     POST /document/jobs/:jobId/cancel`,
   ),
   ...under(
     'edit',
@@ -109,7 +113,9 @@ const MODEL_ROUTES: Record<string, Level> = {
      POST /history/:version/restore
      POST /history/:version/elements/:lineageId/restore
      POST /excel/check
-     POST /excel/import`,
+     POST /excel/import
+     POST /document/check
+     POST /document/import`,
   ),
   ...under(
     'owner',
@@ -146,6 +152,11 @@ const NO_ITEM = [
   'GET /semantic-models/excel/jobs/latest',
   'GET /semantic-models/excel/jobs/:jobId',
   'POST /semantic-models/excel/jobs/:jobId/cancel',
+  'POST /semantic-models/document/check',
+  'POST /semantic-models/document/import',
+  'GET /semantic-models/document/jobs/latest',
+  'GET /semantic-models/document/jobs/:jobId',
+  'POST /semantic-models/document/jobs/:jobId/cancel',
 ];
 
 /** A draft of the wizard is its person's only: below. */

@@ -48,6 +48,7 @@ const LEVELS: Record<string, Level> = {
     'use',
     `GET
      GET /access
+     GET /data-link
      GET /graph
      GET /graph/overview
      GET /graph/datasets/:name
@@ -69,8 +70,16 @@ const LEVELS: Record<string, Level> = {
      GET /business/excel/jobs/:jobId
      GET /business/excel/jobs/:jobId/file
      POST /business/excel/jobs/:jobId/cancel
+     GET /business/document/jobs/latest
+     GET /business/document/jobs/:jobId
+     POST /business/document/jobs/:jobId/cancel
      POST /business/excel/export
      GET /business/export
+     POST /package/export
+     GET /package/jobs/latest
+     GET /package/jobs/:jobId
+     GET /package/jobs/:jobId/file
+     POST /package/jobs/:jobId/cancel
      GET /business/hierarchy
      GET /business/history
      GET /business/history/authors
@@ -133,6 +142,8 @@ const LEVELS: Record<string, Level> = {
      POST /business/domains/suggest
      POST /business/excel/check
      POST /business/excel/import
+     POST /business/document/check
+     POST /business/document/import
      PUT /business/history/:version/pin
      DELETE /business/history/:version/pin
      POST /business/history/:version/elements/:lineageId/restore
@@ -168,8 +179,20 @@ const LEVELS: Record<string, Level> = {
   ),
 };
 
-/** Routes with no ontology in the path, or many ontologies: `access-ontologies.pg.integration.spec.ts`. */
-const IN_SERVICE = ['GET /ontologies', 'POST /ontologies'];
+/**
+ * Routes with no ontology in the path, or many ontologies: `access-ontologies.pg.integration.spec.ts`,
+ * and `data-link.pg.integration.spec.ts` for the ontologies of a semantic model (its level on the
+ * model is in `access-semantic-model-routes.pg.integration.spec.ts`).
+ */
+const IN_SERVICE = ['GET /ontologies', 'POST /ontologies', 'GET /semantic-models/:id/ontologies'];
+
+/** A package import is its uploader's only: `access-matrix.pg.integration.spec.ts` and `ontology-package-import.pg.integration.spec.ts`. */
+const OWN_PACKAGE = [
+  'POST /ontologies/packages',
+  'GET /ontologies/packages/:packageId',
+  'DELETE /ontologies/packages/:packageId',
+  ...['check', 'import', 'continue', 'cancel'].map((action) => `POST /ontologies/packages/:packageId/${action}`),
+];
 
 /** Only so that the route gets as far as it can; the access check comes before any of it is read. */
 const QUERY: Record<string, Record<string, string>> = {
@@ -267,7 +290,7 @@ describeAccessPg('Access on every ontology route (#1380)', () => {
   };
 
   it('has a level here for every mounted route, and no route that is not mounted', () => {
-    expect(mounted()).toEqual([...Object.keys(LEVELS), ...IN_SERVICE].sort());
+    expect(mounted()).toEqual([...Object.keys(LEVELS), ...IN_SERVICE, ...OWN_PACKAGE].sort());
   });
 
   it.each(Object.entries(LEVELS))('%s needs %s', async (route, level) => {

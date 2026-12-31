@@ -40,8 +40,8 @@ describe('SharedChatPage: query datasets', () => {
       shared('I cannot answer this question.', { cannotAnswer: { reason: 'dataset_query_refused', missingDatasets: ['active_orders'] } }),
     );
     render(<SharedChatPage />);
-    expect(await screen.findByTestId('dataset-query-refusal')).toHaveTextContent('the query behind the dataset active_orders is not read-only any more');
-    expect(screen.queryByRole('link', { name: 'Open the dataset', hidden: true })).not.toBeInTheDocument();
+    expect(await screen.findByTestId('dataset-query-refusal')).toHaveTextContent('the query behind the table active_orders is not read-only any more');
+    expect(screen.queryByRole('link', { name: 'Open the table', hidden: true })).not.toBeInTheDocument();
     expect(screen.queryByText('dataset_query_refused')).not.toBeInTheDocument();
     expect(api.getSemanticModel).not.toHaveBeenCalled();
   });
@@ -62,7 +62,7 @@ describe('SharedChatPage: query datasets', () => {
     render(<SharedChatPage />);
     fireEvent.click(await screen.findByRole('button', { name: /how this was answered|^details/i, hidden: true }));
     expect(await screen.findByTestId('query-datasets-note')).toHaveTextContent(
-      'Reads the query dataset: active_orders. Its query is added by Knecta when the statement runs.',
+      'Reads the table from a query: active_orders. Its query is added by Knecta when the statement runs.',
     );
   });
 });

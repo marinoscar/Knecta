@@ -80,9 +80,9 @@ describe('sourceChanges', () => {
   it('separates a removed table from one that is only not visible', () => {
     const removed = (evidence: Record<string, string[] | boolean>) =>
       sourceChanges(finding({ code: 'table_removed', evidence }))!.changes[0];
-    expect(removed({ datasets: ['orders'] })).toEqual({ tone: 'removed', word: 'Removed', name: 'public.orders', detail: 'table behind the dataset orders' });
-    expect(removed({ datasets: ['a', 'b'] }).detail).toBe('table behind the datasets a and b');
-    expect(removed({ existenceConfirmed: false })).toEqual({ tone: 'unknown', word: 'Not visible', name: 'public.orders', detail: 'table' });
+    expect(removed({ datasets: ['orders'] })).toEqual({ tone: 'removed', word: 'Removed', name: 'public.orders', detail: 'table of the database behind the table orders' });
+    expect(removed({ datasets: ['a', 'b'] }).detail).toBe('table of the database behind the tables a and b');
+    expect(removed({ existenceConfirmed: false })).toEqual({ tone: 'unknown', word: 'Not visible', name: 'public.orders', detail: 'table of the database' });
   });
 
   it('lists the hidden columns of a partly readable table and counts the unnamed ones', () => {

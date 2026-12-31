@@ -4,7 +4,7 @@
  * catalog, no AI call. Using one asks the API for its draft. Built of the
  * same parts as the wizard's table step (`../../tables`).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -38,6 +38,8 @@ import type { TableDraft } from './DatasetEditor';
 import type { ModelSource, TablePlace } from './modelSource';
 
 export interface TablePickerProps {
+  /** Why the table is added (OSL.3). */
+  notice?: ReactNode;
   modelId: string;
   source: ModelSource;
   /** "Use this table": the draft of the dataset the API makes from it. */
@@ -50,7 +52,7 @@ export interface TablePickerProps {
 
 const keyOf = (t: AvailableTable) => `${t.schema}.${t.table}`;
 
-export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: TablePickerProps) {
+export function TablePicker({ notice, modelId, source, onUse, pick, onBack, onClose }: TablePickerProps) {
   const { isPhone } = useBreakpoint();
   const [schema, setSchema] = useState<string | undefined>(undefined);
   const [typed, setTyped] = useState('');
@@ -146,7 +148,7 @@ export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: T
             Back
           </Link>
           <Typography id="table-picker-title" component="h2" variant="h6">
-            {pick ? 'Insert a table' : 'Add dataset from a table'}
+            {pick ? 'Insert a table' : 'Add a table from the database'}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
             Connection {source.connectionName} · database{' '}
@@ -160,6 +162,7 @@ export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: T
         </IconButton>
       </Box>
       <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {notice}
         <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, pt: 0.5 }}>
           <TextField
             select
@@ -199,7 +202,7 @@ export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: T
       </DialogContent>
       <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.5, flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
         <Typography variant="body2" color="text.secondary" sx={{ flex: { xs: '1 1 100%', sm: '1 1 240px' } }}>
-          {pick ? 'Its full name goes into the query, where the cursor is.' : 'No AI call: the dataset is filled from the database catalog.'}
+          {pick ? 'Its full name goes into the query, where the cursor is.' : 'No AI call: the table is filled from the database catalog.'}
         </Typography>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" disabled={!picked || using} startIcon={using ? <CircularProgress size={16} color="inherit" /> : undefined} onClick={() => void use()}>

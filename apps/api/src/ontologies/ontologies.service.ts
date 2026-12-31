@@ -154,6 +154,9 @@ function buildAuditFields({ status, steps }: Pick<BuildSnapshot, 'status' | 'ste
 /** An ontology as this service answers it. Its semantic model is named: see `semantic-model-visibility.ts` before a person gets it. */
 export type OntologyView = Awaited<ReturnType<OntologiesService['getById']>>;
 
+/** Called inside the transaction that creates an ontology without a semantic model (#1514). */
+export type OnOntologyCreated = (tx: Prisma.TransactionClient, ontologyId: string) => Promise<void>;
+
 @Injectable()
 export class OntologiesService {
   private readonly logger = new Logger(OntologiesService.name);
@@ -271,10 +274,10 @@ export class OntologiesService {
    * build that throws does not leave the row in `creating`. Without a
    * semantic model there is nothing to build: see `createBusinessOnly`.
    */
-  async createInBackground(dto: CreateOntologyDto, person: PersonActor) {
+  async createInBackground(dto: CreateOntologyDto, person: PersonActor, onCreated?: OnOntologyCreated) {
     const { id: userId } = person;
     const { semanticModelId } = dto;
-    if (semanticModelId === undefined) return this.createBusinessOnly(dto, userId);
+    if (semanticModelId === undefined) return this.createBusinessOnly(dto, userId, onCreated);
     // Before the budget: a model without access answers as an unknown one, whatever else would refuse
     await this.assertMayUseModel(person, semanticModelId);
     await assertAiBudget({ userId, feature: 'ontology_build' });
@@ -286,10 +289,11 @@ export class OntologiesService {
    * An ontology of business concepts only (BF.1): `ready` at once, without a
    * build, a graph or a seed. The Data Agent explains its terms and says what has no data yet (BF.5).
    */
-  private async createBusinessOnly({ name, description }: CreateOntologyDto, userId: string) {
+  private async createBusinessOnly({ name, description }: CreateOntologyDto, userId: string, onCreated?: OnOntologyCreated) {
     const ontology = await this.insert(
       { name, description, semanticModelId: null, createdByUserId: userId, ownerUserId: userId, status: 'ready', dataAgentEnabled: true },
       ONTOLOGY_VIEW_INCLUDE,
+      onCreated,
     );
     await this.createAuditEvent(userId, 'ontology.created', 'ontology', ontology.id, {
       name: ontology.name,
@@ -426,11 +430,13 @@ export class OntologiesService {
     return { ontology, toBuild, recorder };
   }
 
-  private insert<I extends Prisma.OntologyInclude>(data: Prisma.OntologyUncheckedCreateInput, include: I) {
+  private insert<I extends Prisma.OntologyInclude>(data: Prisma.OntologyUncheckedCreateInput, include: I, onCreated?: OnOntologyCreated) {
     return this.prisma.$transaction(async (tx) => {
       // A deletion of the model that starts now waits and then finds the ontology; one that came first stops this
       if (data.semanticModelId) await holdModelUnlessDeleting(tx, data.semanticModelId);
-      return tx.ontology.create({ data, include });
+      const created = await tx.ontology.create({ data, include });
+      await onCreated?.(tx, created.id);
+      return created;
     });
   }
 

@@ -139,7 +139,7 @@ export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBl
           )}
         </Box>
       </Box>
-      <SqlCodeEditor value={sql} readOnly maxHeight="240px" aria-label="Query of the dataset" />
+      <SqlCodeEditor value={sql} readOnly maxHeight="240px" aria-label="Query of the table" />
       {problem && (
         <Typography variant="caption" color="error">
           {problem}
@@ -153,13 +153,13 @@ export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBl
           {source
             ? several
               ? `${sourcesOfQuery(source).map(sourceLabel).join(' + ')} · joined in Knecta`
-              : `${sourceLabel(source)}${isNewToModel(source) ? ' · joins the model when you save the dataset' : ''}`
+              : `${sourceLabel(source)}${isNewToModel(source) ? ' · joins the model when you save the table' : ''}`
             : 'The connection of this model was deleted, so the query cannot be run.'}
         </Typography>
       </Box>
       {several && (
         <Typography variant="caption" color="text.secondary" role="note">
-          DuckDB SQL over {sourcesOfQuery(source).length} connections. Knecta reads each table on its own connection, read-only, and joins the rows itself. The dataset works only inside Knecta: the export keeps the query, but other tools cannot run it.
+          DuckDB SQL over {sourcesOfQuery(source).length} connections. Knecta reads each table on its own connection, read-only, and joins the rows itself. The table works only inside Knecta: the export keeps the query, but other tools cannot run it.
         </Typography>
       )}
       {answered && (

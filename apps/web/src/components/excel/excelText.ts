@@ -21,7 +21,7 @@ export interface ExcelStepWords {
 }
 
 export const EXCEL_STEPS: Record<string, ExcelStepWords> = {
-  read_content: { title: 'Read the semantic model', detail: 'Datasets, fields, relationships, metrics and domains', unit: 'item' },
+  read_content: { title: 'Read the semantic model', detail: 'Tables, fields, relationships, metrics and domains', unit: 'item' },
   write_workbook: { title: 'Write the workbook', detail: 'Sheets, drop-down lists and checks' },
   store_file: { title: 'Keep it ready for you', detail: 'Kept for 24 hours' },
   read_file: { title: 'Read the workbook', detail: 'Five sheets', unit: 'row' },
@@ -31,6 +31,8 @@ export const EXCEL_STEPS: Record<string, ExcelStepWords> = {
   compare: { title: 'Compare with the model', detail: 'What would be added, changed and removed' },
   save: { title: 'Save the changes' },
   update_graph: { title: 'Update the graph' },
+  read_model: { title: 'Read the semantic model', detail: 'Tables, fields, relationships and metrics', unit: 'table' },
+  write_package: { title: 'Write the package', detail: 'One file with the ontology, its data links and its semantic model' },
 };
 
 /** The steps of an ontology that are worded unlike the semantic model's. */
@@ -44,7 +46,21 @@ export const ONTOLOGY_STEPS: Record<string, ExcelStepWords> = {
   compare: { title: 'Compare with the ontology', detail: 'What would be added, changed and removed' },
 };
 
-export const UNKNOWN_STEP = 'Work on the workbook';
+/** The steps of a YAML or JSON ontology file. */
+export const FILE_STEPS: Record<string, ExcelStepWords> = {
+  read_file: { title: 'Read the file', detail: 'The ontology and its data links', unit: 'concept' },
+  check_document: { title: 'Check each concept', detail: 'Names, attributes, relationships and rules', unit: 'concept' },
+  check_links: { title: 'Check the data links', detail: 'Do they fit the semantic model?' },
+  compare: { title: 'Compare with the ontology', detail: 'What would be added, changed and removed' },
+};
+
+/** The steps of a YAML or JSON semantic model. */
+export const MODEL_FILE_STEPS: Record<string, ExcelStepWords> = {
+  read_file: { title: 'Read the file', detail: 'Tables, fields, relationships, metrics and domains' },
+  check_document: { title: 'Check the whole model', detail: 'Everything fits together' },
+};
+
+export const UNKNOWN_STEP = 'Work on the file';
 
 export const stepWords = (key: string, overrides?: Record<string, ExcelStepWords>): ExcelStepWords =>
   (overrides && Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : undefined) ??
@@ -61,11 +77,18 @@ export const EXCEL_CODES: Record<string, string> = {
   workbook_too_slow: 'Reading the workbook took too long. Try a smaller workbook.',
   workbook_not_knecta: 'This is not a Knecta workbook: none of its sheets is known. Export the model or download the blank template.',
   workbook_wrong_kind: 'This workbook is for something else. Choose the workbook made for this page.',
+  document_unreadable: 'This file could not be read as YAML or JSON. Check its format and choose it again.',
+  document_too_complex: 'The file is too complex to read. Remove repeated references and try again.',
+  document_process_stopped: 'Reading the file stopped unexpectedly. Try again.',
+  document_too_slow: 'Reading the file took too long. Try a smaller file.',
   version_stale: 'The model changed after the check, so nothing was saved. Check the file again.',
   subject_deleting: 'It is being deleted, so nothing was saved.',
   source_unavailable: 'A connection could not be reached. Try again when it answers.',
   import_refused: 'Knecta refused the changes, so nothing was saved. Check the file again.',
   write_too_slow: 'Saving took too long, so nothing was saved. Try again.',
+  package_too_large: 'The package would be larger than 20 MB, so it was not made.',
+  package_model_no_access: 'You cannot use the data model behind this ontology, so you cannot export them together.',
+  PACKAGE_MODEL_NO_ACCESS: 'You cannot use the data model behind this ontology, so you cannot export them together.',
   not_needed: 'Not needed this time.',
   internal: 'Something went wrong on our side. Try again.',
   interrupted: 'The work was interrupted before it ended. Try again.',
@@ -84,7 +107,7 @@ export const EXCEL_CODES: Record<string, string> = {
   SEMANTIC_MODEL_NAME_TAKEN: 'A semantic model already has this name. Choose another one.',
   EXCEL_JOB_RUNNING: 'A workbook of yours is still being worked on. Wait for it to end, or stop it.',
   SOURCE_NOT_DISCOVERABLE: 'The tables of this connection cannot be listed. Choose another connection.',
-  QUERY_DATASETS_DISABLED: 'Datasets from a query are switched off.',
+  QUERY_DATASETS_DISABLED: 'Tables from a query are switched off.',
   LAYER_VERSION_STALE: 'The ontology changed after the check, so nothing was saved. Check the file again.',
   ONTOLOGY_BUILDING: 'The ontology is being built. Try again when the build has ended.',
   ONTOLOGY_DELETING: 'This ontology is being deleted.',
@@ -96,6 +119,19 @@ export const ONTOLOGY_CODES: Record<string, string> = {
   workbook_not_knecta: 'This is not a Knecta workbook: none of its sheets is known. Export the ontology or download the blank template.',
   version_stale: EXCEL_CODES.LAYER_VERSION_STALE,
   WORKBOOK_OUTDATED: 'The ontology changed after this file was exported. Look at the changes and tick the box.',
+};
+
+/** The same of an ontology's YAML or JSON file. */
+export const ONTOLOGY_FILE_CODES: Record<string, string> = {
+  ...ONTOLOGY_CODES,
+  EXCEL_JOB_RUNNING: 'A file of yours is still being worked on. Wait for it to end, or stop it.',
+  WORKBOOK_OUTDATED: 'The ontology changed after this file was exported. Look at the changes and tick the box.',
+  CHECK_HAS_PROBLEMS: 'The file still has problems to fix.',
+};
+
+export const MODEL_FILE_CODES: Record<string, string> = {
+  EXCEL_JOB_RUNNING: 'A file of yours is still being worked on. Wait for it to end, or stop it.',
+  CHECK_HAS_PROBLEMS: 'The file still has problems to fix.',
 };
 
 export const UNKNOWN_CODE = 'The work could not be finished. Try again.';
@@ -127,7 +163,7 @@ export const PROBLEM_CODES: Record<string, string> = {
   NAME_DUPLICATE: 'This name is used on another row.',
   CELL_REQUIRED: 'This cell must be filled in.',
   CELL_WAS_CUT: 'The text in this cell was cut because it is too long for Excel. Keep the whole text, or delete the cell.',
-  UNKNOWN_DATASET: 'There is no dataset with this name.',
+  UNKNOWN_DATASET: 'There is no table with this name.',
   UNKNOWN_DOMAIN: 'There is no domain with this name.',
   UNKNOWN_SOURCE_KEY: 'The model has no connection with this key.',
   SOURCE_SEVERAL_DATABASES: 'This source covers several databases and cannot become one. Choose its connection, and it keeps its databases.',
@@ -143,7 +179,7 @@ export const PROBLEM_CODES: Record<string, string> = {
   OTHER_DIALECTS_REMOVED: 'The other SQL dialects of this expression are removed, because the workbook holds one.',
   FROM_ANOTHER_MODEL: 'This file was exported from another model, so names are used to match its rows.',
   UNKNOWN_CONCEPT: 'There is no concept with this name.',
-  SEVERAL_DATASETS: 'A concept reads one dataset. Use fields of one dataset only.',
+  SEVERAL_DATASETS: 'A concept reads one table. Use fields of one table only.',
   ALREADY_CONNECTED: 'This concept is already connected to data. It is not changed.',
   NO_SEMANTIC_MODEL: 'This ontology has no semantic model, so data columns are not used.',
   UNKNOWN_FIELD: 'There is no field with this name.',
@@ -167,7 +203,7 @@ export interface ExcelKindWords {
 
 export const EXCEL_KINDS: Record<string, ExcelKindWords> = {
   model: { label: 'Model', one: 'model' },
-  dataset: { label: 'Dataset', one: 'dataset' },
+  dataset: { label: 'Table', one: 'table' },
   field: { label: 'Field', one: 'field' },
   relationship: { label: 'Relationship', one: 'relationship' },
   metric: { label: 'Metric', one: 'metric' },
@@ -197,8 +233,8 @@ const FIELD_WORDS: Record<string, string> = {
   is_time: 'Time field',
   isTime: 'Time field',
   timeField: 'Time field',
-  from: 'From dataset',
-  to: 'To dataset',
+  from: 'From table',
+  to: 'To table',
   from_columns: 'From columns',
   fromColumns: 'From columns',
   to_columns: 'To columns',

@@ -41,6 +41,9 @@ export interface ModelWorkbookInput {
   /** The row id of each element, by `elementId(kind, key)`: `field:orders.order_date`. */
   ids: ReadonlyMap<string, string>;
   sources: SourceInfo[];
+  /** Names of its connections, and how many ontologies use it: facts of "Start here". */
+  connections?: string[];
+  ontologies?: number;
 }
 
 export const DATA_TYPES = ['text', 'integer', 'bigint', 'numeric', 'boolean', 'date', 'timestamp'];
@@ -383,6 +386,8 @@ export function modelWorkbook(input: ModelWorkbookInput): WorkbookInput {
         ['Description', description],
         ['Exported (UTC)', exportedAt.slice(0, 16).replace('T', ' ')],
         ['Version', String(input.version)],
+        ...(input.connections ? [['Connections', input.connections.join(', ') || 'None'] as [string, string]] : []),
+        ...(input.ontologies === undefined ? [] : [['Used by', `${input.ontologies} ${input.ontologies === 1 ? 'ontology' : 'ontologies'}`] as [string, string]]),
         ['Kept but not shown', 'Anything Knecta stores that has no column here stays as it is.'],
       ],
     },

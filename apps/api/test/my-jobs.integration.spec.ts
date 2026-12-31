@@ -40,6 +40,7 @@ const TABLES = {
   benchmark_checks: 'benchmarkCheckRun',
   sample_data: 'sampleDataInstall',
   usage_rebuild: 'dataAgentUsageRebuild',
+  ontology_package: 'ontologyPackageImport',
   // The Excel jobs: one type per subject kind, one table; each job says `excel_export|check|import`
   excel_job_semantic_model: 'excelJob',
   excel_job_ontology: 'excelJob',

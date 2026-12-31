@@ -2,6 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+
+import { server } from '../../../../../__tests__/mocks/server';
 
 import { render } from '../../../../../__tests__/utils/test-utils';
 import SemanticModelDetailPage from '../../../../../pages/SemanticModelDetailPage';
@@ -38,7 +41,7 @@ describe('Datasets tab', () => {
     listed();
     const user = setup();
     const onAdd = tab(true);
-    await user.click(screen.getByRole('button', { name: 'Add dataset' }));
+    await user.click(screen.getByRole('button', { name: 'Add table' }));
     expect(onAdd).toHaveBeenCalled();
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(await screen.findByRole('dialog', { name: 'Edit orders' })).toBeInTheDocument();
@@ -90,7 +93,7 @@ describe('Datasets tab', () => {
     listed();
     tab(false);
     await screen.findByRole('region', { name: 'orders' });
-    expect(screen.queryByRole('button', { name: 'Add dataset' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add table' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add field' })).not.toBeInTheDocument();
   });
@@ -137,7 +140,7 @@ describe('Schema changes: "Add without AI"', () => {
 });
 
 describe('?addDataset=1', () => {
-  const page = () => {
+  const page = (route = '/semantic-models/m?addDataset=1') => {
     const api = serve({
       [`GET semantic-models/${MODEL}`]: () =>
         ok({
@@ -164,23 +167,52 @@ describe('?addDataset=1', () => {
       <ConfirmProvider>
         <SemanticModelDetailPage />
       </ConfirmProvider>,
-      { wrapperOptions: { route: '/semantic-models/m?addDataset=1' } },
+      { wrapperOptions: { route } },
     );
     return api;
   };
 
   it('opens "Add dataset", and writes nothing', async () => {
     const api = page();
-    const dialog = await screen.findByRole('dialog', { name: 'Add dataset' });
+    const dialog = await screen.findByRole('dialog', { name: 'Add table' });
     expect(within(dialog).getByText('Retail · connection Warehouse')).toBeInTheDocument();
     expect(button('Continue')).toBeInTheDocument();
     expect(api.writes()).toEqual([]);
+  });
+
+  describe('for a concept (OSL.3)', () => {
+    const concept = '/semantic-models/m?addDataset=1&forOntology=o-1&forConcept=RiskAssessment';
+    const ontology = (over: object | 404) =>
+      server.use(
+        http.get('*/api/ontologies/o-1', () => (over === 404 ? HttpResponse.json({ message: 'Not found' }, { status: 404 }) : HttpResponse.json({ data: { id: 'o-1', name: 'Supplier management', semanticModelId: MODEL, ...over } }))),
+        http.get('*/api/ontologies/o-1/business/concepts/:name', () => HttpResponse.json({ data: { name: 'RiskAssessment', displayName: 'Risk assessment' } })),
+      );
+
+    it('says which concept needs the table, with names read by id', async () => {
+      page(concept);
+      ontology({});
+      const dialog = await screen.findByRole('dialog', { name: 'Add table' });
+      expect(await within(dialog).findByText('You need this for the concept Risk assessment')).toBeInTheDocument();
+      expect(dialog).toHaveTextContent('in Supplier management.');
+    });
+
+    it.each([
+      ['is unknown or out of reach', 404 as const],
+      ['is built on another model', { semanticModelId: 'other' }],
+    ])('says nothing when the ontology %s', async (_case, over) => {
+      page(concept);
+      ontology(over);
+      const dialog = await screen.findByRole('dialog', { name: 'Add table' });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(dialog).not.toHaveTextContent('You need this');
+      expect(dialog).not.toHaveTextContent('RiskAssessment');
+    });
   });
 
   it('refuses it in words without the write permission', async () => {
     mockCanWrite = false;
     page();
     expect(await screen.findByText(/Changing it needs “Can edit” access/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add dataset' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add table' })).not.toBeInTheDocument());
   });
 });

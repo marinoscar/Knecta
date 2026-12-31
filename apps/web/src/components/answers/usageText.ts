@@ -21,7 +21,7 @@ const GAP_TEXT = {
   adapted_metric: 'A metric was changed for the answer',
   extra_calculation: 'It calculates more than the metrics of the semantic model',
   undeclared_join: 'It joins data in a way the model does not declare',
-  repeated_dataset: 'It reads the same dataset more than once',
+  repeated_dataset: 'It reads the same table more than once',
   unmapped_column: 'It uses a column that is not a field of the model',
   grain_untyped: 'The time step (day, month, year) could not be read',
   filter_after_aggregation: 'It filters on a calculated result',
@@ -70,7 +70,7 @@ export interface ElementWords {
 export const ELEMENT_WORDS: Record<UsageElementKind, ElementWords> = {
   metric: { label: 'Metrics', one: 'metric', many: 'metrics', model: 'the semantic model', roles: true, neededBy: '' },
   field: { label: 'Fields', one: 'field', many: 'fields', model: 'the semantic model', roles: true, neededBy: 'a join, a metric or ' },
-  dataset: { label: 'Datasets', one: 'dataset', many: 'datasets', model: 'the semantic model', roles: false, neededBy: 'a join, a metric or ' },
+  dataset: { label: 'Tables', one: 'table', many: 'tables', model: 'the semantic model', roles: false, neededBy: 'a join, a metric or ' },
   concept: { label: 'Concepts', one: 'concept', many: 'concepts', model: 'the business ontology', roles: false, neededBy: '' },
   relationship: { label: 'Joins', one: 'join', many: 'joins', model: 'the semantic model', roles: false, neededBy: '' },
 };

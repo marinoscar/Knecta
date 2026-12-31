@@ -342,7 +342,7 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
       ) : (
         <Box sx={{ border: { md: 1 }, borderColor: { md: 'divider' }, borderRadius: 1, overflow: 'hidden' }}>
           <ResponsiveList
-            aria-label="Fields of the dataset"
+            aria-label="Fields of the table"
             items={rows}
             columns={columns}
             getKey={(r) => String(r.index)}

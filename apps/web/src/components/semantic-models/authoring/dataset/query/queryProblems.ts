@@ -24,19 +24,19 @@ export function problemSentence(p: QueryProblem, sql: string, inputRowCap?: numb
   const keyword = word && /^[A-Za-z_]+$/.test(word) ? word.toUpperCase() : null;
   switch (p.code) {
     case 'writes_data':
-      return `${keyword ?? 'This statement'} changes data. A dataset query can only read: one SELECT.`;
+      return `${keyword ?? 'This statement'} changes data. A table from a query can only read: one SELECT.`;
     case 'multiple_statements':
       return 'A second statement. Only one statement is allowed.';
     case 'not_a_select':
-      return `${keyword ? `${keyword} is not a SELECT` : 'This is not a SELECT'}. A dataset query is one SELECT, or WITH followed by one.`;
+      return `${keyword ? `${keyword} is not a SELECT` : 'This is not a SELECT'}. A table from a query is one SELECT, or WITH followed by one.`;
     case 'locks_rows':
-      return 'FOR UPDATE and FOR SHARE lock rows. A dataset query only reads.';
+      return 'FOR UPDATE and FOR SHARE lock rows. The query of a table only reads.';
     case 'not_parsed':
       return 'The query could not be read as SQL here. Check the text around this place.';
     case 'query_too_long':
       return 'The query is longer than an administrator allows.';
     case 'write_requested':
-      return 'The request asks to change data. A dataset query can only read.';
+      return 'The request asks to change data. A table from a query can only read.';
     case 'write_refused':
       return 'The database refused the query in its read-only session: it tried to change data.';
     case 'unknown_table':
@@ -77,7 +77,7 @@ function unknownTableSentence(p: QueryProblem): string {
     case 'table_as_column':
       return `The table ${table} stands where a column is read. Name the columns you need, such as alias.column, not the whole table.`;
     case 'system_catalog':
-      return `${p.table ? `${p.table} is a system table of the database` : 'What is named here is a system table of the database'}. A dataset query cannot read the database's system tables: read the tables that hold your data.`;
+      return `${p.table ? `${p.table} is a system table of the database` : 'What is named here is a system table of the database'}. A table from a query cannot read the database's system tables: read the tables that hold your data.`;
     case 'not_read_for_certain':
       return `Knecta could not read the table list of this query one way only${p.table ? `, at ${p.table}` : ''}, so the query is not sent. Write the tables after FROM and JOIN in the plain form: schema.table, with an alias if you need one.`;
     default:

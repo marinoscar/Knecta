@@ -8,17 +8,16 @@
  * the write service. Logs, the audit and a job's steps and counts hold ids,
  * codes and numbers only: never a cell, a name or a description.
  */
-import { ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
-import { itemNotFound } from '../../../access/access-items';
+import { Injectable } from '@nestjs/common';
 import { WorkbookProcess } from '../../../common/excel/workbook-process';
 import type { ReadWorkbook } from '../../../common/excel/workbook.types';
 import { ExcelJobError, type ExcelJob, type ExcelJobFile, type ExcelJobMode } from '../../../excel-jobs/excel-job';
 import { ExcelJobsService } from '../../../excel-jobs/excel-jobs.service';
 import { ExcelRateLimit } from '../../../excel-jobs/excel-rate-limit';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { isRunning, ONTOLOGY_BUILDING } from '../../build/ontology-build.service';
-import { assertNotDeleting, lockUnlessDeleting } from '../../deletion/deletion-guard';
+import { lockUnlessDeleting } from '../../deletion/deletion-guard';
 import { BusinessOntologyReadService, type BusinessLayer } from '../business-ontology-read.service';
+import { importableCheck, jobErrorOf, requireImportable, type FileImportBody } from '../ontology-file-import';
 import { changedSince, ontologyReport, type OntologyWorkbookReport } from './ontology-report';
 import { ONTOLOGY_FORMAT, ontologySheetSpecs } from './ontology-workbook';
 import type { ImportOntologyWorkbook, OntologyWorkbookWrite, OntologyWorkbookWritten } from './ontology-workbook-write';
@@ -51,7 +50,7 @@ export class OntologyExcelImportService {
 
   /** Starts a check of an uploaded file: 404, 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`. */
   async check(ontologyId: string, file: ExcelJobFile, mode: ExcelJobMode, userId: string, write: ImportOntologyWorkbook) {
-    await this.requireOntology(ontologyId);
+    await requireImportable(this.prisma, ontologyId);
     return this.jobs.start({
       kind: 'check',
       subject: { ontologyId },
@@ -69,58 +68,18 @@ export class OntologyExcelImportService {
    * `WORKBOOK_OUTDATED`, `LAYER_VERSION_STALE`, `ONTOLOGY_BUILDING`,
    * `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`, 429.
    */
-  async import(ontologyId: string, body: { checkJobId: string; acceptOutdated?: boolean }, userId: string, write: ImportOntologyWorkbook) {
+  async import(ontologyId: string, body: FileImportBody, userId: string, write: ImportOntologyWorkbook) {
     await this.imports.assert(userId);
-    await this.requireOntology(ontologyId);
-    const check = await this.jobs.get({ ontologyId }, body.checkJobId, { id: userId });
-    if (check.kind !== 'check') throw new NotFoundException({ code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' });
-    const report = check.report as OntologyWorkbookReport | null;
-    if (check.progress.status !== 'completed' || !report) {
-      throw new ConflictException({ code: 'CHECK_NOT_COMPLETED', message: 'The check of this file has not completed' });
-    }
-    if (!report.valid) {
-      throw new ConflictException({ code: 'CHECK_HAS_PROBLEMS', message: 'Rows of this file need fixing; fix them and check it again' });
-    }
-    if (report.outdated && body.acceptOutdated !== true) {
-      throw new ConflictException({
-        code: 'WORKBOOK_OUTDATED',
-        message: 'The ontology changed after this file was exported. Look at the changes, then import with acceptOutdated.',
-        details: { fileVersion: report.outdated.fileVersion, currentVersion: report.outdated.currentVersion },
-      });
-    }
-    const row = await this.prisma.excelJob.findUniqueOrThrow({ where: { id: check.jobId }, select: { subjectVersion: true } });
-    const version = row.subjectVersion!;
-    const current = await this.layerVersion(ontologyId);
-    if (version !== current) {
-      throw new ConflictException({
-        code: 'LAYER_VERSION_STALE',
-        message: 'The ontology changed since the file was checked; check it again',
-        details: { layerVersion: current },
-      });
-    }
+    await requireImportable(this.prisma, ontologyId);
+    const check = await importableCheck(this.prisma, this.jobs, ontologyId, body, userId, 'xlsx');
     return this.jobs.start({
       kind: 'import',
       subject: { ontologyId },
       userId,
       checkJobId: check.jobId,
       guard: (tx) => lockUnlessDeleting(tx, ontologyId),
-      work: (job) => this.runImport(job, ontologyId, version, write),
+      work: (job) => this.runImport(job, ontologyId, check.version, body.dataLinks, write),
     });
-  }
-
-  private async requireOntology(id: string): Promise<void> {
-    const ontology = await this.prisma.ontology.findUnique({
-      where: { id },
-      select: { status: true, build: { select: { kind: true, status: true } } },
-    });
-    if (!ontology) throw itemNotFound('ontology', id);
-    assertNotDeleting(ontology);
-    if (isRunning(ontology as Parameters<typeof isRunning>[0])) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: 'The ontology is being built. Try again when the build has ended.' });
-  }
-
-  private async layerVersion(ontologyId: string): Promise<number> {
-    const model = await this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } });
-    return model?.version ?? 0;
   }
 
   // ─── The jobs ──────────────────────────────────────────────────────────────
@@ -145,7 +104,13 @@ export class OntologyExcelImportService {
     await job.stepEnded('compare', 'done');
   }
 
-  private async runImport(job: ExcelJob, ontologyId: string, version: number, write: ImportOntologyWorkbook): Promise<void> {
+  private async runImport(
+    job: ExcelJob,
+    ontologyId: string,
+    version: number,
+    dataLinks: FileImportBody['dataLinks'],
+    write: ImportOntologyWorkbook,
+  ): Promise<void> {
     await job.stepStarted('read_file');
     const read = await this.readFile(job, ontologyId);
     // The layer the report and its history are read against: that of the version the check saw
@@ -161,7 +126,7 @@ export class OntologyExcelImportService {
       await job.stepEnded(running, 'done');
       await job.stepStarted(step);
       running = step;
-    });
+    }, dataLinks);
     // A file that changes nothing saves nothing
     if (running === 'check_document') {
       await job.stepEnded(running, 'done');
@@ -179,6 +144,8 @@ export class OntologyExcelImportService {
         overlay: written.overlay,
         problems: written.problems,
         since: before,
+        dataLinks: written.dataLinks,
+        losingData: written.losingData,
       }),
       modelVersion: written.layerVersion,
       needsReview: 0,
@@ -227,6 +194,7 @@ export class OntologyExcelImportService {
     dryRun: boolean,
     write: ImportOntologyWorkbook,
     onStep: OntologyWorkbookWrite['onStep'],
+    dataLinks?: FileImportBody['dataLinks'],
   ): Promise<OntologyWorkbookWritten> {
     const version = layer.model?.version ?? 0;
     if (dryRun) job.record({ subjectVersion: version });
@@ -235,6 +203,7 @@ export class OntologyExcelImportService {
       mode: job.info.mode ?? 'merge',
       dryRun,
       fileName: read.file.name,
+      dataLinks,
       onStep,
     };
     try {
@@ -254,17 +223,7 @@ export class OntologyExcelImportService {
     const current = layer.model?.version ?? 0;
     const since =
       read.version !== null && read.version < current ? await changedSince(this.prisma, ontologyId, read.version, current, layer) : null;
-    return ontologyReport({ mode, file: read.info, foreign: read.foreign, overlay: written.overlay, problems: written.problems, since });
+    const { overlay, problems, dataLinks, losingData } = written;
+    return ontologyReport({ mode, file: read.info, foreign: read.foreign, overlay, problems, since, dataLinks, losingData });
   }
-}
-
-/** A refusal of the write as the code of the job; anything else as it is. */
-function jobErrorOf(error: unknown): unknown {
-  if (error instanceof Error && error.name === 'WorkbookRefused') return new ExcelJobError('import_refused');
-  if (!(error instanceof HttpException)) return error;
-  const response = error.getResponse() as { code?: string; details?: { reason?: string } } | null;
-  if (response?.code === 'ONTOLOGY_DELETING') return new ExcelJobError('subject_deleting');
-  if (response?.details?.reason === 'stale' || response?.details?.reason === 'concurrent_write') return new ExcelJobError('version_stale');
-  if (response?.code === 'BULK_TIMEOUT') return new ExcelJobError('write_too_slow');
-  return error.getStatus() === 422 ? new ExcelJobError('import_refused') : error;
 }

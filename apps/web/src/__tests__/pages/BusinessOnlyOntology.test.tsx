@@ -35,7 +35,7 @@ function serve({ concepts = 0, summaryFails = false, rows = [ontology] as object
       seen(request);
       const path = new URL(request.url).pathname;
       if (path.endsWith('/business')) {
-        return data({ ontologyId: 'o-b', exists: concepts > 0, name: null, description: null, specVersion: '0.3.0.dev0', version: 1, counts: { concepts, entityTypes: concepts, valueTypes: 0, relationships: 0, mappings: 0 }, updatedAt: null });
+        return data({ ontologyId: 'o-b', exists: concepts > 0, name: 'Supplier management', description: null, specVersion: '0.3.0.dev0', version: 1, counts: { concepts, entityTypes: concepts, valueTypes: 0, relationships: 0, mappings: 0 }, updatedAt: null });
       }
       if (path.endsWith('/business/summary')) {
         if (summaryFails) return HttpResponse.json({ message: 'No' }, { status: 500 });
@@ -88,11 +88,22 @@ describe('the page of a business-only ontology', () => {
   it('offers neither a rebuild nor the RDF file of the data graph, and opens the import from the empty layer', async () => {
     const user = userEvent.setup();
     app('/ontologies/o-b');
-    const empty = (await screen.findByText('No concepts yet')).closest('[role="status"]') as HTMLElement;
+    const empty = await screen.findByTestId('data-steps');
+    expect(within(empty).getByRole('heading', { name: 'No concepts yet' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /rebuild/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /rdf/i })).not.toBeInTheDocument();
     await user.click(within(empty).getByRole('button', { name: 'Start from Excel' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('shows the path to data on the Graph tab, with no request about data', async () => {
+    serve({ concepts: 4 });
+    app('/ontologies/o-b?entry=browse');
+    const steps = await screen.findByTestId('data-steps');
+    expect(within(steps).getByText('4 concepts')).toBeInTheDocument();
+    expect(within(steps).getByRole('button', { name: 'Choose a semantic model' })).toBeInTheDocument();
+    expect(steps).not.toHaveTextContent(/dataset/i);
+    expect(askedAboutData()).toEqual([]);
   });
 
   it.each([

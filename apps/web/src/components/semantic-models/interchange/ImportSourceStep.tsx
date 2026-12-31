@@ -13,11 +13,12 @@ export interface ImportSourceStepProps {
   chosen: Record<string, string>;
   onChoose: (name: string, key: string) => void;
   disabled: boolean;
+  intro: string;
 }
 
-export function ImportSourceStep({ unmapped, sources, chosen, onChoose, disabled }: ImportSourceStepProps) {
+export function ImportSourceStep({ unmapped, sources, chosen, onChoose, disabled, intro }: ImportSourceStepProps) {
   return (
-    <SourceQuestions intro="The document names sources that this model does not have. Choose the connection for each, then run the dry run again. The names in the document stay as they are.">
+    <SourceQuestions intro={intro}>
       {unmapped.sources.map((s) => (
         <SourceQuestion key={s.name} name={s.name} datasets={s.datasets}>
           <TextField
@@ -45,7 +46,7 @@ export function ImportSourceStep({ unmapped, sources, chosen, onChoose, disabled
       {unmapped.nameless.length > 0 && (
         <Alert severity="warning">
           {datasetsText(unmapped.nameless)}. {unmapped.nameless.length === 1 ? 'Its source names' : 'Their sources name'} no database, so the connection cannot be chosen here. Write{' '}
-          {unmapped.nameless.length === 1 ? 'it' : 'them'} as database.schema.table in the document, then import it again.
+          {unmapped.nameless.length === 1 ? 'it' : 'them'} as database.schema.table in the file, then check it again.
         </Alert>
       )}
     </SourceQuestions>

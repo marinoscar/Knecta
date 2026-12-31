@@ -51,14 +51,28 @@ describe('element authoring is a person\'s action (architecture)', () => {
   });
 
   // The sample data (#1007) makes its model from the file that Knecta ships, when a signed-in administrator installs it
-  it('a new model from a file is made by its route and by an install of the sample data only (#958)', () => {
+  it('a new model from a file is made by its route, a package import and an install of the sample data only (#958)', () => {
     const found = files.filter((f) => /model-from-file\.service['"]|\bModelFromFileService\b/.test(f.text)).map((f) => f.path);
     expect(found.sort()).toEqual([
+      // OSL.11 (#1514): the job of a package import, which a signed-in person starts on their own checked package
+      'ontologies/package/ontology-package-import.service.ts',
       'sample-data/sample-data.service.ts',
       // A new model from a workbook (#1263) is a person's action too: the controller passes the call as the job's work
+      'semantic-models/document/semantic-model-document.controller.ts',
       'semantic-models/excel/semantic-model-excel.controller.ts',
       'semantic-models/interchange/model-from-file.service.ts',
       'semantic-models/semantic-models.controller.ts',
+      'semantic-models/semantic-models.module.ts',
+    ]);
+  });
+
+  // #1536: a YAML or JSON file is checked and imported in the background by a signed-in person only
+  it('a document is checked and imported in the background by its routes only (#1536)', () => {
+    const naming = (name: RegExp) => files.filter((f) => name.test(f.text)).map((f) => f.path);
+    expect(naming(/\bSemanticModelDocumentImportService\b|\bSemanticModelDocumentNewModelService\b/)).toEqual([
+      'semantic-models/document/semantic-model-document-import.service.ts',
+      'semantic-models/document/semantic-model-document-new-model.service.ts',
+      'semantic-models/document/semantic-model-document.controller.ts',
       'semantic-models/semantic-models.module.ts',
     ]);
   });

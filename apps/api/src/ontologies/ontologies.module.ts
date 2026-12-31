@@ -7,6 +7,10 @@ import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { GraphSlicesController } from './graph-slices.controller';
 import { GraphSlicesService } from './graph-slices.service';
+import { DataLinkService } from './data-link.service';
+import { OntologyDataLinkController } from './data-link.controller';
+import { ModelOntologiesController } from './model-ontologies.controller';
+import { SemanticModelSourcesModule } from '../semantic-models/sources/semantic-model-sources.module';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
 import { BusinessTermsReader } from './grounding/business-terms.reader';
@@ -18,8 +22,16 @@ import { VerifiedQueriesService } from './verified-queries/verified-queries.serv
 import { VerifiedQueryAnswersService } from './verified-queries/verified-query-answers.service';
 import { BusinessOntologyController, OntologyExcelTemplateController } from './business/business-ontology.controller';
 import { OntologyExcelService } from './business/excel/ontology-excel.service';
+import { OntologyDocumentImportService } from './business/document/ontology-document-import.service';
 import { OntologyExcelImportService } from './business/excel/ontology-excel-import.service';
 import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
+import { OntologyPackageController } from './package/ontology-package.controller';
+import { OntologyPackageService } from './package/ontology-package.service';
+import { OntologyPackageImportController } from './package/ontology-package-import.controller';
+import { OntologyPackageImportService } from './package/ontology-package-import.service';
+import { OntologyPackageImportTask } from './package/ontology-package-import.task';
+import { PackageProcess } from './package/package-process';
+import { SemanticModelsModule } from '../semantic-models/semantic-models.module';
 import { BusinessOntologyService } from './business/business-ontology.service';
 import { BusinessItemsReader } from './business/business-items';
 import { BusinessOntologyReadService } from './business/business-ontology-read.service';
@@ -47,14 +59,16 @@ import { BusinessHistoryService } from './business/history/business-history.serv
 // DomainSuggestionService (SMQ.20) is not exported either: only the business
 // controller reaches it, and it makes the one model call of this module
 // (LlmModule imports PrismaModule and SettingsModule only, so there is no import cycle).
+// SemanticModelsModule gives the package import (OSL.11) its new models from a file; it does not import this module.
 // MappingSuggestionService (BF.9) likewise: only the business controller reaches it. It calls no model.
 @Module({
-  imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule, ExcelJobsModule],
-  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController],
+  imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule, ExcelJobsModule, SemanticModelSourcesModule, SemanticModelsModule],
+  controllers: [OntologyPackageImportController, OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController, OntologyDataLinkController, ModelOntologiesController, OntologyPackageController],
   providers: [
     OntologiesService,
     NeoOntologyService,
     GraphSlicesService,
+    DataLinkService,
     JoinPathResolverService,
     GroundingService,
     BusinessTermsReader,
@@ -76,6 +90,11 @@ import { BusinessHistoryService } from './business/history/business-history.serv
     MappingSuggestionService,
     OntologyExcelService,
     OntologyExcelImportService,
+    OntologyDocumentImportService,
+    OntologyPackageService,
+    OntologyPackageImportService,
+    OntologyPackageImportTask,
+    PackageProcess,
     OntologyBuildService,
     DeletionPreviewService,
     OntologyDeletionStore,

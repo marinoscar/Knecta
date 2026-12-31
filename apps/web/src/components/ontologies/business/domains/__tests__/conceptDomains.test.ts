@@ -145,9 +145,9 @@ describe('domainNameProblem', () => {
 
 describe('fillSentence', () => {
   it('words zero, one and many', () => {
-    expect(fillSentence({ filled: 0, alreadyAssigned: 0, noDatasetDomain: 1 })).toBe('No concept took a domain from the semantic model. 0 concepts already had a domain. 1 concept has no dataset domain.');
-    expect(fillSentence({ filled: 1, alreadyAssigned: 1, noDatasetDomain: 2 })).toBe('1 concept took the domain of its dataset. 1 concept already had a domain. 2 concepts have no dataset domain.');
-    expect(fillSentence({ filled: 1200, alreadyAssigned: 3, noDatasetDomain: 0 })).toContain('1,200 concepts took the domain of their dataset.');
+    expect(fillSentence({ filled: 0, alreadyAssigned: 0, noDatasetDomain: 1 })).toBe('No concept took a domain from the semantic model. 0 concepts already had a domain. 1 concept has no table domain.');
+    expect(fillSentence({ filled: 1, alreadyAssigned: 1, noDatasetDomain: 2 })).toBe('1 concept took the domain of its table. 1 concept already had a domain. 2 concepts have no table domain.');
+    expect(fillSentence({ filled: 1200, alreadyAssigned: 3, noDatasetDomain: 0 })).toContain('1,200 concepts took the domain of their table.');
   });
 });
 

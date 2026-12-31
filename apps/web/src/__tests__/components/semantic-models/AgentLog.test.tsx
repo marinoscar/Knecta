@@ -54,12 +54,12 @@ describe('the Activity section', () => {
     const toggle = await screen.findByRole('button', { name: 'Activity' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(toggle).toHaveStyle({ minHeight: '44px' });
-    expect(screen.queryByText('Describing Datasets')).not.toBeInTheDocument();
+    expect(screen.queryByText('Describing Tables')).not.toBeInTheDocument();
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(await screen.findByText('Trying revenue')).toBeInTheDocument();
     expect(screen.getByText('5 tables').tagName).toBe('STRONG');
-    expect(within(line('Describing Datasets')).getByTestId('CheckCircleIcon')).toBeInTheDocument();
+    expect(within(line('Describing Tables')).getByTestId('CheckCircleIcon')).toBeInTheDocument();
     expect(within(line('Checking Metrics')).getByRole('progressbar')).toBeInTheDocument();
     expect(posts).toBe(1);
   });
@@ -96,7 +96,7 @@ describe('the Activity section', () => {
     serveStream([{ type: 'run_start' }, { type: 'run_progress', status: 'executing', progress: { steps } }, table('public.orders'), STEP, { type: 'run_progress', status: 'executing', progress: { steps } }]);
     show();
     await open();
-    expect(await screen.findByText('Describing Datasets')).toBeInTheDocument();
+    expect(await screen.findByText('Describing Tables')).toBeInTheDocument();
     expect(screen.getAllByText('Describe tables and fields')).toHaveLength(1);
     expect(line('public.orders')).toHaveTextContent('Discovering...');
   });
@@ -130,7 +130,7 @@ describe('the Activity section', () => {
     await waitFor(() => expect(onStreamEnded).toHaveBeenCalledTimes(1));
     expect(cancel).toHaveBeenCalled();
     // Its last step was not told to be done: neither turning nor done
-    expect(within(line('Describing Datasets')).getByTestId('RemoveCircleOutlineIcon')).toBeInTheDocument();
+    expect(within(line('Describing Tables')).getByTestId('RemoveCircleOutlineIcon')).toBeInTheDocument();
   });
 
   it('does not ask when the run is over', async () => {

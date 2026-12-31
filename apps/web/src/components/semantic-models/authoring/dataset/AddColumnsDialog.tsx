@@ -81,7 +81,7 @@ export function AddColumnsDialog({ source, dataset, stored, onAdd, onClose }: Ad
       <DialogTitle id="add-columns-title">Add fields from columns</DialogTitle>
       <DialogContent>
         {ofQuery && !stored ? (
-          <Typography variant="body2">Save the dataset first. Its columns are those its stored query returns.</Typography>
+          <Typography variant="body2">Save the table first. Its columns are those its stored query returns.</Typography>
         ) : !ofQuery && !table ? (
           <Typography variant="body2">Fill in the source first, as database.schema.table.</Typography>
         ) : (

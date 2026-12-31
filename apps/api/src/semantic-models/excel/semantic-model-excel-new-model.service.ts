@@ -9,18 +9,18 @@
  * Logs, the audit and a job's steps and counts hold ids, codes and numbers
  * only: never a cell, a name of an element or of a file.
  */
-import { ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PersonActor } from '../../access/access-actor';
 import { WorkbookProcess } from '../../common/excel/workbook-process';
 import type { ReadWorkbook } from '../../common/excel/workbook.types';
-import { ExcelJobError, type ExcelJob, type ExcelJobFile, type ExcelJobKind, type ExcelJobSubject } from '../../excel-jobs/excel-job';
+import { ExcelJobError, type ExcelJob, type ExcelJobFile, type ExcelJobKind } from '../../excel-jobs/excel-job';
 import { ExcelJobsService } from '../../excel-jobs/excel-jobs.service';
 import { ExcelRateLimit } from '../../excel-jobs/excel-rate-limit';
 import { definitionOf } from '../elements/element-document';
 import type { SourceChoices } from '../interchange/file-sources';
 import { type NewModelHooks, type SourceCheck, readRequestDocument } from '../interchange/import-checks';
 import type { LocatedProblem } from '../interchange/import-document';
-import type { ReadDocument } from '../interchange/import-ossie-03';
+import type { LossyMapping, ReadDocument } from '../interchange/import-ossie-03';
 import { SemanticModelsService } from '../semantic-models.service';
 import type { ModelSource } from '../sources/source-rows';
 import { modelFromRows } from './model-from-rows';
@@ -37,12 +37,8 @@ import {
   type ReportChange,
 } from './model-report';
 import { MODEL_FORMAT } from './model-workbook';
+import { ANY_NEW_MODEL, newModelJobError, refusalOf, severalDatabasesProblem, stepsOf, subjectOf, unmappedOf } from './new-model-job';
 import { readModelWorkbook } from './read-model-workbook';
-
-/** The width of `excel_jobs.new_model_name`; a model's name may be longer. */
-const MAX_JOB_NAME = 200;
-/** Any name: the jobs of new models are told apart by their person. */
-const ANY_NEW_MODEL: ExcelJobSubject = { newModelName: '' };
 
 /** What a new model from a document answers, as far as a job reads it. */
 export interface NewModelOutcome {
@@ -53,6 +49,10 @@ export interface NewModelOutcome {
   sourceMapping: { dataset: string; sourceKey: string }[];
   databasesChanged: { from: string; to: string; datasets: number }[];
   semanticModel: { id: string; name: string; modelVersion: number } | null;
+  /** Read for the report of a YAML or JSON document (OSL.14). */
+  specVersion?: string;
+  lossy?: LossyMapping[];
+  fixedIssues?: string[];
 }
 
 /** The new model from a document that is already read, as the controller gives it. */
@@ -196,7 +196,7 @@ export class SemanticModelExcelNewModelService {
         // Not a failure of the check: the person says where each source is and checks again
         if (code === 'IMPORT_SOURCE_UNMAPPED') unmapped = unmappedOf(details);
         else if (code === 'SOURCE_SEVERAL_DATABASES') severalDatabases = [{ key: details.name as string, databases: details.databases as string[] }];
-        else throw jobErrorOf(error);
+        else throw newModelJobError(error);
       }
       await steps.end();
     }
@@ -206,18 +206,7 @@ export class SemanticModelExcelNewModelService {
     if (unmapped) report.unmapped = unmapped;
     if (severalDatabases) {
       report.severalDatabases = severalDatabases;
-      const [{ key, databases }] = severalDatabases;
-      report.problems = [
-        {
-          severity: 'error' as const,
-          code: 'SOURCE_SEVERAL_DATABASES',
-          sheet: null,
-          row: null,
-          column: null,
-          message: `The source “${key}” covers ${databases.length} databases and cannot become one; let it keep its databases.`,
-        },
-        ...report.problems,
-      ];
+      report.problems = [severalDatabasesProblem(severalDatabases[0]), ...report.problems];
       report.problemsTotal += 1;
     }
     report.valid = !unmapped && !report.problems.some((p) => p.severity === 'error');
@@ -238,7 +227,7 @@ export class SemanticModelExcelNewModelService {
     try {
       outcome = await this.run(rows, choices, person, create, { onStep: steps.start, onCreated: (tx, id) => job.adoptModel(tx, id) }, false);
     } catch (error) {
-      throw jobErrorOf(error);
+      throw newModelJobError(error);
     }
     await steps.end();
 
@@ -294,45 +283,4 @@ function rowsOf(file: ExcelJobFile, workbook: ReadWorkbook, name: string): Rows 
       rows: Object.values(workbook.sheets).reduce((sum, s) => sum + s.rows.length, 0),
     },
   };
-}
-
-const subjectOf = (name: string): { newModelName: string } => ({ newModelName: Array.from(name).slice(0, MAX_JOB_NAME).join('') });
-
-/** Each step the creation says it starts ends the one before. */
-function stepsOf(job: ExcelJob) {
-  let running: 'check_document' | 'look_up_tables' | 'save' | null = null;
-  const end = async () => {
-    if (running) await job.stepEnded(running, 'done');
-    running = null;
-  };
-  return {
-    end,
-    start: async (step: 'check_document' | 'look_up_tables' | 'save') => {
-      await end();
-      await job.stepStarted(step);
-      running = step;
-    },
-  };
-}
-
-function refusalOf(error: unknown): { code: string | undefined; details: Record<string, unknown> } {
-  const body = error instanceof HttpException ? (error.getResponse() as { code?: string; details?: Record<string, unknown> }) : null;
-  return { code: body?.code, details: body?.details ?? {} };
-}
-
-function unmappedOf(details: Record<string, unknown>): NonNullable<ModelWorkbookReport['unmapped']> {
-  const names = (details.names ?? []) as { name: string; databases: string[]; datasets: string[] }[];
-  const unnamed = (details.unnamed ?? []) as string[];
-  return [
-    ...names.map(({ name, databases, datasets }) => ({ key: name, datasets, databases })),
-    ...(unnamed.length > 0 ? [{ key: '', datasets: unnamed, databases: [] }] : []),
-  ];
-}
-
-/** A refusal of the new model as the code of the job; anything else (a slow write, a stop) as it is. */
-function jobErrorOf(error: unknown): unknown {
-  if (!(error instanceof HttpException)) return error;
-  if (refusalOf(error).code === 'IMPORT_TOO_LARGE') return new ExcelJobError('workbook_too_large');
-  // 422 of the document, a connection that is gone (404), a name taken meanwhile (409)
-  return [404, 409, 422].includes(error.getStatus()) ? new ExcelJobError('import_refused') : error;
 }

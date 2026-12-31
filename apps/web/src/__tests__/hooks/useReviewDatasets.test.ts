@@ -34,7 +34,7 @@ describe('useReviewDatasets (#698)', () => {
   it('says that the datasets could not be loaded and asks again when opened', async () => {
     api.getOntologyGraphOverview.mockRejectedValueOnce(new Error('away'));
     const { result } = renderHook(() => useReviewDatasets('o1', stored));
-    await waitFor(() => expect(result.current.error).toBe("Couldn't load the datasets."));
+    await waitFor(() => expect(result.current.error).toBe("Couldn't load the tables."));
     act(() => result.current.open());
     await waitFor(() => expect(result.current.options).toHaveLength(2));
     expect(result.current.error).toBeNull();
