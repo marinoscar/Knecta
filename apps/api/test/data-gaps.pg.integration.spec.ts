@@ -23,6 +23,7 @@ import { deleteRestRows } from '../src/ontologies/deletion/deletion-rows';
 import { buildLargeBusinessOntology } from './fixtures/large-business-ontology';
 import { bootRealApp, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { layerRows } from './helpers/business-concept-reads.fake';
+import { watchDataGaps, type DataGapsRead } from './helpers/slow-data-gaps';
 
 const database = process.env.ANSWER_USAGE_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -474,19 +475,30 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
       SELECT gen_random_uuid(), n.id, ${id}::uuid, n.answered_at, 'concept', (${names}::text[])[1 + ((n.i * 7 + k * 131) % ${names.length}::int)], 'missing' FROM n, generate_series(1, 5) k`;
 
     const reads = jest.spyOn(provider('../src/ontologies/business/business-ontology-read.service', 'BusinessOntologyReadService'), 'loadLayer');
+    // Each read and its two list statements, in the order they ran, for a slow run (#1456)
+    const statements = watchDataGaps(provider('../src/data-agent/usage/data-gaps.service', 'DataGapsListService').prisma);
+    const inOrder: DataGapsRead[] = [];
     const timed = async () => {
       const started = performance.now();
       const list = await gaps(id);
-      return { ms: performance.now() - started, list };
+      const ms = performance.now() - started;
+      inOrder.push({ ms, ...statements.take() });
+      return { ms, list };
     };
-    const cold = await timed();
+    let cold: Awaited<ReturnType<typeof timed>>;
     const warm: number[] = [];
-    for (let i = 0; i < 9; i++) warm.push((await timed()).ms);
+    try {
+      cold = await timed();
+      for (let i = 0; i < 9; i++) warm.push((await timed()).ms);
+    } finally {
+      statements.restore();
+    }
     expect(reads).toHaveBeenCalledTimes(1);
     reads.mockRestore();
     const median = warm.sort((a, b) => a - b)[4];
     const { summary } = cold.list;
     console.info(`data gaps, 3,000 concepts: first ${cold.ms.toFixed(0)} ms, then ${median.toFixed(0)} ms (median of 9); ${summary.withoutData} of ${summary.allItems} items without data, ${summary.questions} questions`);
+    if (median >= 500) await statements.report(inOrder);
     const reader = provider('../src/ontologies/business/business-items', 'BusinessItemsReader');
     const { byName } = await reader.itemsOf(id);
     // Of every kind and a value type; read alone they are what the whole layer says
