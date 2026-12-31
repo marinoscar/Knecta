@@ -88,6 +88,16 @@ describe('table profiling SQL (SMQ.6)', () => {
     expect(() => validateReadOnly(sql, { dialect: 'postgresql' })).not.toThrow();
   });
 
+  it('returns at most 500 characters of a value and groups on the whole value (#1555)', () => {
+    const one = buildTopValuesSql('"s"."t"', 'status', 500, 10);
+    expect(one).toMatch(/^SELECT SUBSTRING\(CAST\("status" AS VARCHAR\), 1, 500\) AS "v", COUNT\(\*\) AS "c" FROM /);
+    expect(one).toContain('GROUP BY CAST("status" AS VARCHAR) ORDER BY COUNT(*) DESC, CAST("status" AS VARCHAR) LIMIT 10');
+    const several = buildTopValuesOfColumnsSql('"s"."t"', ['status', 'region'], 500, 10);
+    expect(several).toMatch(/^SELECT "c", SUBSTRING\("v", 1, 500\) AS "v" FROM \(/);
+    expect(several).toContain('GROUP BY "c", "v"');
+    for (const sql of [one, several]) expect(sql.match(/SUBSTRING/g)).toHaveLength(1);
+  });
+
   describe('the top values of several columns (#756)', () => {
     const sql = buildTopValuesOfColumnsSql('"DB"."S"."V"', ['STATUS', 'odd "na.me; DROP TABLE t; --'], 500, 10);
 

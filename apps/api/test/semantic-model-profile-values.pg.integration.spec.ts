@@ -46,6 +46,10 @@ const SETUP = `
     'person' || (i % 9) || '@example.com' AS email,
     CASE WHEN i > 900 THEN 'note ' || (i % 2) END AS sparse
     FROM generate_series(1, 1000) AS i;
+  -- #1555: a column declared far longer than 500; two statuses differ only after character 500
+  CREATE TABLE ${SCHEMA}.long_text (body varchar(10485760), day varchar(10485760));
+  INSERT INTO ${SCHEMA}.long_text SELECT repeat('a', 500) || CASE WHEN i % 3 = 0 THEN 'y' ELSE 'x' END, '2024-01-0' || (1 + i % 3)
+    FROM generate_series(1, 30) AS i;
   CREATE TABLE ${SCHEMA}.wide AS SELECT ${wide.map((c, i) => `'k' || ((n * ${i + 1}) % ${(i % 9) + 2}) AS ${c}`).join(', ')} FROM generate_series(1, 300) AS n;
   -- Two collations in one CASE have no common one: PostgreSQL refuses the combined statement
   CREATE TABLE ${SCHEMA}.collations AS SELECT ('a' || i % 3) COLLATE "C" AS plain, ('b' || i % 3) COLLATE "POSIX" AS other FROM generate_series(1, 30) AS i;
@@ -116,6 +120,18 @@ describeIfDb('top values of many columns on PostgreSQL (#756)', () => {
     for (const column of COLUMNS) alone.push((await discovery.getTopColumnValues(...at('orders'), column, 1000, 5)).data);
     expect(data).toEqual(alone);
     expect(data.map((v) => v.length)).toEqual([3, 5, 5, 3, 5, 2]);
+  });
+
+  it('returns at most 500 characters of a value; values that differ later stay apart (#1555)', async () => {
+    const cut = 'a'.repeat(500);
+    expect((await discovery.getTopValuesOfColumns(...at('long_text'), ['body'], 1000, 5)).data).toEqual([[cut, cut]]);
+    expect((await discovery.getTopColumnValues(...at('long_text'), 'body', 1000, 5)).data).toEqual([cut, cut]);
+    const p = await profile('long_text');
+    const by = Object.fromEntries(p.columns.map((c) => [c.name, c]));
+    expect(by.body.distinctCount).toBe(2);
+    expect(by.body.sampleValues.length).toBeGreaterThan(0);
+    expect(by.body.sampleValues.every((v) => v.length <= 25)).toBe(true);
+    expect(by.day.dateFormat).toBe('YYYY-MM-DD');
   });
 
   it('takes one sample for all columns: one that is empty in it has no values', async () => {

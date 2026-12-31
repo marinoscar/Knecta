@@ -59,6 +59,16 @@ describe('profile', () => {
     expect(sql).toContain(QUOTED);
   });
 
+  it('returns at most 500 characters of a value, cut in the outer SELECT only (#1555)', () => {
+    const one = buildTopValuesSql(tableRef, 'a', 100, 5, null, DIALECT);
+    expect(one).toMatch(/^SELECT SUBSTRING\(CAST\(`a` AS STRING\), 1, 500\) AS `v`/);
+    expect(one).toContain('GROUP BY CAST(`a` AS STRING) ORDER BY');
+    const several = buildTopValuesOfColumnsSql(tableRef, ['a', 'n'], 100, 5, null, DIALECT);
+    expect(several).toMatch(/^SELECT `c`, SUBSTRING\(`v`, 1, 500\) AS `v` FROM \(/);
+    expect(several).toContain('GROUP BY `c`, `v`');
+    for (const sql of [one, several]) expect(sql.match(/SUBSTRING/g)).toHaveLength(1);
+  });
+
   it('casts to STRING', () => {
     expect(buildTopValuesSql(tableRef, 'a', 100, 5, null, DIALECT)).toContain('AS STRING)');
   });

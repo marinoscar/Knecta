@@ -167,7 +167,7 @@ describe('injectFieldDataTypes', () => {
 });
 
 describe('isEligibleForSampleData', () => {
-  // Text types that should return TRUE (non-PK, within length cap)
+  // Text types that should return TRUE (non-PK)
   it('should return true for varchar with maxLength 30 (non-PK)', () => {
     expect(isEligibleForSampleData({ name: 'status', dataType: 'varchar', nativeType: 'varchar(30)', isNullable: true, isPrimaryKey: false, maxLength: 30 })).toBe(true);
   });
@@ -209,9 +209,9 @@ describe('isEligibleForSampleData', () => {
     expect(isEligibleForSampleData({ name: 'user_id', dataType: 'varchar', nativeType: 'varchar(30)', isNullable: false, isPrimaryKey: true, maxLength: 30 })).toBe(false);
   });
 
-  // Length cap exclusion
-  it('should return false for varchar with maxLength > 500 (cap)', () => {
-    expect(isEligibleForSampleData({ name: 'long_text', dataType: 'varchar', nativeType: 'varchar(1000)', isNullable: true, isPrimaryKey: false, maxLength: 1000 })).toBe(false);
+  // The declared length says nothing about the values (#1555); 16,777,216 is a plain Snowflake VARCHAR
+  it.each([1000, 16_777_216])('should return true for a text column declared with maxLength %d', (maxLength) => {
+    expect(isEligibleForSampleData({ name: 'long_text', dataType: 'text', nativeType: 'TEXT', isNullable: true, isPrimaryKey: false, maxLength })).toBe(true);
   });
 
   // Non-text types

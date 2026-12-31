@@ -30,6 +30,15 @@ describe('the random sample on DuckDB (#1345)', () => {
     expect(several.rows.map((r) => r[1])).toEqual(['early', 'late']);
   });
 
+  it('keeps two values that differ only after character 500 apart, each cut to 500 (#1555)', async () => {
+    await db.exec(`CREATE TABLE long_values AS SELECT repeat('a', 500) || suffix AS body FROM (VALUES ('x'), ('x'), ('y')) v(suffix)`);
+    const cut = 'a'.repeat(500);
+    const one = await db.query(buildTopValuesSql('long_values', 'body', 1000, 5));
+    expect(one.rows.map((r) => [r[0], Number(r[1])])).toEqual([[cut, 2], [cut, 1]]);
+    const several = await db.query(buildTopValuesOfColumnsSql('long_values', ['body'], 1000, 5));
+    expect(several.rows.map((r) => r[1])).toEqual([cut, cut]);
+  });
+
   it('reads a table smaller than the sample as a whole', async () => {
     await db.exec(`CREATE TABLE few AS SELECT range AS id FROM range(12)`);
     const res = await db.query(buildColumnStatsSql('few', columns, 1000, randomSampleOf('duckdb', 1000, null)));

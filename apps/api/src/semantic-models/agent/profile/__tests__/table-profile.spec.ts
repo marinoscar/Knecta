@@ -212,6 +212,18 @@ describe('profileTable', () => {
     expect(p.uniqueKeyCandidates).toEqual(['code', 'email']);
   });
 
+  it('reads text columns declared with 16,777,216 characters, as Snowflake reports a VARCHAR (#1555)', async () => {
+    const long = (name: string) => col(name, 'text', { nativeType: 'TEXT', maxLength: 16_777_216 });
+    const { discovery, calls } = fakeDiscovery(['status', 'code', 'created_txt', 'email'].map(long), rowsOf(60));
+    const p = await profileTable(discovery, input());
+    const by = Object.fromEntries(p.columns.map((c) => [c.name, c]));
+    expect(by.status.sampleValues).toEqual(['Closed', 'Open', 'Pending']);
+    expect(by.code).toMatchObject({ sampleValues: [], sampleValuesReason: 'high_cardinality' });
+    expect(by.created_txt.dateFormat).toBe('YYYY-MM-DD');
+    expect(by.email).toMatchObject({ sampleValues: [], sampleValuesReason: 'deny_pattern' });
+    expect([...calls.values.flat(), ...calls.singles]).not.toContain('email');
+  });
+
   it('takes no unique key from a small sample or a foreign key column', async () => {
     const small = await profileTable(fakeDiscovery(COLUMNS, rowsOf(30)).discovery, input());
     expect(small.columns.find((c) => c.name === 'code')!.isUnique).toBe(true);
