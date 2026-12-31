@@ -137,10 +137,12 @@ export interface ApiDocsSystemSettings {
   enabled: boolean;
 }
 
-/** How Knecta calls the providers (#1562). */
+/** How Knecta calls the providers (#1562, #1563). A PATCH holds only the key it changes; a key that is absent reads as on. */
 export interface LlmSystemSettings {
   /** Off: calls to OpenAI go through Chat Completions. Azure OpenAI and the others are not affected. */
-  openaiResponsesApi: { enabled: boolean };
+  openaiResponsesApi?: { enabled: boolean };
+  /** Off: chat calls to Azure OpenAI go through Chat Completions with the saved API version. */
+  azureOpenaiResponsesApi?: { enabled: boolean };
 }
 
 /** Token budgets and the retention of AI usage (epic #984). */
