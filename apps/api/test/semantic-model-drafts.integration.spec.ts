@@ -71,7 +71,9 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
   };
 
   const describeAnswer = (prompt: string) => {
-    const columns = [...prompt.matchAll(/^\{"name":"([^"]+)"/gm)].map((m) => m[1]).filter((n) => !['ord_dt', 'sts_cd', 'net_amt', 'x7_flag'].includes(n));
+    // Only the evidence section names the columns: the prompt's examples are lines of the same shape
+    const evidence = prompt.split('## Column evidence')[1].split('\n## ')[0];
+    const columns = [...evidence.matchAll(/^\{"name":"([^"]+)"/gm)].map((m) => m[1]);
     return {
       dataset: { name: 'hacked', label: 'DRAFTTEXT label', description: 'DRAFTTEXT dataset', synonyms: [], instructions: null },
       fields: columns.map((name) => ({ name, label: `DRAFTTEXT ${name}`, description: `DRAFTTEXT ${name}`, is_time: true, synonyms: [] })),
