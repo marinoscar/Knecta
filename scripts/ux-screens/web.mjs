@@ -4181,7 +4181,7 @@ const xlOntologyJob = (name, job, extra) =>
   });
 const EXCEL_ONTOLOGY_SHOTS = [
   xlOntologyShot('empty', '/ontologies/o-new', { tall: 'phone' }),
-  xlOntologyShot('export-menu', '/ontologies/o-supply', { action: async (p, vp) => { await p.getByRole('button', { name: vp === 'phone' ? 'More' : 'Export', exact: true }).click(); await p.waitForTimeout(500); } }),
+  xlOntologyShot('export-menu', '/ontologies/o-supply', { dialog: true, action: async (p, vp) => { await headerAction(p, vp, 'Export'); await p.waitForTimeout(700); } }),
   xlOntologyShot('import-pick', '/ontologies/o-new', { dialog: true, action: async (p) => { await p.getByRole('button', { name: 'Start from Excel' }).click(); await p.waitForTimeout(500); } }),
   xlOntologyJob('import-checking', xlOntologyCheck(null, 'running'), { dialog: true }),
   xlOntologyJob('import-preview', xlOntologyCheck(XL_ONTOLOGY_REPORT), { dialog: true }),
@@ -4189,6 +4189,46 @@ const EXCEL_ONTOLOGY_SHOTS = [
     jobId: 'o-i', kind: 'import', file: null, report: { ...XL_ONTOLOGY_REPORT, modelVersion: 5 },
     progress: xlProgress('excel_import', 'completed', ['read_file', 'check_document', 'save', 'update_graph'].map((k) => xlStep(k, 'done'))),
   }),
+];
+
+// #1513: the Export window of an ontology and the cards of its package (mocks 13, 18 and 19 of from-connection-to-answer).
+const PACKAGE_STEPS = (states, tables) =>
+  ['read_content', 'read_model', 'write_package', 'store_file'].map((k, i) => xlStep(k, states[i], k === 'read_model' && tables ? { done: tables, total: 11 } : {}));
+const packageJob = (status, states, extra = {}, tables = null) => ({
+  jobId: 'p-1', kind: 'export', report: null,
+  file: status === 'completed' ? { name: 'supplier-management.knecta.zip', size: 188_416, version: 9, availableUntil: new Date(now + 86_400_000).toISOString() } : null,
+  progress: xlProgress('package_export', status, PACKAGE_STEPS(states, tables), { percent: status === 'completed' ? 100 : 45, ...extra }),
+});
+const PACKAGE_TABLES = ['suppliers', 'contracts', 'purchase_orders', 'certifications'].map((dataset, i) => ({
+  dataset, concepts: [{ ontologyId: 'o-supply', name: `C${i}`, displayName: `C${i}` }],
+}));
+const packageShot = (name, { job = null, hidden = false, choose = null } = {}) => {
+  const rest = CONNECT_DATA.respond('connected');
+  return {
+    name: `package-${name}`, path: job ? `/ontologies/o-supply?package=${job.jobId}` : '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 2500, dialog: !job,
+    respond: (method, path, body) => {
+      if (job && method === 'GET' && /\/package\/jobs\/p-1$/.test(path)) return job;
+      if (/\/semantic-models\/m-procurement\/ontologies$/.test(path)) return { items: [], hidden: 0, tables: PACKAGE_TABLES };
+      const answer = rest(method, path, body);
+      if (hidden && method === 'GET' && /\/ontologies\/o-supply$/.test(path)) return { ...answer, semanticModelId: undefined, semanticModel: { hidden: true } };
+      return answer;
+    },
+    action: job
+      ? undefined
+      : async (p, vp) => {
+          await headerAction(p, vp, 'Export');
+          if (choose) await p.getByRole('radio', { name: choose }).check();
+          await p.waitForTimeout(700);
+        },
+  };
+};
+const PACKAGE_SHOTS = [
+  packageShot('export'),
+  packageShot('export-hidden-model', { hidden: true }),
+  packageShot('export-files', { choose: 'Separate files' }),
+  packageShot('running', { job: packageJob('running', ['done', 'running', 'waiting', 'waiting'], {}, 7) }),
+  packageShot('ready', { job: packageJob('completed', ['done', 'done', 'done', 'done'], {}, 11) }),
+  packageShot('failed', { job: packageJob('failed', ['done', 'done', 'failed', 'skipped'], { errorCode: 'package_too_large' }, 11) }),
 ];
 
 // #1511: the same window over a YAML or JSON file, with its data links.
@@ -5669,6 +5709,7 @@ const SHOTS = [
   },
   ...EXCEL_SHOTS,
   ...EXCEL_ONTOLOGY_SHOTS,
+  ...PACKAGE_SHOTS,
   ...ONTOLOGY_FILE_SHOTS,
   // ACC.9 (#1383): owner and access in the lists, the Share dialog, and a model without its connection.
   ...accessShots({ ago, page, adminPermissions: ADMIN_PERMISSIONS, smField, smExt, smRow, smCounts, concept, link, answerCard: answerCardChatDetail }),
@@ -5750,6 +5791,8 @@ try {
           if (body === undefined && /\/answers\/usage\/rebuild\/latest$/.test(path)) return route.fulfill({ status: 404, json: { code: 'USAGE_REBUILD_NOT_FOUND', message: 'No rebuild found' } });
           // Nobody exported or imported a workbook (#1266)
           if (body === undefined && /\/excel\/jobs\/latest(\?|$)/.test(path)) return route.fulfill({ status: 404, json: { code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' } });
+          // Nobody exported a package (#1513)
+          if (body === undefined && /\/package\/jobs\/latest(\?|$)/.test(path)) return route.fulfill({ status: 404, json: { code: 'EXCEL_JOB_NOT_FOUND', message: 'No export job found' } });
           if (body === undefined) body = respond(req.method(), path);
           body = withAccess(path, body);
           // The saved theme wins over localStorage once settings load, so the
