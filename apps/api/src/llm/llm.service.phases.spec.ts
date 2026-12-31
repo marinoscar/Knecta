@@ -183,7 +183,14 @@ describe('LlmService per-phase models', () => {
       expect(withoutReasoning).toBeNull();
     });
 
-    it('Azure OpenAI: the Responses API only when the API version has it', async () => {
+    it('Azure OpenAI switched on: the Responses API at the v1 address, without an effort too (#1563)', async () => {
+      const { model, withoutReasoning } = await service.getToolCallingModel('azure_openai', undefined, 'research_scope', { responsesApi: true });
+      expect(bothParams(model)).toEqual({ responses: true, effort: 'medium' });
+      expect(bothParams(withoutReasoning)).toEqual({ responses: true, effort: 'none' });
+      for (const client of [model, withoutReasoning] as any[]) expect(client.clientConfig.baseURL).toBe('https://example.openai.azure.com/openai/v1');
+    });
+
+    it('Azure OpenAI by default: the Responses API only when the API version has it', async () => {
       const before = await service.getToolCallingModel('azure_openai', undefined, 'research_scope');
       expect(bothParams(before.model)).toEqual({ responses: false, effort: 'medium' });
       expect(bothParams(before.withoutReasoning)).toEqual({ responses: false, effort: 'none' });

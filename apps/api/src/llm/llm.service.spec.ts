@@ -138,6 +138,34 @@ describe('LlmService', () => {
           responses: expect.any(CheckedResponses),
         });
       });
+
+      it('should create it for the v1 address of azure when switched on (#1563)', async () => {
+        mockConfigService.get.mockImplementation((key: string) => {
+          if (key === 'llm.azure.apiKey') return 'test-azure-key';
+          if (key === 'llm.azure.endpoint') return 'https://test.openai.azure.com';
+          if (key === 'llm.azure.deployment') return 'gpt-4o';
+          if (key === 'llm.azure.apiVersion') return '2024-02-01';
+          return undefined;
+        });
+
+        await service.getChatModel('azure', undefined, { responsesApi: true });
+
+        expect(ChatOpenAI).toHaveBeenCalledWith({
+          apiKey: 'test-azure-key',
+          maxRetries: 3,
+          configuration: {
+            organization: null,
+            project: null,
+            baseURL: 'https://test.openai.azure.com/openai/v1',
+            defaultHeaders: { 'api-key': 'test-azure-key' },
+          },
+          modelName: 'gpt-4o',
+          temperature: 0,
+          zdrEnabled: true,
+          useResponsesApi: true,
+          responses: expect.any(CheckedResponses),
+        });
+      });
     });
 
     describe('temperature override', () => {

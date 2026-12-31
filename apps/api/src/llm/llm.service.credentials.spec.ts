@@ -120,17 +120,18 @@ describe('the credential and host of a model call (#879)', () => {
   });
 
   it.each([
-    ['openai', 'https://api.openai.com', OPENAI_OWN],
-    ['azure_openai', AZURE, AZURE_OWN],
-  ])('a saved %s provider does so on the Responses API and its fallback', async (type, host, credentials) => {
+    ['openai', 'by default', undefined, 'https://api.openai.com', OPENAI_OWN, /\/v1\/responses$/, /\/chat\/completions$/],
+    ['azure_openai', 'by default', undefined, AZURE, AZURE_OWN, /\/openai\/responses$/, /\/deployments\/[^/]+\/chat\/completions$/],
+    ['azure_openai', 'at its v1 address (#1563)', true, AZURE, AZURE_OWN, /\/openai\/v1\/responses$/, /\/openai\/v1\/responses$/],
+  ])('a saved %s provider does so on the Responses API and its fallback, %s', async (type, _name, responsesApi, host, credentials, path, fallback) => {
     const { model, withoutReasoning } = await service(saved(OWN)).getToolCallingModel(
-      type, { reasoningLevel: 'low' }, 'research_scope', { maxRetries: 0 },
+      type, { reasoningLevel: 'low' }, 'research_scope', { maxRetries: 0, responsesApi },
     );
     expect(await requestOf(model)).toEqual({ host, credentials, account: [] });
-    expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toMatch(/\/responses$/);
+    expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toMatch(path);
     fetchMock.mockClear();
     expect(await requestOf(withoutReasoning!)).toEqual({ host, credentials, account: [] });
-    expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toMatch(/\/chat\/completions$/);
+    expect(new URL(String(fetchMock.mock.calls[0][0])).pathname).toMatch(fallback);
   });
 
   it('the provider test uses the credential it is given', async () => {

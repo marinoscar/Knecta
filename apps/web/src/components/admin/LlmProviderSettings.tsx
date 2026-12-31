@@ -11,7 +11,7 @@ import { LlmModelDialog } from './LlmModelDialog';
 import { LlmProviderCard, type LlmProviderCardActions } from './LlmProviderCard';
 import { LlmProviderDialog } from './LlmProviderDialog';
 import { llmErrorText, type LlmErrorSubject } from './llmErrors';
-import { OpenAiApiSetting } from './OpenAiApiSetting';
+import { OPENAI_API_KINDS, OpenAiApiSetting, type OpenAiApiKind } from './OpenAiApiSetting';
 
 export interface LlmProviderSettingsProps {
   /** "Add provider" of the page header was pressed. */
@@ -121,8 +121,9 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
   };
 
   const loadingFirst = isLoading && providers.length === 0;
-  // With no saved provider the environment may name OpenAI; after a failed load nothing is known.
-  const mayUseOpenAi = providers.length === 0 ? !isLoading && !error : providers.some((p) => p.type === 'openai');
+  // With no saved provider the environment may name either; after a failed load nothing is known.
+  const mayUse = (type: OpenAiApiKind) => (providers.length === 0 ? !isLoading && !error : providers.some((p) => p.type === type));
+  const openAiApis = OPENAI_API_KINDS.filter(mayUse);
   return (
     <>
       <ErrorBanner error={error} onRetry={refresh} />
@@ -143,7 +144,7 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
         </Stack>
       )}
 
-      {mayUseOpenAi && <OpenAiApiSetting />}
+      {openAiApis.length > 0 && <OpenAiApiSetting kinds={openAiApis} />}
 
       {(adding || editing) && (
         <LlmProviderDialog

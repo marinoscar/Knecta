@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, ApiError } from '../services/api';
 import { SystemSettings } from '../types';
 
@@ -14,6 +14,8 @@ interface UseSystemSettingsReturn {
 
 export function useSystemSettings(): UseSystemSettingsReturn {
   const [settings, setSettings] = useState<SystemSettings | null>(null);
+  /** The last version read or written, also before the next render: saves that wait for each other send the current one. */
+  const version = useRef(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -23,6 +25,7 @@ export function useSystemSettings(): UseSystemSettingsReturn {
       setIsLoading(true);
       setError(null);
       const data = await api.get<SystemSettings>('/system-settings');
+      version.current = data.version;
       setSettings(data);
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
@@ -50,10 +53,11 @@ export function useSystemSettings(): UseSystemSettingsReturn {
 
         const data = await api.patch<SystemSettings>('/system-settings', updates, {
           headers: {
-            'If-Match': settings.version.toString(),
+            'If-Match': version.current.toString(),
           },
         });
 
+        version.current = data.version;
         setSettings(data);
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) {
@@ -77,6 +81,7 @@ export function useSystemSettings(): UseSystemSettingsReturn {
         setError(null);
 
         const data = await api.put<SystemSettings>('/system-settings', newSettings);
+        version.current = data.version;
         setSettings(data);
       } catch (err) {
         const message = err instanceof ApiError ? err.message : 'Failed to save settings';

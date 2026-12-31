@@ -2353,8 +2353,8 @@ const systemSettings = {
   changeHistory: { retentionDays: 365, fullCopyEvery: 25 },
   // Who can reach what (#1384): as a new installation starts.
   access: { publicChatLinks: { enabled: false }, contributorsCreateConnections: false },
-  // How OpenAI is called (#1562): as the API starts.
-  llm: { openaiResponsesApi: { enabled: true } },
+  // How OpenAI and Azure OpenAI are called (#1562, #1563): as the API starts.
+  llm: { openaiResponsesApi: { enabled: true }, azureOpenaiResponsesApi: { enabled: false } },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -5541,8 +5541,8 @@ const SHOTS = [
   { name: 'admin-authentication-turn-off', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('switch', { name: 'Allow email and password sign-in' }).click(); await p.waitForTimeout(500); } },
   // MDL.5 (#1391): the providers with their models; mocks 01 to 04 and 16 of docs/ux/mocks/model-selection.
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
-  // #1562: the way back to Chat Completions is shown only with an OpenAI provider.
-  { name: 'admin-llm-openai-api', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (m, p) => (m === 'GET' && /\/llm\/providers(\?|$)/.test(p) ? { providers: [{ ...adminLlmProviders[1], type: 'openai', name: 'OpenAI' }] } : undefined), action: async (p) => { await p.getByRole('switch', { name: 'Use the Responses API' }).waitFor(); } },
+  // #1562, #1563: the way back to Chat Completions, one switch for each of the two provider types that is saved.
+  { name: 'admin-llm-openai-api', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (m, p) => (m === 'GET' && /\/llm\/providers(\?|$)/.test(p) ? { providers: [{ ...adminLlmProviders[1], type: 'openai', name: 'OpenAI', lastTestChecks: allChecksPassed }, adminLlmProviders[1]] } : undefined), action: async (p) => { await p.getByRole('switch', { name: 'Use the Responses API for Azure OpenAI' }).waitFor(); } },
   // DA6.5 (#849): the three checks of a provider's last test, opened from its card.
   { name: 'admin-llm-provider-checks', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /^Last test of Azure/ }).click(); await p.waitForTimeout(500); } },
   { name: 'admin-llm-provider-add', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillOwnServer(p); await p.getByLabel(/^API key/).fill('sample-key-of-the-server'); await p.getByRole('button', { name: 'Test', exact: true }).click(); await p.getByText(/^Test passed/).waitFor(); await p.waitForTimeout(400); } },

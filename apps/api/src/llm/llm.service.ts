@@ -15,12 +15,12 @@ import {
   DatabricksProviderConfig,
 } from './types/provider-config.types';
 import {
-  azureBuiltInToolFields,
   azureResponsesFields,
   createOpenAiChatModel,
   MaxCompletionTokensCompletions,
   type ToolCallingMode,
 } from './openai-chat-factory';
+import { AZURE_V1_ADVICE, azureV1Fields, isAzureV1Unanswered } from './azure-v1';
 import { anthropicLimitFields, outputTokenLimit } from './output-limit';
 import { credentialsOf, rememberCredentials } from './credential-redaction';
 import type { ProviderTestModels } from './provider-test';
@@ -42,6 +42,7 @@ import type { ModelNotice } from './model-choice.service';
 import type { PinnedModel, PinnedProvider } from './pinned-model';
 import { isProviderId, type ProviderRef } from './provider-ref';
 import type { PriceOverride } from './pricing';
+import type { LlmSettings } from '../common/schemas/settings.schema';
 import { statedWindowOf, type RegisteredModelFacts } from './registered-model-facts';
 import {
   ModelStepConfig,
@@ -150,10 +151,11 @@ export interface ChatClientOptions {
    */
   toolCalling?: ToolCallingMode;
   /**
-   * #1562: whether OpenAI is called through the Responses API; the other
-   * providers do not read it. Absent: `getChatModel` reads the system setting,
-   * `getChatModelFromConfig` takes the default (on). Set by code that builds
-   * several clients, so that one reading holds for all of them.
+   * Whether OpenAI (#1562) or Azure OpenAI (#1563) is called through the
+   * Responses API; the other providers do not read it. Absent: `getChatModel`
+   * reads the system setting, `getChatModelFromConfig` takes the default (on
+   * for OpenAI, off for Azure OpenAI). Set by code that builds several clients,
+   * so that one reading holds for all.
    */
   responsesApi?: boolean;
 }
@@ -221,6 +223,12 @@ function usesOpenAiGateway(): boolean {
   }
 }
 
+/** The switch of the API a provider type is called through (`llm` block of the system settings). */
+const OPENAI_API_SWITCHES: Partial<Record<string, keyof LlmSettings>> = {
+  openai: 'openaiResponsesApi',
+  azure_openai: 'azureOpenaiResponsesApi',
+};
+
 /** A missing, empty or blank credential. The clients take an empty string as set. */
 function isBlank(credential: unknown): boolean {
   return typeof credential !== 'string' || credential.trim() === '';
@@ -286,14 +294,16 @@ export class LlmService {
   }
 
   /**
-   * `client` with the API OpenAI is called through (#1562), read from
-   * PostgreSQL each time and never kept: a switch holds on every server for
-   * the next client. A run keeps the clients it started with.
+   * `client` with the API OpenAI (#1562) or Azure OpenAI (#1563) is called
+   * through, each by its own switch, read from PostgreSQL each time and never
+   * kept: a switch holds on every server for the next client. A run keeps the
+   * clients it started with.
    */
   private async withOpenAiApi(type: string, client: ChatClientOptions | undefined): Promise<ChatClientOptions | undefined> {
-    if (type !== 'openai' || client?.responsesApi !== undefined || !this.systemSettings) return client;
-    const { openaiResponsesApi } = await this.systemSettings.getLlmSettings();
-    return { ...client, responsesApi: openaiResponsesApi.enabled };
+    const key = OPENAI_API_SWITCHES[TYPE_ALIASES[type] ?? type];
+    if (!key || client?.responsesApi !== undefined || !this.systemSettings) return client;
+    const settings = await this.systemSettings.getLlmSettings();
+    return { ...client, responsesApi: settings[key].enabled };
   }
 
   /** `llm.maxRetries` (`LLM_MAX_RETRIES`, default 3): retries of a model request. */
@@ -305,8 +315,8 @@ export class LlmService {
   /**
    * Create a model from a raw (already decrypted) config object.
    * Used by the test endpoint which already holds the decrypted config. Its
-   * output limit is its own: no stated window lowers it. The setting for
-   * OpenAI's API is not read here (`ChatClientOptions.responsesApi`).
+   * output limit is its own: no stated window lowers it. The settings for
+   * the API of OpenAI and Azure OpenAI are not read here (`ChatClientOptions.responsesApi`).
    */
   getChatModelFromConfig(type: string, config: any, client?: ChatClientOptions, named?: NamedModel): BaseChatModel {
     const maxRetries = this.configService.get<number>('llm.maxRetries') ?? 3;
@@ -336,9 +346,17 @@ export class LlmService {
     );
     // Its config names no model: a registered one gives its name, else there is only the server to reach
     const own = type === 'openai_compatible' ? { ...(config as OpenAICompatibleProviderConfig & { model?: string }), ...(named?.model ? { model: named.model } : {}) } : null;
+    let azureV1 = false;
     return {
+      ...((TYPE_ALIASES[type] ?? type) === 'azure_openai'
+        ? { advice: { connection: (error: unknown) => (azureV1 && isAzureV1Unanswered(error) ? AZURE_V1_ADVICE : undefined) } }
+        : {}),
       ...(own ? this.ownServerTest(own, agentConfig, client) : {}),
-      connection: async () => this.getChatModelFromConfig(type, config, await this.withOpenAiApi(type, { ...client, reasoningSummary: false }), named),
+      connection: async () => {
+        const options = await this.withOpenAiApi(type, { ...client, reasoningSummary: false });
+        azureV1 = options?.responsesApi ?? false;
+        return this.getChatModelFromConfig(type, config, options, named);
+      },
       structuredOutput: async () => {
         const { config: resolved } = await tested.resolvePhaseConfig(type, agentConfig, 'router');
         return tested.getChatModel(type, resolved, client);
@@ -533,9 +551,9 @@ export class LlmService {
 
   /**
    * The model of one Data Agent phase for binding function tools (#848). With
-   * a reasoning effort, OpenAI and Azure OpenAI (where the API version has it)
-   * use the Responses API: Chat Completions refuses tools with an effort on
-   * newer models. Call it with `invoke`: a streamed reply does not carry the
+   * a reasoning effort, OpenAI and Azure OpenAI (at the deployment address: where
+   * the API version has it) use the Responses API: Chat Completions refuses
+   * tools with an effort on newer models. Call it with `invoke`: a streamed reply does not carry the
    * reasoning the next turn sends back. Structured calls keep the model of
    * `getPhaseModels`.
    */
@@ -750,32 +768,7 @@ export class LlmService {
           );
         }
         const model = runtimeConfig?.lookupModel || runtimeConfig?.model || deploymentLookupName(dbConfig, deployment);
-        const version = apiVersion || '2024-02-01';
-
-        const fields = {
-          apiKey,
-          maxRetries,
-          ...(timeout ? { timeout } : {}),
-          ...maxTokensField(limitOf(model)),
-          configuration: {
-            ...NO_OPENAI_ACCOUNT,
-            baseURL: `${endpoint}/openai/deployments/${deployment}`,
-            defaultQuery: { 'api-version': version },
-            defaultHeaders: { 'api-key': apiKey },
-          },
-        };
-        const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion: version });
-
-        return this.recordingUsage('azure_openai', model, createOpenAiChatModel({
-          fields,
-          // #848: without the Responses API a tool call starts on Chat Completions, as before
-          ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
-          builtInToolFields: azureBuiltInToolFields(fields, { endpoint, deployment }),
-          capabilityModel: model,
-          reasoningLevel: runtimeConfig?.reasoningLevel,
-          temperature: runtimeConfig?.temperature,
-          effortIsDefault: runtimeConfig?.effortIsDefault,
-        }).model);
+        return this.createAzureModel({ apiKey, endpoint, deployment, apiVersion, model, maxTokens: limitOf(model), timeout, maxRetries }, runtimeConfig, client);
       }
 
       case 'snowflake_cortex': {
@@ -873,6 +866,67 @@ export class LlmService {
   }
 
   /**
+   * An Azure OpenAI client, saved or of the environment. By default calls
+   * go to the deployment address with the API version. With
+   * `llm.azureOpenaiResponsesApi.enabled` on (#1563) every call goes to the v1
+   * Responses address, whatever API version is saved.
+   */
+  private createAzureModel(
+    azure: {
+      apiKey: string;
+      endpoint: string;
+      deployment: string;
+      apiVersion?: string;
+      /** Name for lookups and records */
+      model: string;
+      maxTokens: number | undefined;
+      timeout: number | undefined;
+      maxRetries: number;
+    },
+    config: LlmModelConfig | undefined,
+    client: ChatClientOptions | undefined,
+  ): BaseChatModel {
+    const { apiKey, endpoint, deployment, model, timeout, maxRetries } = azure;
+    const apiVersion = azure.apiVersion || '2024-02-01';
+    const fields = {
+      apiKey,
+      maxRetries,
+      ...(timeout ? { timeout } : {}),
+      ...maxTokensField(azure.maxTokens),
+      configuration: {
+        ...NO_OPENAI_ACCOUNT,
+        baseURL: `${endpoint}/openai/deployments/${deployment}`,
+        defaultQuery: { 'api-version': apiVersion },
+        defaultHeaders: { 'api-key': apiKey },
+      },
+    };
+    const v1Fields = azureV1Fields(fields, { endpoint, deployment });
+    const settings = {
+      capabilityModel: model,
+      reasoningLevel: config?.reasoningLevel,
+      temperature: config?.temperature,
+      effortIsDefault: config?.effortIsDefault,
+    };
+    if (client?.responsesApi ?? false) {
+      return this.recordingUsage('azure_openai', model, createOpenAiChatModel({
+        fields: { ...fields, ...v1Fields },
+        azureV1: true,
+        toolCalling: client?.toolCalling,
+        ...settings,
+      }).model);
+    }
+
+    const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion });
+    return this.recordingUsage('azure_openai', model, createOpenAiChatModel({
+      fields,
+      // #848: without the Responses API a tool call starts on Chat Completions, as before
+      ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
+      builtInToolFields: v1Fields,
+      ...settings,
+    }).model);
+  }
+
+  /**
    * Legacy path: create a model from environment variables.
    */
   private createModelFromEnv(
@@ -960,38 +1014,17 @@ export class LlmService {
         const deployment =
           config?.model ||
           this.configService.get<string>('llm.azure.deployment');
-        const apiVersion =
-          this.configService.get<string>('llm.azure.apiVersion') ||
-          '2024-02-01';
+        const apiVersion = this.configService.get<string>('llm.azure.apiVersion');
 
-        if (isBlank(apiKey) || !endpoint || !deployment) {
+        if (!apiKey || isBlank(apiKey) || !endpoint || !deployment) {
           throw new BadRequestException('Azure OpenAI not fully configured');
         }
 
-        const fields = {
-          apiKey,
-          maxRetries,
-          ...(timeout ? { timeout } : {}),
-          ...maxTokensField(limitOf(deployment)),
-          configuration: {
-            ...NO_OPENAI_ACCOUNT,
-            baseURL: `${endpoint}/openai/deployments/${deployment}`,
-            defaultQuery: { 'api-version': apiVersion },
-            defaultHeaders: { 'api-key': apiKey },
-          },
-        };
-        const responsesFields = azureResponsesFields(fields, { endpoint, deployment, apiVersion });
-
-        return this.recordingUsage('azure_openai', deployment, createOpenAiChatModel({
-          fields,
-          // #848: without the Responses API a tool call starts on Chat Completions, as before
-          ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
-          builtInToolFields: azureBuiltInToolFields(fields, { endpoint, deployment }),
-          capabilityModel: deployment,
-          reasoningLevel: config?.reasoningLevel,
-          temperature: config?.temperature,
-          effortIsDefault: config?.effortIsDefault,
-        }).model);
+        return this.createAzureModel(
+          { apiKey, endpoint, deployment, apiVersion, model: deployment, maxTokens: limitOf(deployment), timeout, maxRetries },
+          config,
+          client,
+        );
       }
 
       default:

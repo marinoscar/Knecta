@@ -368,6 +368,9 @@ export const SystemSettingsSchema = component(
       openaiResponsesApi: z.object({
         enabled: z.boolean().describe('On: every chat call to OpenAI uses the Responses API. Off: only what needs it does, such as web search; the rest goes through Chat Completions. The other providers do not read it.'),
       }),
+      azureOpenaiResponsesApi: z.object({
+        enabled: z.boolean().describe('On: every chat call to Azure OpenAI uses the Responses API at `<endpoint>/openai/v1`, whatever API version is saved. Off: calls go to the address of the deployment with the saved API version; only web search and, where that version has the Responses API, function tools with a reasoning effort use it.'),
+      }),
     }),
     updatedAt: dateTime(),
     updatedBy: z.object({

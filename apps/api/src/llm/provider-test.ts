@@ -53,7 +53,7 @@ export interface ProviderTestModels {
   /** `openai_compatible`: the same model with each other way to ask for a structured reply, in the order to try. */
   otherStructuredOutput?: Array<{ way: StructuredOutputWay; model(): Promise<BaseChatModel> }>;
   /** What an administrator can do about a failed check. */
-  advice?: Partial<Record<'structuredOutput' | 'toolCalling', string>>;
+  advice?: Partial<Record<'structuredOutput' | 'toolCalling', string>> & { connection?(error: unknown): string | undefined };
   /** Set when there is no model to ask: only whether the provider answers is checked. Returns the message of a pass. */
   reachability?(signal: AbortSignal): Promise<string>;
 }
@@ -86,11 +86,18 @@ export async function runProviderChecks(
   redact: (text: string) => string,
 ): Promise<ProviderTestResult> {
   const endsAt = Date.now() + PROVIDER_TEST_TIMEOUT_MS;
+  let connectionAdvice: string | undefined;
   const connection = await runCheck(redact, endsAt, async (signal) => {
     if (models.reachability) return models.reachability(signal);
     const model = await models.connection();
-    await model.invoke('Say "hello" in one word.', { signal });
+    try {
+      await model.invoke('Say "hello" in one word.', { signal });
+    } catch (error) {
+      connectionAdvice = models.advice?.connection?.(error);
+      throw error;
+    }
   });
+  if (connection.status === 'failed') addAdvice(connection, connectionAdvice);
   if (connection.status !== 'passed') {
     const skipped: ProviderCheck = { status: 'skipped', message: 'Not run: the connection failed.' };
     return {

@@ -1,12 +1,14 @@
 /**
- * #1562: LlmService reads `llm.openaiResponsesApi.enabled` for the provider
- * type `openai` only, each time it builds clients and once for all of them, and
+ * #1562, #1563: LlmService reads `llm.openaiResponsesApi.enabled` for the
+ * provider type `openai` and `llm.azureOpenaiResponsesApi.enabled` for
+ * `azure_openai` only, each time it builds clients and once for all of them, and
  * keeps nothing: a switch holds on every server for the next client.
  */
 import { json, responseObject } from '../../test/helpers/openai-wire';
 import { DEFAULT_SYSTEM_SETTINGS } from '../common/types/settings.types';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { LlmService } from './llm.service';
+import { runProviderChecks } from './provider-test';
 
 const CONFIGS: Record<string, Record<string, unknown>> = {
   openai: { apiKey: 'k', model: 'gpt-5.2' },
@@ -40,7 +42,8 @@ function server(db = store(), saved: Record<string, unknown> | null = CONFIGS) {
     undefined,
     settings,
   );
-  const turn = (enabled: boolean) => settings.patchSettings({ llm: { openaiResponsesApi: { enabled } } }, 'admin');
+  const turn = (enabled: boolean, key: 'openaiResponsesApi' | 'azureOpenaiResponsesApi' = 'openaiResponsesApi') =>
+    settings.patchSettings({ llm: { [key]: { enabled } } }, 'admin');
   return { llm, settings, read, turn };
 }
 
@@ -68,7 +71,7 @@ describe('the setting for the API OpenAI is called through (#1562)', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['anthropic', 'azure_openai', 'snowflake_cortex', 'databricks', 'openai_compatible'])('is not read for %s', async (type) => {
+  it.each(['anthropic', 'snowflake_cortex', 'databricks', 'openai_compatible'])('is not read for %s', async (type) => {
     const { llm, read } = server();
     await llm.getChatModel(type);
     await llm.getPhaseModels(type, {});
@@ -95,6 +98,74 @@ describe('the setting for the API OpenAI is called through (#1562)', () => {
 
     await first.turn(true);
     expect(usesResponses(await second.llm.getChatModel('openai'))).toBe(true);
+  });
+
+  it('each switch is for its own provider type, and holds for the next client of another server (#1563)', async () => {
+    const db = store();
+    const first = server(db);
+    const second = server(db);
+    const state = async () => [usesResponses(await second.llm.getChatModel('openai')), usesResponses(await second.llm.getChatModel('azure'))];
+    // Nothing stored: OpenAI on, Azure OpenAI off
+    expect(await state()).toEqual([true, false]);
+    await first.turn(true, 'azureOpenaiResponsesApi');
+    expect(await state()).toEqual([true, true]);
+    await first.turn(false);
+    expect(await state()).toEqual([false, true]);
+    await first.turn(true);
+    await first.turn(false, 'azureOpenaiResponsesApi');
+    expect(await state()).toEqual([true, false]);
+
+    second.read.mockClear();
+    await second.llm.getPhaseModels('azure_openai', { phases: { router: { reasoningLevel: 'low' }, sql: { reasoningLevel: 'high' } } });
+    expect(second.read).toHaveBeenCalledTimes(1);
+  });
+
+  describe('the provider test of Azure OpenAI (#1563)', () => {
+    const realFetch = globalThis.fetch;
+    afterEach(() => {
+      globalThis.fetch = realFetch;
+    });
+    const test = async (enabled: boolean | undefined, answer: () => Promise<Response>) => {
+      const urls: string[] = [];
+      globalThis.fetch = (async (url: any) => {
+        urls.push(String(url));
+        return answer();
+      }) as typeof fetch;
+      const { llm, turn } = server();
+      if (enabled !== undefined) await turn(enabled, 'azureOpenaiResponsesApi');
+      const result = await runProviderChecks(llm.getProviderTestModels('azure_openai', CONFIGS.azure_openai, undefined, { maxRetries: 0 }), (text) => text.replaceAll('sk-secret', '***'));
+      return { url: urls[0], ...result };
+    };
+    const notFound = async () => json({ error: { code: '404', message: 'Resource not found sk-secret' } }, 404);
+
+    it.each([
+      ['a 404', notFound],
+      ['no connection', async () => Promise.reject(new TypeError('fetch failed'))],
+    ])('says what to do when the v1 address does not answer: %s', async (_name, answer) => {
+      const { url, success, message, checks } = await test(true, answer);
+      expect(url).toBe('https://x.openai.azure.com/openai/v1/responses');
+      expect(success).toBe(false);
+      expect(message).toContain('did not answer at its v1 address');
+      expect(message).toContain('switch off the Responses API for Azure OpenAI under Administration > LLM providers');
+      expect(message).not.toContain('sk-secret');
+      expect(checks.connection.message).toBe(message);
+    });
+
+    it.each([
+      ['a wrong key', async () => json({ error: { code: '401', message: 'Access denied' } }, 401)],
+      ['a deployment that does not exist', async () => json({ error: { code: 'DeploymentNotFound', message: 'The API deployment for this resource does not exist.' } }, 404)],
+    ])('does not say so for %s', async (_name, answer) => {
+      expect((await test(true, answer)).message).not.toContain('v1 address');
+    });
+
+    it.each([
+      ['nothing stored', undefined],
+      ['the switch off', false],
+    ])('goes to the deployment address with %s, and says nothing of v1', async (_name, enabled) => {
+      const { url, message } = await test(enabled, notFound);
+      expect(url).toBe('https://x.openai.azure.com/openai/deployments/prod/chat/completions?api-version=2025-04-01-preview');
+      expect(message).not.toContain('v1 address');
+    });
   });
 
   it('the provider test calls OpenAI as real calls do', async () => {

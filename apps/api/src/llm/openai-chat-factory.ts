@@ -72,8 +72,9 @@ export interface OpenAiChatModelInput {
    * the effort and sends it through the Responses API, because newer models
    * refuse function tools with an effort in Chat Completions; a model that
    * takes no effort stays on Chat Completions. `no_reasoning` is the fallback:
-   * Chat Completions with effort `none`, sent whatever the capability table
-   * says, since leaving it out means the model's own default effort.
+   * Chat Completions (with `azureV1` the Responses API) with effort `none`,
+   * sent whatever the capability table says, since leaving it out means the
+   * model's own default effort.
    */
   toolCalling?: ToolCallingMode;
   /**
@@ -83,11 +84,18 @@ export interface OpenAiChatModelInput {
    * Completions. Absent or false: the library's own choice, as above.
    */
   responsesApi?: boolean;
+  /**
+   * #1563: `fields` are those of the v1 address of Azure OpenAI
+   * (`azureV1Fields`; system setting `llm.azureOpenaiResponsesApi.enabled`).
+   * Every call uses the Responses API, `no_reasoning` included: there is no
+   * deployment address to go back to.
+   */
+  azureV1?: boolean;
   /** Azure OpenAI: the fields that differ on the Responses API (its address has no deployment in it). */
   responsesFields?: Record<string, any>;
   /**
    * Azure OpenAI: the fields that differ on a call that goes to the Responses
-   * API because a built-in tool is bound (web search, `azureBuiltInToolFields`).
+   * API because a built-in tool is bound (web search, `azureV1Fields`).
    * Such a call keeps no state on the server.
    */
   builtInToolFields?: Record<string, any>;
@@ -138,20 +146,15 @@ export function azureResponsesFields(
 }
 
 /**
- * The `builtInToolFields` of an Azure OpenAI client. Built-in tools are served
- * by the v1 API only (Microsoft Learn, "Web search with the Responses API"):
- * `<endpoint>/openai/v1/responses`, with no dated `api-version`, and the
- * deployment in the body as `model`.
+ * Azure OpenAI at the v1 address asks for a structured reply with a function
+ * the model must call, as its Chat Completions clients always did. Microsoft
+ * documents length and range keywords, which Knecta's schemas have, as not
+ * supported in a strict JSON schema there, and not every model takes one.
  */
-export function azureBuiltInToolFields(
-  fields: Record<string, any>,
-  azure: { endpoint: string; deployment: string },
-): Record<string, any> {
-  const { defaultQuery: _apiVersion, ...configuration } = fields.configuration ?? {};
-  return {
-    modelName: azure.deployment,
-    configuration: { ...configuration, baseURL: `${azure.endpoint.replace(/\/+$/, '')}/openai/v1` },
-  };
+class FunctionStructuredChatOpenAI extends ChatOpenAI {
+  override withStructuredOutput(schema: any, config?: any): any {
+    return super.withStructuredOutput(schema, { ...config, method: config?.method ?? 'functionCalling' });
+  }
 }
 
 /**
@@ -173,7 +176,8 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
   const settings: OpenAiRequestSettings = withoutReasoning ? { effort: 'none' } : resolved;
   const responsesForTools = input.toolCalling === 'reasoning' && settings.effort !== undefined;
   const everyCall =
-    input.responsesApi === true && input.toolCalling !== 'no_reasoning' && !CHAT_COMPLETIONS_ONLY.test((input.fields.modelName ?? '').trim().toLowerCase());
+    input.azureV1 === true ||
+    (input.responsesApi === true && input.toolCalling !== 'no_reasoning' && !CHAT_COMPLETIONS_ONLY.test((input.fields.modelName ?? '').trim().toLowerCase()));
 
   const fields: Record<string, any> = {
     ...input.fields,
@@ -204,5 +208,5 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
     fields.responses = new ExplicitReasoningResponses({ ...responsesOnly, ...input.builtInToolFields });
   }
 
-  return { model: new ChatOpenAI(fields), settings };
+  return { model: input.azureV1 ? new FunctionStructuredChatOpenAI(fields) : new ChatOpenAI(fields), settings };
 }

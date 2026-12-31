@@ -813,21 +813,22 @@ The optional `access` block of system settings (`accessSettingsSchema` in `apps/
 
 ### LLM providers (`llm`, #1562)
 
-The optional `llm` block of system settings (`llmSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds one switch. What it changes is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#the-api-openai-is-called-through-1562).
+The optional `llm` block of system settings (`llmSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds two switches. What they change is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#the-api-openai-is-called-through-1562) and, for Azure OpenAI, in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#azure-openai).
 
 | Key | Default | Type | Effect |
 |-----|---------|------|--------|
 | `openaiResponsesApi.enabled` | `true` | boolean | On, chat calls to OpenAI go to the Responses API. Off, they go through Chat Completions, as before #1562. Azure OpenAI and the other providers do not read it |
+| `azureOpenaiResponsesApi.enabled` | `false` | boolean | On, chat calls to Azure OpenAI go to the Responses API at `<endpoint>/openai/v1`, whatever API version is saved (#1563). Off, they go to the deployment address with the saved API version, as before; web search and, where that version has the Responses API, function tools with a reasoning effort still use the Responses API |
 
-- Administrators change it at Administration > LLM providers, in the section **OpenAI API**.
-- **At once:** it is read from the database each time a model client is built, never from a cache, so a change counts on every server. A running answer or job keeps the clients it started with.
-- PATCH merges the block. **A PUT that leaves out the block or the switch keeps the stored value**, so the way back is not undone silently.
-- A stored block that is invalid means the default, on.
-- After an update, check the switch: a server of an older version that saves settings while old and new servers run side by side drops the block, which switches it on again.
-- The audit row of a change (`system_settings:patch` or `system_settings:replace`) has `openaiResponsesApi: { from, to }`, only when it changed.
+- Administrators change them at Administration > LLM providers, in the section **OpenAI API**.
+- **At once:** they are read from the database each time a model client is built, never from a cache, so a change counts on every server. A running answer or job keeps the clients it started with.
+- PATCH merges the block. **A PUT that leaves out the block or a switch keeps the stored value**, so a choice is not undone silently.
+- A stored block that is invalid means the defaults: the OpenAI switch on, the Azure OpenAI switch off.
+- After an update, check the switches: a server of an older version that saves settings while old and new servers run side by side drops what it does not know (the whole block, or a version before #1563 the Azure OpenAI switch). A dropped switch is at its default again: on for OpenAI, off for Azure OpenAI.
+- The audit row of a change (`system_settings:patch` or `system_settings:replace`) has `openaiResponsesApi: { from, to }` and `azureOpenaiResponsesApi: { from, to }`, each only when it changed.
 
 ```json
-{ "llm": { "openaiResponsesApi": { "enabled": false } } }
+{ "llm": { "openaiResponsesApi": { "enabled": false }, "azureOpenaiResponsesApi": { "enabled": true } } }
 ```
 
 ### Audit Trail
@@ -1093,7 +1094,7 @@ PUT /api/system-settings
 
 **Permission**: `system_settings:write` (Admin only)
 
-`PUT` does not read `If-Match`. `ui` and `features` are required; an omitted optional block returns to its defaults (`auth.password.enabled`, the `access` switches and `llm.openaiResponsesApi.enabled` keep the stored value).
+`PUT` does not read `If-Match`. `ui` and `features` are required; an omitted optional block returns to its defaults (`auth.password.enabled`, the `access` switches and the `llm` switches keep the stored value).
 
 **Request Body**:
 ```json
