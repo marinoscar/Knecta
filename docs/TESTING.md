@@ -629,6 +629,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test, and part 2 the change history test and the semantic context journey (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
 | Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, and then the access control flow, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey" and "In the browser: access control flow") |
+| Connection to Answer in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | From a connection to an answer, and the workbook, package and YAML round trips, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: from a connection to an answer") |
 | Ontology Start in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | New ontologies from a file and domains, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: ontology start and domains") |
 | Excel Workbooks in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The Excel workbook journey through nginx, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: Excel workbooks") |
 | Query Connection in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dataset from a query on a connection the model does not read, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: a dataset from a query on another connection") |
@@ -1664,6 +1665,18 @@ xvfb-run -a node scripts/e2e/long-running.mjs --suite ontology-start
 It needs `nginx` on the path (`E2E_NGINX_BIN` overrides; `E2E_NO_NGINX=1` runs without it, which CI never does). It reaches no outside host and calls no model.
 
 **CI:** the `ontology-start-e2e` job, under the same condition as `excel-workbooks-e2e`.
+
+### In the browser: from a connection to an answer (#1515)
+
+`tests/e2e/specs/connection-to-answer.spec.ts` covers the whole path of epic #1503: a new ontology from a workbook with data links (left out and listed), the choice of a semantic model, matching concepts to tables, a table added for a concept that has none, the flow on the ontology and semantic model pages, a question, the workbook round trip, a package prepared and followed through "Work in progress", imported under new names with a reload while it runs, stopped and continued, YAML files checked while the window is closed and opened again, a file that would take data away, the first steps on a phone and a person with `use` only. It runs on the same kind of throwaway stack, ports and `E2E_*` variables as "Long-running Work", served through nginx. Work is held in the middle by locking a table of Knecta or holding statements on the warehouse, never by waiting.
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite connection-to-answer
+```
+
+The data is the small invented purchasing schema of `scripts/e2e/connection-to-answer-setup.mjs`, and the stand-in model gives the question the reply of `connection-to-answer-questions.mjs`. No provider is called.
+
+**CI:** the `connection-to-answer-e2e` job, under the same condition as `ontology-start-e2e`.
 
 ### In the browser: a dataset from a query on another connection (#1324)
 
