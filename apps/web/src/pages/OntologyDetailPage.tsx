@@ -14,9 +14,11 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { AccountTree as AccountTreeIcon, PersonAddAltOutlined as ShareIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon, TableChartOutlined as WorkbookIcon } from '@mui/icons-material';
+import { AccountTree as AccountTreeIcon, PersonAddAltOutlined as ShareIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
 import { ontologyExcelSubject, ontologyFileSubject } from '../components/excel/excelSubject';
 import { useExcelPanel } from '../components/excel/useExcelPanel';
+import { ExportOntologyDialog, type ExportScope } from '../components/ontologies/package/ExportOntologyDialog';
+import { usePackageExport } from '../components/ontologies/package/usePackageExport';
 import { getOntology, continueOntologyDeletion, exportOntologyRdf, rebuildOntology, retryOntologyBuild } from '../services/api';
 import { ItemNotFound } from '../components/access/ItemNotFound';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
@@ -126,6 +128,7 @@ export default function OntologyDetailPage() {
   const [missing, setMissing] = useState(false);
   const [startingBuild, setStartingBuild] = useState<'rebuild' | 'retry' | null>(null);
   const rebuilding = startingBuild !== null;
+  const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const sectionParam = searchParams.get('section') as Section | null;
@@ -223,10 +226,26 @@ export default function OntologyDetailPage() {
     importNote,
     onImportSeen,
   };
-  const exportFile = (scope: 'ontology' | 'mapping', format: 'yaml' | 'json') =>
-    void downloadBusiness({ scope, format }, { ontologyId: id ?? '' }).catch(() =>
-      setSnackbar({ open: true, message: `The ${scope === 'ontology' ? 'ontology' : 'data links'} could not be exported`, severity: 'error' }),
+  const exportFile = (scope: ExportScope, format: 'yaml' | 'json') =>
+    void downloadBusiness({ scope, format }, { ontologyId: id ?? '', semanticModelId: ontology?.semanticModelId }).catch(() =>
+      setSnackbar({
+        open: true,
+        message: `The ${scope === 'ontology' ? 'ontology' : scope === 'mapping' ? 'data links' : 'semantic model'} could not be exported`,
+        severity: 'error',
+      }),
     );
+  /** The model behind the ontology, as the export sees it. */
+  const exportModel = !ontology || businessOnly
+    ? null
+    : (ontology.semanticModel && 'hidden' in ontology.semanticModel) || !ontology.semanticModelId
+      ? ('hidden' as const)
+      : { id: ontology.semanticModelId, name: ontology.semanticModel?.name ?? 'Semantic model' };
+  const packageExport = usePackageExport(id ?? '', ontology?.name ?? '', {
+    enabled: canRead && !!ontology && ontology.id === id && ontology.status !== 'deleting' && hasPermission('semantic_models:read'),
+    modelName: exportModel && exportModel !== 'hidden' ? exportModel.name : null,
+    withoutLinks: businessCounts?.withData === 0,
+  });
+  const closeExport = useCallback(() => setExportOpen(false), []);
   const excel = useExcelPanel(excelSubject, { ...panel, onYaml: () => yaml.openImport() });
   const yaml = useExcelPanel(fileSubject, {
     ...panel,
@@ -658,33 +677,7 @@ export default function OntologyDetailPage() {
       onClick: excel.openImport,
       hidden: !canImport,
     },
-    {
-      key: 'export',
-      label: 'Export',
-      Icon: DownloadIcon,
-      menu: [
-        {
-          key: 'excel',
-          label: 'Excel workbook',
-          secondary: 'Edit it in Excel, then import it again',
-          Icon: WorkbookIcon,
-          iconColor: 'success.main',
-          divider: true,
-          onClick: excel.exportExcel,
-        },
-        ...(['ontology', 'mapping'] as const).flatMap((scope) =>
-          (['yaml', 'json'] as const).map((format) => ({
-            key: `${scope}-${format}`,
-            label: `${scope === 'ontology' ? 'Ontology' : 'Data links'} (${format.toUpperCase()})`,
-            divider: rdfOffered && scope === 'mapping' && format === 'json',
-            onClick: () => exportFile(scope, format),
-          })),
-        ),
-        // The RDF file holds the graph of the data, not the concepts.
-        ...(rdfOffered ? [{ key: 'rdf', label: exporting ? 'Exporting...' : 'Export to RDF', disabled: exporting, onClick: () => void handleExportRdf() }] : []),
-      ],
-      hidden: !canRead,
-    },
+    { key: 'export', label: 'Export', Icon: DownloadIcon, onClick: () => setExportOpen(true), hidden: !canRead },
     {
       key: 'rebuild',
       lesser: true,
@@ -773,6 +766,7 @@ export default function OntologyDetailPage() {
 
       {excel.status}
       {yaml.status}
+      {packageExport.status}
 
       {connectedData.result && connectedData.id === ontology.id && <ConnectedBanner ontologyId={ontology.id} result={connectedData.result} onClose={closeConnected} />}
 
@@ -1004,6 +998,29 @@ export default function OntologyDetailPage() {
 
       {excel.dialog}
       {yaml.dialog}
+      {exportOpen && canRead && (
+        <ExportOntologyDialog
+          ontologyId={ontology.id}
+          name={ontology.name}
+          model={exportModel}
+          canReadModels={hasPermission('semantic_models:read')}
+          rdfOffered={rdfOffered}
+          rdfBusy={exporting}
+          counts={businessCounts}
+          job={packageExport.job}
+          onPrepare={packageExport.prepare}
+          onWorkbook={() => {
+            closeExport();
+            excel.exportExcel();
+          }}
+          onRdf={() => {
+            closeExport();
+            void handleExportRdf();
+          }}
+          onFile={exportFile}
+          onClose={closeExport}
+        />
+      )}
       {snackbarElement}
     </Box>
   );
