@@ -214,14 +214,14 @@ test.describe('change history of a semantic model', () => {
       await chooseInMore(page, 'Import');
       // The kind of file comes first; an Excel workbook unless the person says otherwise (#1266)
       await page.getByRole('button', { name: 'YAML or JSON' }).click();
-      const dialog = page.getByRole('dialog', { name: 'Import an Ossie document' });
-      await dialog.getByRole('button', { name: 'Paste text' }).click();
-      await dialog.getByRole('textbox', { name: 'Ossie document text' }).fill(JSON.stringify(document));
-      await dialog.getByRole('radio', { name: 'JSON' }).check();
+      const dialog = page.getByRole('dialog', { name: /^Import into / });
+      await dialog.getByLabel('YAML or JSON file').setInputFiles({ name: 'modelo.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(document)) });
       await dialog.getByRole('radio', { name: /^Replace/ }).check();
-      await dialog.getByRole('button', { name: 'Dry run' }).click();
-      await expect(dialog.getByText('Dry run · nothing is saved yet')).toBeVisible();
-      await dialog.getByRole('button', { name: 'Apply import' }).click();
+      await dialog.getByRole('button', { name: 'Check the file' }).click();
+      await dialog.getByRole('button', { name: /^Import \d+ changes?$/ }).click();
+      await page.getByRole('dialog', { name: /^Remove / }).getByRole('button', { name: 'Import and remove' }).click();
+      // The import is a background job (#1536): the page says when it has ended
+      await expect(page.getByText(/^Imported \d+ changes?$/)).toBeVisible({ timeout: 60_000 });
       await expect(dialog).toBeHidden();
     });
     expect((await metric(page))?.inModel ?? false).toBe(false);
@@ -235,9 +235,9 @@ test.describe('change history of a semantic model', () => {
       await expect(dialog.getByRole('table', { name: 'What the model gains and loses' })).toBeVisible();
       await dialog.getByRole('button', { name: `Restore as version ${imported + 1}` }).click();
       await expect(restoredNotice(page)).toContainText(`The whole model is restored as version ${imported + 1}`);
-      // The history says both in words: no file name for a pasted document, and the model's own properties are no element
+      // The history says both in words, with the name of the file; the model's own properties are no element
       await expect(historyRows(page).first()).toContainText(/and the model properties from v/);
-      await expect(historyRows(page).nth(1)).toContainText('Imported a document:');
+      await expect(historyRows(page).nth(1)).toContainText('Imported modelo.json:');
     });
 
     expect(await snapshot(page)).toEqual(was);

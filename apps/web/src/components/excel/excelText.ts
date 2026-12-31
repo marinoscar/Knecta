@@ -52,6 +52,12 @@ export const FILE_STEPS: Record<string, ExcelStepWords> = {
   compare: { title: 'Compare with the ontology', detail: 'What would be added, changed and removed' },
 };
 
+/** The steps of a YAML or JSON semantic model. */
+export const MODEL_FILE_STEPS: Record<string, ExcelStepWords> = {
+  read_file: { title: 'Read the file', detail: 'Tables, fields, relationships, metrics and domains' },
+  check_document: { title: 'Check the whole model', detail: 'Everything fits together' },
+};
+
 export const UNKNOWN_STEP = 'Work on the file';
 
 export const stepWords = (key: string, overrides?: Record<string, ExcelStepWords>): ExcelStepWords =>
@@ -115,6 +121,11 @@ export const ONTOLOGY_FILE_CODES: Record<string, string> = {
   ...ONTOLOGY_CODES,
   EXCEL_JOB_RUNNING: 'A file of yours is still being worked on. Wait for it to end, or stop it.',
   WORKBOOK_OUTDATED: 'The ontology changed after this file was exported. Look at the changes and tick the box.',
+  CHECK_HAS_PROBLEMS: 'The file still has problems to fix.',
+};
+
+export const MODEL_FILE_CODES: Record<string, string> = {
+  EXCEL_JOB_RUNNING: 'A file of yours is still being worked on. Wait for it to end, or stop it.',
   CHECK_HAS_PROBLEMS: 'The file still has problems to fix.',
 };
 
