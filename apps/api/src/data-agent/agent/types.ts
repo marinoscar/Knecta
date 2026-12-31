@@ -1,3 +1,4 @@
+import type { NumberFormat } from '../../common/format/number-format';
 import type { VerifiedQueryUsed } from '../../ontologies/verified-queries/verified-query.types';
 /**
  * Multi-phase Data Agent type definitions.
@@ -334,6 +335,8 @@ export interface ResultColumn {
   /** Business label of the field from the semantic model; the name when none matched. */
   label: string;
   type: 'number' | 'date' | 'boolean' | 'string';
+  /** How its numbers are shown (NF.1); absent for another type, and on older messages. */
+  format?: NumberFormat;
 }
 
 // ─── Chart Specification Types ───
@@ -341,6 +344,8 @@ export interface ResultColumn {
 export interface ChartSeries {
   label: string;
   data: number[];
+  /** How these numbers are written; set only when it differs from the chart's `valueFormat` (NF.3). */
+  format?: NumberFormat;
 }
 
 export interface ChartSlice {
@@ -370,6 +375,14 @@ export interface ChartSpec {
    * browser. Absent on older messages.
    */
   alternatives?: Array<'bar' | 'line' | 'pie' | 'scatter'>;
+  /**
+   * How the numbers of `series`, `slices` and a scatter's `y` are written (NF.3,
+   * #1487; docs/specs/NUMBER-FORMATS.md). The numbers themselves stay raw.
+   * Absent on older messages and when the column has no format.
+   */
+  valueFormat?: NumberFormat;
+  /** How a scatter's `x` is written. Scatter only: categories are text. */
+  xFormat?: NumberFormat;
 }
 
 // ─── Verifier Artifacts ───

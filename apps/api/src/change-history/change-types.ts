@@ -110,6 +110,7 @@ export const CHANGED_FIELDS = [
   'to_columns',
   'relationship_note',
   'dimension',
+  'number_format',
   'content',
   'domains',
   'other',

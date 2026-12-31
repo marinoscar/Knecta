@@ -28,8 +28,28 @@ export interface SourceCheck {
   reason?: 'discovery_unavailable' | 'no_datasets';
 }
 
+/** How a background job follows and stops the lookup of the tables (OSL.14). */
+export interface LookUpHooks {
+  /** Told after each table listing: datasets looked up so far, of how many. */
+  onTables?: (done: number, total: number) => void;
+  /** Stops the lookup: it rejects with the reason of the signal. */
+  signal?: AbortSignal;
+  /** A table listing that takes longer fails with `SourceUnanswered`. */
+  listingLimitMs?: number;
+}
+
+/** A connection that did not answer within the limit of a job. */
+export class SourceUnanswered extends Error {
+  constructor(readonly connectionId: string) {
+    super('A connection did not answer');
+    this.name = 'SourceUnanswered';
+  }
+}
+
 /** How a new model is read and written by a caller that does more than the request (#1263). */
-export interface NewModelHooks {
+export interface NewModelHooks extends LookUpHooks {
+  /** The document over its sources, once its checks passed: what would be or was stored. */
+  onDocument?: (document: Record<string, unknown>) => void;
   /** `format` of the audit entry; else that of the request. */
   format?: string;
   /** Called before each part of the work; `save` only when not a dry run. */
@@ -39,9 +59,9 @@ export interface NewModelHooks {
 }
 
 /** The document of a request, read in the shape of either version; 422 when it cannot be. */
-export function readRequestDocument(body: { document?: string | Record<string, unknown>; format?: ImportFormat }): ReadDocument {
+export function readRequestDocument(body: { document?: string | Record<string, unknown>; format?: ImportFormat }, maxValues?: number): ReadDocument {
   try {
-    return readImportDocument(parseImportDocument(body.document, body.format));
+    return readImportDocument(parseImportDocument(body.document, body.format, maxValues));
   } catch (err) {
     if (err instanceof ImportDocumentError) {
       throw new UnprocessableEntityException({ code: err.code, message: err.message, details: { problems: err.problems } });

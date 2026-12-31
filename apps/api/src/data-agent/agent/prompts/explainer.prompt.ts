@@ -1,6 +1,7 @@
 import { PlanArtifact, StepResult, VerificationReport } from '../types';
 import { uncheckedChecksCaveat, verificationStatusOf } from '../utils/result-caveats';
 import type { EvidenceMetric } from '../evidence/types';
+import type { NumberFormat } from '../../../common/format/number-format';
 import { datasetSourceLabel } from '../utils/dataset-queries';
 
 /**
@@ -21,6 +22,77 @@ export function buildDefinitionsUsedSection(
     `\n## Definitions used\nThe metrics this answer used, as the ontology defines them. ` +
     `When you state how a metric is defined or calculated, state it only from this list; never describe a definition that is not here.\n` +
     `${lines.join('\n')}\n`
+  );
+}
+
+/** The most columns the "How to write the numbers" block describes. */
+export const NUMBER_FORMAT_MAX_COLUMNS = 30;
+
+/** A name from the result or the semantic model as one plain line. */
+const oneLine = (text: string): string => text.replace(/[`\s]+/g, ' ').trim();
+
+const decimalsText = (decimals: number): string =>
+  decimals === 0 ? 'no decimals' : decimals === 1 ? '1 decimal' : `${decimals} decimals`;
+
+/** How a number of this format is written. Every example is a fixed text, never a value of a result. */
+function writtenAs(format: NumberFormat): string {
+  const decimals = format.decimals === undefined ? '' : decimalsText(format.decimals);
+  switch (format.kind) {
+    case 'year':
+      return 'a year, written without a thousands separator (2023, never 2,023)';
+    case 'code':
+      return 'a code, written exactly as given';
+    case 'count':
+      return 'a count, with thousands separators and no decimals';
+    case 'amount':
+      return (
+        `an amount${decimals && ` with ${decimals}`}` +
+        (format.currency ? `, in ${oneLine(format.currency)}` : '; do not add a currency')
+      );
+    case 'percent':
+      return (
+        `a percent${decimals && ` with ${decimals}`}; ` +
+        (format.percentScale === 'fraction'
+          ? 'the values are fractions, so 0.125 is written 12.5%'
+          : 'the values are already percents, so 12.5 is written 12.5%')
+      );
+    case 'unit':
+      return `a quantity${format.unit ? ` in ${oneLine(format.unit)}` : ''}${decimals && `, with ${decimals}`}`;
+    default:
+      return `a number with thousands separators${decimals && ` and ${decimals}`}`;
+  }
+}
+
+/**
+ * The "How to write the numbers" block (NF.8, #1492;
+ * docs/specs/NUMBER-FORMATS.md): one line per result column whose format comes
+ * from the semantic model, the SQL or the name. A `default` format says nothing
+ * about the column and is left out. Holds column names and fixed texts, never a
+ * value. Empty string when no column is to be described: the prompt is then
+ * unchanged.
+ */
+export function buildNumberFormatsSection(stepResults: Array<Pick<StepResult, 'stepId' | 'columns'>> | null | undefined): string {
+  // By column name: the same name written the same way in several steps is one line
+  const byName = new Map<string, Map<string, number>>();
+  for (const step of stepResults ?? []) {
+    for (const column of step.columns ?? []) {
+      if (!column.format || column.format.source === 'default') continue;
+      const name = oneLine(column.name);
+      const written = byName.get(name) ?? new Map<string, number>();
+      const text = writtenAs(column.format);
+      if (!written.has(text)) written.set(text, step.stepId);
+      byName.set(name, written);
+    }
+  }
+  if (byName.size === 0) return '';
+  const lines = [...byName]
+    .slice(0, NUMBER_FORMAT_MAX_COLUMNS)
+    .flatMap(([name, written]) =>
+      [...written].map(([text, stepId]) => `- \`${name}\`${written.size > 1 ? ` (step ${stepId})` : ''}: ${text}`),
+    );
+  return (
+    `\n## How to write the numbers\n${lines.join('\n')}\n` +
+    `A rounded figure in a sentence is fine (12.5 million); tables use the formats above.\n`
   );
 }
 
@@ -91,6 +163,9 @@ export function buildExplainerPrompt(
 
   const definitionsSection = buildDefinitionsUsedSection(definitionsUsed);
 
+  // NF.8: column names and fixed texts only; empty (prompt unchanged) without a column to describe
+  const numberFormatsSection = buildNumberFormatsSection(stepResults);
+
   const preferencesSection = userPreferences && userPreferences.length > 0
     ? `\n## User Preferences\n\nTailor your response considering these user preferences:\n${userPreferences.map((p) => `- **${p.key}**: ${p.value}`).join('\n')}\n`
     : '';
@@ -108,7 +183,7 @@ Grain: ${plan.grain}
 ${resultsSection}
 
 ${verificationSection}
-${caveatsNote}${noDataNote}${buildAssumptionsSection(plan.ambiguities)}${definitionsSection}
+${caveatsNote}${noDataNote}${buildAssumptionsSection(plan.ambiguities)}${definitionsSection}${numberFormatsSection}
 ${preferencesSection}
 ## Instructions
 

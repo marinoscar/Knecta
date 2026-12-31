@@ -38,6 +38,7 @@ export const FIELD_WORD: Record<ChangedField, string> = {
   to_columns: 'join columns',
   relationship_note: 'note for AI',
   dimension: 'time settings',
+  number_format: 'number format',
   content: 'content',
   domains: 'domains',
   other: 'other properties',

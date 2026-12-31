@@ -9,6 +9,7 @@
  */
 import type { ColumnInfo, SourceChoice } from '../../../../types';
 import type { Fragment } from '../../../../services/semanticModelAuthoring';
+import type { StoredNumberFormat } from '../numberFormatValue';
 import { fieldSourceColumn, knectaValue, setKnectaValue } from '../../review/datasetDocument';
 
 type Obj = Record<string, any>;
@@ -46,6 +47,13 @@ export function withKnecta(fragment: Fragment, key: 'label' | 'data_type', value
   const next = clone(fragment);
   if (key === 'label') delete next.label;
   setKnectaValue(next, key, value === '' ? undefined : value);
+  return next;
+}
+
+/** Set the number format of a field; null ("Automatic") takes it away, and its extension entry when empty. */
+export function withNumberFormat(field: Fragment, format: StoredNumberFormat | null): Fragment {
+  const next = clone(field);
+  setKnectaValue(next, 'number_format', format ?? undefined);
   return next;
 }
 

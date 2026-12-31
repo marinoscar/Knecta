@@ -27,4 +27,10 @@ describe('StructuredFileProcess', () => {
     for (let i = 1; i < 9; i++) lines.push(`a${i}: &a${i} [${Array(10).fill(`*a${i - 1}`).join(', ')}]`);
     await expect(read(lines.join('\n'))).rejects.toMatchObject({ code: 'document_too_complex' });
   });
+
+  it('keeps a date-like text a text when the format is given, and reads JSON strictly (#1536)', async () => {
+    expect(await files.read([Buffer.from('since: 2026-01-01')], undefined, 'ana', ['yaml'])).toEqual([{ since: '2026-01-01' }]);
+    expect(await files.read([Buffer.from('{"a": 1}')], undefined, 'ana', ['json'])).toEqual([{ a: 1 }]);
+    await expect(files.read([Buffer.from('a: 1')], undefined, 'ana', ['json'])).rejects.toMatchObject({ code: 'document_unreadable' });
+  });
 });

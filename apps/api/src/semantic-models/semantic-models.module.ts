@@ -82,6 +82,9 @@ import { SemanticModelHistoryController } from './history/semantic-model-history
 import { SemanticModelHistoryService } from './history/semantic-model-history.service';
 import { ExcelJobsModule } from '../excel-jobs/excel-jobs.module';
 import { SemanticModelExcelController } from './excel/semantic-model-excel.controller';
+import { SemanticModelDocumentController } from './document/semantic-model-document.controller';
+import { SemanticModelDocumentImportService } from './document/semantic-model-document-import.service';
+import { SemanticModelDocumentNewModelService } from './document/semantic-model-document-new-model.service';
 import { SemanticModelExcelService } from './excel/semantic-model-excel.service';
 import { SemanticModelExcelImportService } from './excel/semantic-model-excel-import.service';
 import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-new-model.service';
@@ -112,6 +115,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     ElementRestoreController,
     ModelRestoreController,
     SemanticModelExcelController,
+    SemanticModelDocumentController,
     EvidenceController,
   ],
   providers: [
@@ -170,6 +174,8 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelExcelService,
     SemanticModelExcelImportService,
     SemanticModelExcelNewModelService,
+    SemanticModelDocumentImportService,
+    SemanticModelDocumentNewModelService,
   ],
   exports: [
     SemanticModelsService,

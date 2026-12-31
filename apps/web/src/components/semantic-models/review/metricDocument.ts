@@ -8,6 +8,7 @@
  * `dataset::metric_name` (`semantic_model[0].datasets[].metrics`, older models).
  */
 import type { Fragment } from '../../../services/semanticModelAuthoring';
+import { storedNumberFormat, type StoredNumberFormat } from '../authoring/numberFormatValue';
 import { knectaValue, setKnectaValue } from './datasetDocument';
 
 type Obj = Record<string, any>;
@@ -24,6 +25,8 @@ export interface MetricValues {
   /** The business question: the first of `ai_context.examples`. */
   question: string;
   synonyms: string[];
+  /** The Knecta extension value `number_format`; null is "Automatic". */
+  numberFormat: StoredNumberFormat | null;
 }
 
 function definition(doc: unknown): Obj | null {
@@ -73,6 +76,7 @@ export function metricValues(metric: Fragment): MetricValues {
     description: text(metric.description),
     question: Array.isArray(ctx.examples) ? text(ctx.examples[0]) : '',
     synonyms: Array.isArray(ctx.synonyms) ? ctx.synonyms.filter((s: unknown): s is string => typeof s === 'string') : [],
+    numberFormat: storedNumberFormat(knectaValue(metric, 'number_format')),
   };
 }
 
@@ -89,6 +93,9 @@ function setAiContext(metric: Obj, key: string, value: unknown[] | undefined): v
 export function withMetricValue<K extends keyof MetricValues>(metric: Fragment, key: K, value: MetricValues[K]): Fragment {
   const next = JSON.parse(JSON.stringify(metric)) as Obj;
   switch (key) {
+    case 'numberFormat':
+      setKnectaValue(next, 'number_format', value ?? undefined);
+      break;
     case 'name':
       next.name = value;
       break;
@@ -121,7 +128,7 @@ export function withMetricValue<K extends keyof MetricValues>(metric: Fragment, 
 }
 
 /** A text value as it is stored: without spaces around it, and without an emptied question. Same object when nothing changes. */
-export function tidyMetricValue(metric: Fragment, key: Exclude<keyof MetricValues, 'synonyms'>): Fragment {
+export function tidyMetricValue(metric: Fragment, key: Exclude<keyof MetricValues, 'synonyms' | 'numberFormat'>): Fragment {
   const value = metricValues(metric)[key];
   if (key === 'question' && value.trim() === '') {
     const examples = isObj(metric.ai_context) && Array.isArray(metric.ai_context.examples) ? metric.ai_context.examples : [];
@@ -151,7 +158,7 @@ export function hasDraftedValues(metric: Fragment): boolean {
 }
 
 /**
- * An AI draft with the name and synonyms the person already had. The API adds
+ * An AI draft with the name, synonyms and number format the person already had. The API adds
  * a number to a name that is taken and cuts a long synonym list; the person is
  * told that both stay, and a taken name is reported on save.
  */
@@ -159,6 +166,7 @@ export function keepOwnValues(drafted: Fragment, own: Fragment): Fragment {
   const mine = metricValues(own);
   let next = drafted;
   if (mine.name.trim() !== '') next = withMetricValue(next, 'name', mine.name);
+  if (mine.numberFormat) next = withMetricValue(next, 'numberFormat', mine.numberFormat);
   if (mine.synonyms.length > 0) next = withMetricValue(next, 'synonyms', mergeSynonyms(mine.synonyms, metricValues(drafted).synonyms));
   return next;
 }

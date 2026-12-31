@@ -46,7 +46,15 @@ export const ONTOLOGY_STEPS: Record<string, ExcelStepWords> = {
   compare: { title: 'Compare with the ontology', detail: 'What would be added, changed and removed' },
 };
 
-export const UNKNOWN_STEP = 'Work on the workbook';
+/** The steps of a YAML or JSON ontology file. */
+export const FILE_STEPS: Record<string, ExcelStepWords> = {
+  read_file: { title: 'Read the file', detail: 'The ontology and its data links', unit: 'concept' },
+  check_document: { title: 'Check each concept', detail: 'Names, attributes, relationships and rules', unit: 'concept' },
+  check_links: { title: 'Check the data links', detail: 'Do they fit the semantic model?' },
+  compare: { title: 'Compare with the ontology', detail: 'What would be added, changed and removed' },
+};
+
+export const UNKNOWN_STEP = 'Work on the file';
 
 export const stepWords = (key: string, overrides?: Record<string, ExcelStepWords>): ExcelStepWords =>
   (overrides && Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : undefined) ??
@@ -105,6 +113,14 @@ export const ONTOLOGY_CODES: Record<string, string> = {
   workbook_not_knecta: 'This is not a Knecta workbook: none of its sheets is known. Export the ontology or download the blank template.',
   version_stale: EXCEL_CODES.LAYER_VERSION_STALE,
   WORKBOOK_OUTDATED: 'The ontology changed after this file was exported. Look at the changes and tick the box.',
+};
+
+/** The same of an ontology's YAML or JSON file. */
+export const ONTOLOGY_FILE_CODES: Record<string, string> = {
+  ...ONTOLOGY_CODES,
+  EXCEL_JOB_RUNNING: 'A file of yours is still being worked on. Wait for it to end, or stop it.',
+  WORKBOOK_OUTDATED: 'The ontology changed after this file was exported. Look at the changes and tick the box.',
+  CHECK_HAS_PROBLEMS: 'The file still has problems to fix.',
 };
 
 export const UNKNOWN_CODE = 'The work could not be finished. Try again.';

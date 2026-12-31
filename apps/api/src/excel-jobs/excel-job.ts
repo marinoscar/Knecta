@@ -78,8 +78,9 @@ const CHECK_ONTOLOGY_STEPS = steps(['read_file', 30], ['check_rows', 20], ['chec
 const IMPORT_MODEL_STEPS = steps(['read_file', 20], ['check_document', 20], ['look_up_tables', 20], ['save', 40]);
 const IMPORT_ONTOLOGY_STEPS = steps(['read_file', 20], ['check_document', 20], ['save', 40], ['update_graph', 20]);
 
-// YAML or JSON documents (OSL.8); their import takes the steps of a workbook's
+// YAML or JSON documents (OSL.8, OSL.14); their import takes the steps of a workbook's
 const CHECK_DOCUMENT_STEPS = steps(['read_file', 30], ['check_document', 40], ['check_links', 15], ['compare', 15]);
+const CHECK_MODEL_DOCUMENT_STEPS = steps(['read_file', 25], ['check_document', 25], ['look_up_tables', 40], ['compare', 10]);
 
 /** `ontology`: the job works on an ontology; else on a semantic model, new ones included. */
 export function excelJobSteps(
@@ -88,7 +89,7 @@ export function excelJobSteps(
   format: ExcelJobFormat = 'xlsx',
 ): JobSteps<ExcelStepKey, ExcelJobCode> {
   if (kind === 'export') return format === 'package' ? PACKAGE_EXPORT_STEPS : EXPORT_STEPS;
-  if (kind === 'check' && format === 'document' && ontology) return CHECK_DOCUMENT_STEPS;
+  if (kind === 'check' && format === 'document') return ontology ? CHECK_DOCUMENT_STEPS : CHECK_MODEL_DOCUMENT_STEPS;
   if (kind === 'check') return ontology ? CHECK_ONTOLOGY_STEPS : CHECK_MODEL_STEPS;
   return ontology ? IMPORT_ONTOLOGY_STEPS : IMPORT_MODEL_STEPS;
 }

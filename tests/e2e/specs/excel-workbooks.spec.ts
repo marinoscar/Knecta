@@ -19,7 +19,7 @@
 import { expect, test, type APIRequestContext, type Download, type Locator, type Page } from '@playwright/test';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { chooseInMore } from '../helpers/header.helper';
 
 const env = (name: string) => process.env[name] ?? '';
@@ -488,6 +488,41 @@ test('6. that ontology is exported, changed, checked and imported again', async 
 
   for (const concept of [renamedTo, 'Orden de trabajo']) await expect(conceptList(page).getByRole('row').filter({ hasText: concept })).toHaveCount(1);
   await expectInGraph(page, id, { name: named.get('Orden de trabajo')!, displayName: 'Orden de trabajo' }, 2, 2);
+});
+
+// ─── 6b. The same ontology through a YAML file ──────────────────────────────
+
+test('6b. that ontology is exported as YAML, changed, checked and imported', async ({ page }) => {
+  await signIn(page);
+  const { id, name } = businessOntology;
+  const business = `/ontologies/${id}/business`;
+  await page.goto(`/ontologies/${id}?entry=browse`);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Ontology (YAML)' }).click();
+  const exported = await saveDownload(await downloaded, 'business-only.yaml');
+  const description = 'Un trabajo que Andrés Castillo revisa.';
+  const text = await readFile(exported, 'utf8');
+  expect(text).toContain('Un trabajo que Gabriela Morales acepta.');
+  const changed = test.info().outputPath('business-only-changed.yaml');
+  await writeFile(changed, text.replace('Un trabajo que Gabriela Morales acepta.', description));
+
+  const before = await read(page.request, `${business}/history`);
+  await chooseInMore(page, 'Import business model');
+  const dialog = importDialog(page, name);
+  await dialog.getByRole('button', { name: 'YAML or JSON' }).click();
+  await dialog.getByLabel('YAML or JSON file', { exact: true }).setInputFiles(changed);
+  await dialog.getByRole('button', { name: 'Check the file' }).click();
+  await expect(dialog.getByRole('region', { name: 'What will change' })).toContainText('Orden de trabajo');
+  expect((await read(page.request, `${business}/history`)).currentVersion).toBe(before.currentVersion);
+
+  await dialog.getByRole('button', { name: /^Import \d+ changes?$/ }).click();
+  await expect(dialog).toBeHidden();
+  const done = page.getByRole('region', { name: 'File import' }).or(page.getByLabel('File import', { exact: true }));
+  await expect(done.getByText(/^Imported \d+ changes?$/)).toBeVisible();
+  expect((await read(page.request, `${business}/history`)).currentVersion).toBe(before.currentVersion + 1);
 });
 
 // ─── 7. A restart of the API during an export ────────────────────────────────

@@ -124,6 +124,7 @@ export default function SharedChatPage() {
               description: step.description ?? '',
               strategy: step.strategy ?? '',
               sqlResult: step.sqlResult,
+              columns: step.columns,
               pythonResult: step.pythonResult
                 ? { stdout: step.pythonResult.stdout, charts: step.pythonResult.charts ?? [] }
                 : undefined,

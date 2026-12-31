@@ -1061,6 +1061,7 @@ export { useBreakpoint, type Breakpoint } from './useBreakpoint';
 export { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, aboveBottomBar } from './bottomBar';
 export { YamlCodeEditor, type YamlLineMark } from './YamlCodeEditor';
 export { SqlCodeEditor, type SqlLineMark } from './SqlCodeEditor';
+// Numbers from data (§8.15): formatNumberValue, formatNumberCell, exactValueOf, fallbackFormat
 // Dates and times (§8.14): the formatters of './time', the zone store and math of './timeZone'
 export { DateTime } from './DateTime';
 export { RelativeTime } from './RelativeTime';
@@ -1272,6 +1273,51 @@ The progress of work that runs in the background: its card, its compact list for
 - **A calendar day** (`YYYY-MM-DD`, such as a UTC usage day) is written with `formatCalendarDay`, which never converts it. Dates that are values of warehouse data are not converted either.
 - **Over a list of times:** `<TimeZoneNote />` names the zone and links to the profile.
 - Durations and countdowns are not dates and keep their own helpers.
+
+### 8.15 Numbers from data: `ui/numberFormat.ts`
+
+A number that comes from a result (a year, a total, a share) is written in its **column's format**, which the API works out ([`specs/NUMBER-FORMATS.md`](specs/NUMBER-FORMATS.md)). The browser's language decides the separators. Counters of the interface (rows, tokens, answers) are not data and stay `toLocaleString()`.
+
+| Kind | Shown as | Side |
+|---|---|---|
+| `year` | `2023` | left, header included: a label |
+| `code` | `10452` | left, header included: a label |
+| `count` | `12,450` | right |
+| `amount` | `12,480,350.75`, `$12,480,350.75` | right |
+| `percent` | `12.5%` | right |
+| `unit` | `40.5 kg` | right |
+| `number` | `0.0342`, `1,234.57` | right |
+
+- **Numbers use tabular figures**, and every cell of a column has the same number of decimals. Work the format out once per column, not per cell.
+- **A column without a format** (a chat stored before formats) takes `fallbackFormat(name, values)`: a year or code by name **and** values, else decimals by size. Never a guessed percent, amount or unit.
+- **A value of 1e15 or more, or text that is not a number, is shown as it is.**
+- **The exact value:** when the text is rounded or has `%`, a currency or a unit, the cell has a tooltip with the raw value and the accessible name "<shown>, exact value <raw>" (`exactValueOf`). Such cells of a table share **one** tab stop; the arrow keys move between them.
+- **Display only:** sorting, Copy and Download CSV use the raw value.
+- **The live preview writes each cell as the final table does** (`NULL` for no value, where the table shows a dash).
+
+```tsx
+import { fallbackFormat, formatNumberCell } from '../../ui';
+const format = column.format ?? fallbackFormat(column.name, values);
+formatNumberCell(value, format);
+```
+
+**Charts** use the formats the API puts on the chart (`valueFormat`, a series' `format`, `xFormat` of a scatter):
+
+- **Axis labels are short:** `compactNumber` writes 10,000 and more as `14M`, keeps a currency symbol and `%`, leaves a unit out and never shortens a year or code. `tickLabeller` adds decimals (at most 4) until no two ticks read the same, else writes them in full.
+- **The full value** is in the tooltip and in the Table view, written as in the result table, with the exact value as above. Scatter tooltips name both numbers.
+- **The value axis is as wide as its longest label** needs (45 to 120 px), so no label is cut.
+- **Changing the chart type keeps the formats.** A chart without them (stored before) takes `fallbackFormat` over its values.
+
+<table>
+<tr>
+<td align="center"><b>Line chart, desktop, dark</b><br><img src="ux/screenshots/web-agent-chart-line-desktop-dark.png" width="420" alt="A line chart of net sales by month with axis labels in millions and the full value in the tooltip, dark"></td>
+<td align="center"><img src="ux/screenshots/web-agent-chart-line-phone-dark.png" width="200" alt="The same line chart on a phone, dark, with no axis label cut"></td>
+</tr>
+</table>
+
+**Setting a format** (`components/semantic-models/authoring/NumberFormatInput.tsx`, #1489; mocks `ux/mocks/number-formats/`). One titled section for every editor: **Kind** (Automatic first), then only what the kind takes, then an **Example** box that follows each change. "How the value is stored" has no default: until it is chosen the group is marked, the example says why it is missing, and Save is off with the reason beside it. Two inputs share a row only where the section has room for both.
+
+![The Number format section in the metric editor](ux/screenshots/web-semantic-model-number-format-metric-desktop-dark.png)
 
 ---
 
@@ -1700,12 +1746,21 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 - **Focus.** A button that disappears hands the focus on. The matching screen opens at its title; **Confirm** leads to **Next**, or to "is confirmed" when nothing is left; **Take back** to **Confirm**; **Not this table** to the choice of a table; a refused write to its notice; the last button to the green `Alert`. What takes the focus is no live region as well: it would be read twice.
 - **Afterwards.** The ontology page shows a green `Alert`: how many items now have data, which concepts still have none, and a link to the version in the history. It stays over a reload until it is closed. Screens: `ontology-connect-*`, `ontology-connected`.
 
-**YAML, editing and downloads** (concept drawer, BO.11 #213; `business/ConceptYamlTab.tsx`, `YamlDocumentEditor.tsx`, `ConceptMappingEditor.tsx`, `DownloadMenu.tsx`, `downloads.ts`, `ImportBusinessDialog.tsx`).
+**YAML, editing and downloads** (concept drawer, BO.11 #213; `business/ConceptYamlTab.tsx`, `YamlDocumentEditor.tsx`, `ConceptMappingEditor.tsx`, `DownloadMenu.tsx`, `downloads.ts`, `components/excel/`).
 
 - **One editor.** Every YAML in the app uses `ui/YamlCodeEditor` (CodeMirror, YAML highlighting, theme mode, line marks in the gutter with the line tinted `error`/`warning` at low alpha). Never add a second editor library.
-- **YAML tab.** A scope switch "This concept" / "Whole ontology" / "Its mapping", read-only, with Copy. The whole ontology is read-only here and says so: whole-document changes go through **Import business model** (page action, `ontologies:write`), **YAML or JSON** in its first choice: pick the ontology file (and optionally the mapping), Merge or Replace, **Check** runs a dry run listing added, changed and removed concepts and the problems; **Import** stays disabled until a check without errors for the same files and mode.
+- **YAML tab.** A scope switch "This concept" / "Whole ontology" / "Its mapping", read-only, with Copy. The whole ontology is read-only here and says so: whole-document changes go through **Import business model** (page action, `ontologies:write`), **YAML or JSON** in its first choice: the window of the Excel import. Pick the ontology file (and, if wanted, a data links file), Merge or Replace, **Check the file**; the check lists what will change and the problems, then the data links that cannot be used, and **Import** is offered only for a check without errors ("Data links" below).
 - **Editing** (`ontologies:write`; "Edit YAML" in the header, or Edit in the tab). A `warning` banner "Editing YAML · Unsaved changes · checked against the ontology spec as you type". 400 ms after the last keystroke the text is parsed (a syntax error is flagged on its line and never sent) and checked with `POST /business/validate`; problems of this concept are flagged on the line of their `conceptPath`, and listed below ("1 problem · line 28", the message with the suggested name). Save is disabled while there is an error; warnings do not block. Under the buttons: "Saving changes the business model only. The data mapping is not touched." A stale version (409) shows "Someone else changed this concept" with Reload and Keep my text. Leaving with unsaved edits (another card, close, another tab or view) asks through `useConfirm` ("Discard your changes?"). After a save a toast says what happened, with the number of other concepts a rename rewrote, and the drawer and graph reload. **Edit mapping** on the Data tab opens the same editor on the concept mapping.
 - **Download** (header button) is a menu: "This concept" as YAML or JSON, then "Whole model, as YAML | JSON": Ontology, Mapping, Semantic model. Each item shows the file it saves (`Customer.yaml`, `<model>.ontology.yaml`, `<model>.mapping.yaml`, `<semantic model>.semantic_model.yaml`). Viewers can view and download, not edit.
+
+**Data links** (`components/excel/DataLinks.tsx`, region "Data links"; YAML, JSON and Excel files of an ontology). The changes come first, then the links.
+
+- A file of **another** or an unknown semantic model, with at least one link that fits: a warning with the file's and the ontology's model and version, and two radio cards, **Leave them out** (the default for another model) and **Use the ones that fit**.
+- Without a semantic model: "n data links are not imported." and why. In every case **See the n data links** opens the list: concept, column, value and reason.
+- After an import that left links out, the card of the finished import says so once, with **Choose a semantic model** or **Connect data**.
+- **Connect data** marks the semantic model the last imported file named: "Named in your file" (kept in the browser, per person and ontology).
+
+**Export** of an ontology offers **Ontology (YAML)**, **Ontology (JSON)**, **Data links (YAML)** and **Data links (JSON)** after **Excel workbook**.
 
 **All views.**
 
@@ -1826,6 +1881,15 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 <tr>
 <td align="center"><img src="ux/screenshots/web-agent-answer-card-phone-dark.png" width="200" alt="Answer card on a phone, dark"></td>
 <td align="center"><img src="ux/screenshots/web-agent-answer-card-table-phone-dark.png" width="200" alt="Result table on a phone, dark: first column fixed"></td>
+</tr>
+</table>
+
+Numbers in the table are written in their column's format (§8.15):
+
+<table>
+<tr>
+<td align="center"><b>Sales by year, desktop, dark</b><br><img src="ux/screenshots/web-agent-answer-numbers-desktop-dark.png" width="420" alt="A result table by year: years without a separator on the left, amounts with two decimals and a percent on the right, dark"></td>
+<td align="center"><img src="ux/screenshots/web-agent-answer-numbers-phone-dark.png" width="200" alt="The same result table on a phone, dark: the year column is fixed"></td>
 </tr>
 </table>
 
@@ -2336,6 +2400,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 | Rebuild of the question usage | `RebuildUsage` | `rebuildText.ts` |
 | Data import | `ImportProgressCard` | `importText.ts` |
 | Excel export, check and import of a semantic model or an ontology, and a new model from a workbook | `ExcelExportCard`, `ExcelImportDialog`, `NewModelExcelDialog` | `excel/excelText.ts` |
+| Check and import of a YAML or JSON file of an ontology | `ExcelImportDialog` | `excel/excelText.ts`, `excel/excelSubject.ts` |
 | Benchmark suite operations, generated semantics, public packs, component checks | `BenchmarkJobCard` | `benchmarkJobText.ts` |
 
 The refresh of the value index has the compact form only. An answer benchmark is measured in trials, not steps: it keeps its own views (§9.7e, §9.7h) and follows the rules on the connection notice and polling. So does an answer in the Data Agent chat (#817).
@@ -2360,7 +2425,9 @@ The refresh of the value index has the compact form only. An answer benchmark is
 - `suiteJobStatus` (`components/benchmarks/jobs/benchmarkJobText.ts`): an operation on a benchmark suite, on the Benchmarks page.
 - `doctorJobStatus` (`doctorProgressText.ts`): a running check-up in the ontology page header: only the chip on the Doctor tab, where the card is, and the line and bar on the other tabs; the Doctor tab also carries a running mark. The ontologies list does not show a check-up.
 
-The Excel reminder of a job whose dialog is closed (`useExcelPanel`, **See progress** or **See the result**) uses it too. The shared Excel parts take their routes from a base path (`ExcelRoutes`) and their words from the subject (`ExcelSubject`); one hook, `useExcelPanel`, gives a page the menu action, the dialog and the cards.
+The Excel reminder of a job whose dialog is closed (`useExcelPanel`, **See progress** or **See the result**) uses it too. The shared Excel parts take their routes from a base path (`ExcelRoutes`) and their words from the subject (`ExcelSubject`; the words of the kind of file are `ExcelSubject.words`, a `FileWords`: workbook by default, YAML or JSON); one hook, `useExcelPanel`, gives a page the menu action, the dialog and the cards. A further kind of file is added by words and routes, never by a second window or card.
+
+**A file that is checked quickly** (`words.quick`, YAML and JSON): for the first second the start button is busy and no card shows, so a short job goes straight to its result. Only live work is held back.
 
 The Data imports list (a live import), the synonym banner of the Datasets tab and the value index (`ValueIndexStatus`) use it too. A list with several polls shows one connection notice.
 
@@ -2938,6 +3005,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-model-list` | `/agent/ch-6` (the list from the model's name) | desktop, phone | dark |
 | `agent-long-names` | `/agent/ch-6` (longest names) | desktop, w360 | dark |
 | `agent-model-removed` | `/agent/ch-6` (the model was taken away) | desktop, phone | dark |
+| `agent-answer-numbers` | `/agent/ch-years` (a result by year, number formats) | desktop, phone | dark |
+| `agent-chart-line`, `-bar`, `-bar-horizontal`, `-bar-percent`, `-pie`, `-scatter`, `-table` | `/agent/ch-charts` (charts and their Table view, number formats) | desktop, phone | dark |
 | `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
 | `agent-answer-card-table` | `/agent/ch-5` (the result table of the card) | desktop, phone | light, dark |
 | `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
@@ -3123,6 +3192,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-metric-editor-warning` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
 | `semantic-model-metric-editor-failed` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
 | `semantic-model-metric-editor-suggest` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-number-format-metric` | `/semantic-models/m-1/metrics` (a new metric as an amount in USD) | desktop, phone | dark |
+| `semantic-model-number-format-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_amount` (the field panel) | desktop, phone | dark |
+| `semantic-model-number-format-percent` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_rate` (a percent with no storage chosen) | desktop, phone | dark |
+| `semantic-model-number-format-percent-save` | the same, at the buttons that are off | desktop | dark |
 | `semantic-model-relationship-editor` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
 | `semantic-model-relationship-editor-warning` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
 | `semantic-model-relationship-editor-failed` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |

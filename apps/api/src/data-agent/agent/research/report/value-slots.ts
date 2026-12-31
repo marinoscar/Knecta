@@ -24,9 +24,15 @@
  *   `.ratio`, `.pct_change`; and the same on the column sums
  *   `{{f1.b_vs_a.diff}}`, `.ratio`, `.pct_change`.
  *
+ * Numbers are written in the format of their column (NF.8;
+ * docs/specs/NUMBER-FORMATS.md). A `year` or `code` column is a label, not a
+ * measure: it has cells, `min` and `max`, no sum, average or comparison, and
+ * it is not one of the two numeric columns that are compared.
+ *
  * Values are never logged: they are warehouse data.
  */
 
+import { formatNumberValue, type NumberFormat } from '../../../../common/format/number-format';
 import { numericCell } from '../../utils/answer-numbers';
 import type { StepResultData } from '../../types';
 
@@ -39,13 +45,6 @@ export const SLOT_CELL_MAX_ROWS = 20;
 export const SLOT_HEAD_ROWS = 10;
 /** Longest text cell value placed in a report (characters). */
 export const TEXT_SLOT_MAX_CHARS = 120;
-
-/** What a column's numbers are, when known (`percent` values are already in percent: 12.5 means 12.5%). */
-export interface ColumnUnit {
-  kind: 'percent' | 'currency' | 'unit';
-  /** Currency symbol (`$`) or unit word (`kg`); ignored for `percent`. */
-  symbol?: string;
-}
 
 export type ValueSlotKind = 'cell' | 'row_count' | 'rows_shown' | 'rows_not_shown' | 'sum' | 'min' | 'max' | 'avg' | 'diff' | 'ratio' | 'pct_change';
 
@@ -89,8 +88,8 @@ export interface FindingSlotTable {
 export interface BuildValueSlotsInput {
   findingId: string;
   data: StepResultData;
-  /** Units by result column name, when the caller knows them. A column named like `*_pct` or `percent*` is read as percent. */
-  units?: Record<string, ColumnUnit>;
+  /** The number format of each result column, by position (NF.1); null or absent: none is known. */
+  formats?: Array<NumberFormat | null> | null;
 }
 
 /** A slot id part from a column name: lower case, `[a-z0-9_]` only. */
@@ -113,14 +112,6 @@ function columnKeys(columns: string[]): string[] {
   });
 }
 
-const PERCENT_NAME = /(^|_)(pct|percent|percentage)($|_)/;
-
-/** The unit of a column: the caller's, else percent when its name says so, else none. */
-export function columnUnit(column: string, units?: Record<string, ColumnUnit>): ColumnUnit | null {
-  if (units?.[column]) return units[column];
-  return PERCENT_NAME.test(slotKey(column)) ? { kind: 'percent' } : null;
-}
-
 const decimalsFor = (n: number): number => {
   const a = Math.abs(n);
   if (Number.isInteger(n)) return 0;
@@ -136,16 +127,27 @@ export function formatNumber(n: number, decimals = decimalsFor(n)): string {
   return out === '-0' ? '0' : out;
 }
 
-/** A number with its column's unit: `12.5%`, `$1,200.50`, `40 kg`, `1,234`. */
-export function formatValue(n: number, unit: ColumnUnit | null): string {
-  if (!unit) return formatNumber(n);
-  if (unit.kind === 'percent') return `${formatNumber(n, Math.min(decimalsFor(n), 2))}%`;
-  if (unit.kind === 'currency') {
-    const sign = n < 0 ? '-' : '';
-    const abs = Math.abs(n);
-    return `${sign}${unit.symbol ?? ''}${abs.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(abs) ? 0 : 2, maximumFractionDigits: 2 })}`;
-  }
-  return unit.symbol ? `${formatNumber(n)} ${unit.symbol}` : formatNumber(n);
+/** A number as its column's format writes it (`2023`, `$1,200.50`, `12.5%`); without a format, `formatNumber`. */
+export function formatValue(n: number | string, format?: NumberFormat | null): string {
+  return format ? formatNumberValue(n, format, 'en-US') : formatNumber(Number(n));
+}
+
+/** A column that names a row and is no measure: it is never summed, averaged or compared. */
+const isLabelFormat = (format: NumberFormat | null): boolean => format?.kind === 'year' || format?.kind === 'code';
+
+/**
+ * The average of a column. Whole numbers that are a count, or that only look
+ * whole by default, can have an average between them: at most 2 decimals.
+ */
+function formatAverage(n: number, format: NumberFormat | null): string {
+  const whole = format?.kind === 'count' || (format?.source === 'default' && format.decimals === 0);
+  return whole ? formatNumber(n, Math.min(decimalsFor(n), 2)) : formatValue(n, format);
+}
+
+/** The format two compared columns share; null when they write their numbers differently in kind. */
+function sharedFormat(a: NumberFormat | null, b: NumberFormat | null): NumberFormat | null {
+  if (!a || !b || a.kind !== b.kind || a.currency !== b.currency || a.percentScale !== b.percentScale || a.unit !== b.unit) return null;
+  return a.decimals === undefined || b.decimals === undefined ? a : { ...a, decimals: Math.max(a.decimals, b.decimals) };
 }
 
 /** A ratio with two decimals: `1.25`. */
@@ -192,11 +194,19 @@ function isNumericColumn(data: StepResultData, c: number): boolean {
   return any;
 }
 
-/** A row label for the prompt: the first non-numeric column's value (`segment = EU`). */
-function rowLabel(data: StepResultData, numeric: boolean[], r: number): string {
-  const c = numeric.findIndex((n) => !n);
+/** The column whose value names a row: the first non-numeric one, else the first year or code; -1 when none. */
+function labelColumn(numeric: boolean[], formats: Array<NumberFormat | null>): number {
+  const text = numeric.findIndex((n) => !n);
+  return text >= 0 ? text : formats.findIndex(isLabelFormat);
+}
+
+/** A row label for the prompt: the value of the naming column (`segment = EU`, `order_year = 2023`). */
+function rowLabel(data: StepResultData, c: number, format: NumberFormat | null, r: number): string {
   if (c < 0) return '';
-  return ` (${data.columns[c]} = ${formatTextCell(data.rows[r]?.[c])})`;
+  const value = data.rows[r]?.[c];
+  const n = numericCell(value);
+  const text = n !== null && format ? formatValue(typeof value === 'string' ? value : n, format) : formatTextCell(value);
+  return ` (${data.columns[c]} = ${text})`;
 }
 
 /**
@@ -210,7 +220,10 @@ export function buildValueSlots(input: BuildValueSlotsInput): FindingSlotTable {
   const keys = columnKeys(data.columns);
   const numeric = data.columns.map((_, c) => isNumericColumn(data, c));
   const values = numericColumns(data);
-  const units = data.columns.map((col) => columnUnit(col, input.units));
+  const formats = data.columns.map((_, c) => (numeric[c] ? input.formats?.[c] ?? null : null));
+  const measure = numeric.map((n, c) => n && !isLabelFormat(formats[c]));
+  const naming = labelColumn(numeric, formats);
+  const labelOf = (r: number) => rowLabel(data, naming, formats[naming] ?? null, r);
   const rows = data.rows.length;
 
   /** One slot per cell of row `r` (from 0). */
@@ -220,9 +233,10 @@ export function buildValueSlots(input: BuildValueSlotsInput): FindingSlotTable {
       add({
         id: `${findingId}.r${r + 1}.${keys[c]}`,
         kind: 'cell',
-        label: `row ${r + 1}, ${data.columns[c]}${numeric[c] ? rowLabel(data, numeric, r) : ''}`,
+        label: `row ${r + 1}, ${data.columns[c]}${numeric[c] && c !== naming ? labelOf(r) : ''}`,
         value: v,
-        formatted: v !== null ? formatValue(v, units[c]) : formatTextCell(data.rows[r]?.[c]),
+        // The cell as returned: a long code in a string keeps every digit
+        formatted: v !== null ? formatValue(typeof data.rows[r]?.[c] === 'string' ? (data.rows[r][c] as string) : v, formats[c]) : formatTextCell(data.rows[r]?.[c]),
       });
     }
   };
@@ -259,12 +273,13 @@ export function buildValueSlots(input: BuildValueSlotsInput): FindingSlotTable {
     if (col.length === 0) continue;
     const sum = col.reduce((s, v) => s + v, 0);
     const name = data.columns[c];
-    const fmt = (n: number) => formatValue(n, units[c]);
-    add({ id: `${findingId}.${keys[c]}.sum`, kind: 'sum', label: `sum of ${name}`, value: sum, formatted: fmt(sum) });
+    const fmt = (n: number) => formatValue(n, formats[c]);
+    if (measure[c]) add({ id: `${findingId}.${keys[c]}.sum`, kind: 'sum', label: `sum of ${name}`, value: sum, formatted: fmt(sum) });
     add({ id: `${findingId}.${keys[c]}.min`, kind: 'min', label: `minimum of ${name}`, value: Math.min(...col), formatted: fmt(Math.min(...col)) });
     add({ id: `${findingId}.${keys[c]}.max`, kind: 'max', label: `maximum of ${name}`, value: Math.max(...col), formatted: fmt(Math.max(...col)) });
+    if (!measure[c]) continue;
     const avg = sum / col.length;
-    add({ id: `${findingId}.${keys[c]}.avg`, kind: 'avg', label: `average of ${name}`, value: avg, formatted: fmt(avg) });
+    add({ id: `${findingId}.${keys[c]}.avg`, kind: 'avg', label: `average of ${name}`, value: avg, formatted: formatAverage(avg, formats[c]) });
   }
 
   // More rows than get a slot per cell: the first rows only, no comparison
@@ -273,10 +288,10 @@ export function buildValueSlots(input: BuildValueSlotsInput): FindingSlotTable {
   // Every cell
   for (let r = 0; r < rows; r++) addCells(r);
 
-  const comparisons = (prefix: string, label: string, from: number | null, to: number | null, unit: ColumnUnit | null) => {
+  const comparisons = (prefix: string, label: string, from: number | null, to: number | null, format: NumberFormat | null) => {
     if (from === null || to === null) return;
     const diff = to - from;
-    add({ id: `${prefix}.diff`, kind: 'diff', label: `${label}: difference`, value: diff, formatted: formatValue(diff, unit) });
+    add({ id: `${prefix}.diff`, kind: 'diff', label: `${label}: difference`, value: diff, formatted: formatValue(diff, format) });
     if (from !== 0) {
       add({ id: `${prefix}.ratio`, kind: 'ratio', label: `${label}: ratio`, value: to / from, formatted: formatRatio(to / from) });
       const pct = (diff / Math.abs(from)) * 100;
@@ -287,25 +302,25 @@ export function buildValueSlots(input: BuildValueSlotsInput): FindingSlotTable {
   // Two rows: the change from row 1 to row 2, per numeric column
   if (rows === 2) {
     for (let c = 0; c < data.columns.length; c++) {
-      if (!numeric[c]) continue;
+      if (!measure[c]) continue;
       const name = data.columns[c];
-      comparisons(`${findingId}.${keys[c]}`, `${name}, change from row 1${rowLabel(data, numeric, 0)} to row 2${rowLabel(data, numeric, 1)}`, values[c][0], values[c][1], units[c]);
+      comparisons(`${findingId}.${keys[c]}`, `${name}, change from row 1${labelOf(0)} to row 2${labelOf(1)}`, values[c][0], values[c][1], formats[c]);
     }
   }
 
   // Two numeric columns: the change from the first to the second, per row and on the sums
-  const numericIdx = numeric.map((n, i) => (n ? i : -1)).filter((i) => i >= 0);
-  if (numericIdx.length === 2 && rows > 0) {
-    const [a, b] = numericIdx;
-    const unit = units[a] && units[b] && units[a]!.kind === units[b]!.kind ? units[a] : null;
+  const measureIdx = measure.map((m, i) => (m ? i : -1)).filter((i) => i >= 0);
+  if (measureIdx.length === 2 && rows > 0) {
+    const [a, b] = measureIdx;
+    const shared = sharedFormat(formats[a], formats[b]);
     const pair = `${keys[b]}_vs_${keys[a]}`;
     const words = `change from ${data.columns[a]} to ${data.columns[b]}`;
     for (let r = 0; r < rows; r++) {
-      comparisons(`${findingId}.r${r + 1}.${pair}`, `row ${r + 1}${rowLabel(data, numeric, r)}, ${words}`, values[a][r], values[b][r], unit);
+      comparisons(`${findingId}.r${r + 1}.${pair}`, `row ${r + 1}${labelOf(r)}, ${words}`, values[a][r], values[b][r], shared);
     }
     if (rows > 1) {
       const sum = (c: number) => values[c].reduce<number>((s, v) => s + (v ?? 0), 0);
-      comparisons(`${findingId}.${pair}`, `sums, ${words}`, sum(a), sum(b), unit);
+      comparisons(`${findingId}.${pair}`, `sums, ${words}`, sum(a), sum(b), shared);
     }
   }
 

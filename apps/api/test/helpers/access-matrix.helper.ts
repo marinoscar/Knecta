@@ -57,6 +57,7 @@ export interface Own {
   importId: string;
   importRunId: string;
   newModelJobId: string;
+  newDocumentJobId: string;
 }
 
 export interface World extends Own {
@@ -287,20 +288,21 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
     return { connectionId: connection.id, modelId: model.id, ontologyId: ontology.id, runId: run.id };
   }
 
-  const excelJob = async (named: (what: string) => string, subject: { semanticModelId?: string; ontologyId?: string; newModelName?: string }) =>
+  const excelJob = async (named: (what: string) => string, subject: { semanticModelId?: string; ontologyId?: string; newModelName?: string }, format: 'xlsx' | 'document' = 'xlsx') =>
     (
       await prisma.excelJob.create({
         data: {
           // A job of a new model is a check that an import may name
           kind: subject.newModelName ? 'check' : 'export',
           status: 'completed',
+          format,
           userId: ownerId,
           steps: [],
           finishedAt: new Date(),
           ...subject,
           // How the jobs of a model that does not exist yet are found
           counts: subject.newModelName ? { newModel: true } : {},
-          content: { create: { fileName: `${named('workbook')}.xlsx`, file: Buffer.from(named('workbookcells')) } },
+          content: { create: { fileName: `${named('workbook')}.${format === 'xlsx' ? 'xlsx' : 'yaml'}`, file: Buffer.from(named('workbookcells')) } },
         },
       })
     ).id;
@@ -330,7 +332,8 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
     });
     const importRun = await prisma.dataImportRun.create({ data: { importId: imported.id, status: 'completed', createdByUserId: ownerId } });
     const newModelJobId = await excelJob(named, { newModelName: named('newmodel') });
-    const own = { draftId: draft.id, importId: imported.id, importRunId: importRun.id, newModelJobId };
+    const newDocumentJobId = await excelJob(named, { newModelName: named('newdocument') }, 'document');
+    const own = { draftId: draft.id, importId: imported.id, importRunId: importRun.id, newModelJobId, newDocumentJobId };
     if (!ontologyId) return { ...own, chatId: '', messageId: '', preferenceId: '' };
     const chat = await prisma.dataChat.create({ data: { name: named('chat'), ontologyId, ownerId } });
     const message = await prisma.dataChatMessage.create({ data: { chatId: chat.id, role: 'assistant', content: named('answer'), metadata: {} } });
@@ -404,6 +407,7 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
     await must(owner, 'put', `${model}/history/1/pin`, { name: mark('modelpin') });
 
     const modelJobId = await excelJob(mark, { semanticModelId: modelId });
+    const modelDocumentJobId = await excelJob(mark, { semanticModelId: modelId }, 'document');
     const synonymJob = await prisma.semanticModelSuggestionJob.create({
       data: {
         semanticModelId: modelId,
@@ -515,7 +519,9 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
         mine.importId,
         mine.importRunId,
         mine.newModelJobId,
+        mine.newDocumentJobId,
         modelJobId,
+        modelDocumentJobId,
         ontologyJobId,
         synonymJob.id,
         ...(section ? [section.id] : []),
@@ -532,7 +538,8 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
   });
   const jobOf = async (where: object) => (await prisma.excelJob.findFirstOrThrow({ where })).id;
   Object.assign(world.params, {
-    modelJobId: await jobOf({ semanticModelId: world.modelId }),
+    modelJobId: await jobOf({ semanticModelId: world.modelId, format: 'xlsx' }),
+    modelDocumentJobId: await jobOf({ semanticModelId: world.modelId, format: 'document' }),
     ontologyJobId: await jobOf({ ontologyId: world.ontologyId }),
     synonymJobId: (await prisma.semanticModelSuggestionJob.findFirstOrThrow({ where: { semanticModelId: world.modelId } })).id,
     rebuildJobId: (await prisma.dataAgentUsageRebuild.findFirstOrThrow({ where: { ontologyId: world.ontologyId } })).id,

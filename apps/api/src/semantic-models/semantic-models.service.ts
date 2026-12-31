@@ -22,7 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
-import { validateAndFixModel } from './agent/validation/structural-validator';
+import { numberFormatIssues, validateAndFixModel, type ValidationResult } from './agent/validation/structural-validator';
 import { summarizeStoredReport } from './agent/report/run-report';
 import { endLiveRun } from './agent/run-cancellation';
 import { SemanticRunJobs } from './runs/semantic-run-jobs.service';
@@ -332,7 +332,7 @@ export class SemanticModelsService {
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.description !== undefined) data.description = dto.description;
 
-    let validationResult: { isValid: boolean; fatalIssues: string[]; fixedIssues: string[]; warnings: string[] } | undefined;
+    let validationResult: ValidationResult | undefined;
     let checked: CheckedOssieDocument | undefined;
 
     if (dto.model !== undefined) {
@@ -341,9 +341,14 @@ export class SemanticModelsService {
       validationResult = validateAndFixModel(modelCopy);
 
       if (!validationResult.isValid) {
+        // NF.4: a broken number format is answered as the other write routes answer it,
+        // with a problem that points at the element
+        const badFormat = numberFormatIssues((modelCopy as any)?.semantic_model?.[0]).length > 0;
         throw new UnprocessableEntityException({
+          ...(badFormat ? { code: 'MODEL_INVALID' } : {}),
           message: 'Semantic model validation failed',
           details: {
+            ...(badFormat ? { problems: validationResult.fatalProblems.map((p) => ({ ...p, code: 'structural' })) } : {}),
             fatalIssues: validationResult.fatalIssues,
             warnings: validationResult.warnings,
           },

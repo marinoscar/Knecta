@@ -4,7 +4,7 @@
  * that would stop every request in the API process. One question, one answer.
  */
 import { writeFileSync } from 'fs';
-import { load } from 'js-yaml';
+import { CORE_SCHEMA, load } from 'js-yaml';
 import type { StructuredFileError } from './structured-file-process';
 
 export type StructuredFileCode = StructuredFileError['code'];
@@ -41,11 +41,17 @@ try {
   // Not Linux
 }
 
-process.on('message', (request: { files: Uint8Array[] }) => {
+process.on('message', (request: { files: Uint8Array[]; formats?: ('yaml' | 'json')[] }) => {
   let documents: unknown[];
   try {
     const decoder = new TextDecoder('utf-8', { fatal: true });
-    documents = request.files.map((bytes) => load(decoder.decode(bytes)));
+    documents = request.files.map((bytes, i) => {
+      const text = decoder.decode(bytes);
+      const format = request.formats?.[i];
+      if (format === 'json') return JSON.parse(text);
+      // With a format given a date-like text stays a text, as a semantic model import reads it
+      return format ? load(text, { schema: CORE_SCHEMA }) : load(text);
+    });
   } catch (error) {
     reply({ type: 'error', code: error instanceof RangeError ? 'document_too_complex' : 'document_unreadable' });
     return;

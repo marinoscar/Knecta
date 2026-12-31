@@ -99,7 +99,7 @@ export const tooManyValues = (document: unknown): boolean => countNodes(document
  * carry the line and column, never a snippet of the text. The result is in the
  * shape of its own version, 0.1.1 or 0.3.0.dev0; any other is refused.
  */
-export function parseImportDocument(input: unknown, format?: ImportFormat): Obj {
+export function parseImportDocument(input: unknown, format?: ImportFormat, maxValues = MAX_IMPORT_DOCUMENT_NODES): Obj {
   let parsed: unknown = input;
   if (typeof input === 'string') {
     if (input.length > MAX_IMPORT_DOCUMENT_CHARS) {
@@ -141,8 +141,8 @@ export function parseImportDocument(input: unknown, format?: ImportFormat): Obj 
       { source: 'parse', severity: 'error', pointer: '', message: 'The document must be a YAML or JSON object' },
     ]);
   }
-  if (countNodes(parsed, MAX_IMPORT_DOCUMENT_NODES) > MAX_IMPORT_DOCUMENT_NODES) {
-    throw new ImportDocumentError('IMPORT_TOO_LARGE', `The document expands to more than ${MAX_IMPORT_DOCUMENT_NODES} values`, []);
+  if (countNodes(parsed, maxValues) > maxValues) {
+    throw new ImportDocumentError('IMPORT_TOO_LARGE', `The document expands to more than ${maxValues} values`, []);
   }
   if (parsed.version !== undefined && parsed.version !== OSSIE_SPEC_VERSION && parsed.version !== OSSIE_03_SPEC_VERSION) {
     const message = `Import reads Ossie ${OSSIE_SPEC_VERSION} and ${OSSIE_03_SPEC_VERSION} documents`;
@@ -158,6 +158,8 @@ export function parseImportDocument(input: unknown, format?: ImportFormat): Obj 
 export function structuralPointer(message: string): string {
   let m = /^Dataset\[(\d+)\](?: "[^"]*")?\.fields\[(\d+)\]/.exec(message);
   if (m) return `/semantic_model/0/datasets/${m[1]}/fields/${m[2]}`;
+  m = /^Dataset\[(\d+)\](?: "[^"]*")?\.metrics\[(\d+)\]/.exec(message);
+  if (m) return `/semantic_model/0/datasets/${m[1]}/metrics/${m[2]}`;
   m = /^Dataset\[(\d+)\]/.exec(message);
   if (m) return `/semantic_model/0/datasets/${m[1]}`;
   m = /^Relationship\[(\d+)\]/.exec(message);
@@ -276,11 +278,17 @@ export function withGivenAiContext(checked: Obj, given: Obj): Obj {
 function mergeByName(base: unknown, incoming: unknown, mergeEntry?: (old: Obj, next: Obj) => Obj): Obj[] | undefined {
   const out: Obj[] = Array.isArray(base) ? clone(base) : [];
   if (!Array.isArray(incoming)) return Array.isArray(base) ? out : undefined;
+  // By name, the first of each: a list of thousands of fields must not be searched once per entry
+  const at = new Map<string, number>();
+  const index = (o: unknown, i: number) => {
+    if (isObj(o) && typeof o.name === 'string' && !at.has(o.name)) at.set(o.name, i);
+  };
+  out.forEach(index);
   for (const entry of incoming) {
     if (!isObj(entry)) continue;
-    const i = typeof entry.name === 'string' ? out.findIndex((o) => isObj(o) && o.name === entry.name) : -1;
-    if (i >= 0) out[i] = mergeEntry ? mergeEntry(out[i], entry) : clone(entry);
-    else out.push(clone(entry));
+    const i = typeof entry.name === 'string' ? at.get(entry.name) : undefined;
+    if (i !== undefined) out[i] = mergeEntry ? mergeEntry(out[i], entry) : clone(entry);
+    else index(entry, out.push(clone(entry)) - 1);
   }
   return out;
 }

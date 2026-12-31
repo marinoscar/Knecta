@@ -1095,6 +1095,12 @@ EXCEL_EXPORT_IT_DATABASE=excel_export npx jest --config ./test/jest.config.js -w
 EXCEL_IMPORT_IT_DATABASE=excel_import npx jest --config ./test/jest.config.js 'semantic-model-excel-import\.pg'
 ```
 
+`apps/api/test/semantic-model-document-jobs.pg.integration.spec.ts` checks and imports YAML and JSON semantic model documents as jobs (OSL.14), beside the routes that do it inside a request, with a 10 MB document while health calls are timed. It takes the same variable and makes `<name>_doc` and `<name>_doc_wh`; CI runs it with the Excel import specs.
+
+```bash
+EXCEL_IMPORT_IT_DATABASE=excel_import npx jest --config ./test/jest.config.js -w 1 'semantic-model-document-jobs\.pg'
+```
+
 #### Browser test (headful)
 
 The browser test drives the real web app in a headful Chromium window against a throwaway stack: a password-only deployment (no provider, so password sign-in is on; `INITIAL_ADMIN_AUTH=password`), built API (`apps/api/dist`) and built web app (`apps/web/dist`) served with `/api` proxied, as nginx does. It needs a PostgreSQL server (same `AUTH_E2E_PG_*` variables) and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser").

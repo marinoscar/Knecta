@@ -91,6 +91,9 @@ ${p.instructions ? `\n## Business context from the user\n${p.instructions}\n` : 
 8. Never use \`FILTER (WHERE ...)\`. Put a condition inside the aggregate: \`SUM(CASE WHEN <condition> THEN <value> END)\`.
 9. When a condition compares a column with a text, take the text from the values listed for that column, spelled exactly the same. The list may not be complete, but never guess a value: use one that is not listed only when the business context names it.${several ? '\n10. The datasets are in several connections. Prefer metrics over datasets of one connection. A metric over two connections cannot be tested: propose one only when it is a measure the business clearly asks for (rule 2 does not hold for it).' : ''}
 
+## Number format
+"number_format" says how the metric's result is written: "year", "code", "count", "amount" (money), "percent", "unit" (a measure in "unit") or "number". It is null unless the evidence is clear. Give "currency" only when the context or a column name states it, never because the result is money. Use "percent" only when the formula or the context shows whether 0.5 or 50 means 50% ("percent_scale"), else null.
+
 ## Examples
 Good:
 - total_revenue: \`SUM(order_lines.quantity * order_lines.unit_price)\`, question "What was revenue last quarter?"

@@ -21,6 +21,7 @@ import { CheckResultCard } from './EditorParts';
 import { ElementEditorDialog } from './ElementEditorDialog';
 import { MetricDraftPanel } from './MetricDraftPanel';
 import { MetricForm } from './MetricForm';
+import { numberFormatMissing } from './numberFormatValue';
 import type { SaveOutcome } from './saveSequence';
 import type { StoredElement } from './storedElement';
 import { useAiAvailable, useAiDraft } from './useAiDraft';
@@ -47,7 +48,8 @@ const CHECK_TITLE = { passed: 'Check passed', failed: 'Check failed', inconclusi
 function missingOf(fragment: Fragment): string | null {
   const v = metricValues(fragment);
   if (v.name.trim() === '') return v.expression.trim() === '' ? 'Give the metric a name and a formula to save it.' : 'Give the metric a name to save it.';
-  return v.expression.trim() === '' ? 'Write a formula to save the metric.' : null;
+  if (v.expression.trim() === '') return 'Write a formula to save the metric.';
+  return numberFormatMissing(v.numberFormat);
 }
 
 /** The checks to show: of the draft, or the stored ones while a stored metric is unchanged. */

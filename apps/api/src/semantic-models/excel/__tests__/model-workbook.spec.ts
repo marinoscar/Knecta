@@ -122,6 +122,7 @@ describe('the Adventure Works example', () => {
         description: 'Date associated with the currency rates.',
         synonyms: 'rate date; exchange rate date',
         dataType: 'date',
+        numberFormat: null,
         timeField: 'Yes',
         expression: 'currencyratedate',
       },
@@ -150,6 +151,7 @@ describe('the Adventure Works example', () => {
         synonyms: 'net sales; discounted sales',
         examples: 'How much sales revenue did orders generate after discounts?',
         formula: 'SUM(salesorderdetail.orderqty * salesorderdetail.unitprice * (1 - salesorderdetail.unitpricediscount))',
+        numberFormat: null,
       },
     });
   });

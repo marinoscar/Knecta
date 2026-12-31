@@ -166,6 +166,12 @@ const EXPECT: Record<string, Expect> = {
   'POST /semantic-models/runs/:runId/cancel': item('semantic_model', 'edit', 'runId'),
   'POST /semantic-models/runs/:runId/stream': item('semantic_model', 'edit', 'runId'),
   'DELETE /semantic-models/runs/:runId': item('semantic_model', 'edit', 'runId'),
+  // The same of a new model from a YAML or JSON file
+  'GET /semantic-models/document/jobs/latest': list(OWNER, 404),
+  'GET /semantic-models/document/jobs/:jobId': own('newDocumentJobId'),
+  'POST /semantic-models/document/jobs/:jobId/cancel': own('newDocumentJobId'),
+  'POST /semantic-models/document/check': none(),
+  'POST /semantic-models/document/import': own('newDocumentJobId', (id) => ({ body: { checkJobId: id } })),
   'GET /semantic-models/drafts': list(OWNER),
   // A draft keeps the connections it is given unchecked until a run (access-connection-naming.pg); a run it copies needs access
   'POST /semantic-models/drafts': item('semantic_model', 'use', 'runId', (id) => ({ body: { fromRunId: id } })),
@@ -301,7 +307,9 @@ describeAccessPg('The leak test: every route, by every person, through every doo
       }
       if (name === 'jobId') {
         if (template.startsWith('/semantic-models/excel')) return ids.newModelJobId ?? w.newModelJobId;
+        if (template.startsWith('/semantic-models/document')) return ids.newDocumentJobId ?? w.newDocumentJobId;
         if (ontology) return template.includes('/usage/') ? p.rebuildJobId : p.ontologyJobId;
+        if (template.includes('/document/')) return p.modelDocumentJobId;
         return template.includes('/synonyms') ? p.synonymJobId : p.modelJobId;
       }
       // A grant that exists, so that a removal that were let in would be seen

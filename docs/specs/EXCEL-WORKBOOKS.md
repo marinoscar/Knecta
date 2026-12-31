@@ -96,12 +96,13 @@ The mocks are drawn by `docs/ux/mocks/excel-workbooks/source/build.mjs` (`xvfb-r
 The shared screens are in `apps/web/src/components/excel/`; progress uses `StepProgressCard`, `JobStatusCompact`, `ConnectionNotice` and `usePolling` (every 3 s), following `SynonymJobCard` (`docs/UX-DESIGN-SYSTEM.md` §9.9).
 
 - **Export.** **Excel workbook** is first in the Export menu, above YAML and JSON. The card reads "Preparing your Excel workbook", with the steps "Read the semantic model", "Write the workbook", "Keep it ready for you", and **Stop** (asks first). When done: "Your workbook is ready", **Download**, "Kept until" and **Close**; if the person started it on this page and never left, the download starts by itself, once. When failed: the sentence for the code and **Try again**.
-- **Import.** The first choice is **Excel workbook** (default) or **YAML or JSON** (today's dialog, unchanged). Pick or drop one `.xlsx`, choose **Merge** (default) or **Replace**; links **Export this model first** and **Download a blank template**. **Check the file**, then the step card in the dialog ("Read the workbook", "Check each row", "Check the whole model", "Look up the tables", "Compare with the model"), with **Stop** and **Close** (mock 05).
+- **Import.** The first choice is **Excel workbook** (default) or **YAML or JSON** (ontology: the same window over the document routes, see below; semantic model: its own dialog). Pick or drop one `.xlsx`, choose **Merge** (default) or **Replace**; links **Export this model first** and **Download a blank template**. **Check the file**, then the step card in the dialog ("Read the workbook", "Check each row", "Check the whole model", "Look up the tables", "Compare with the model"), with **Stop** and **Close** (mock 05).
 - **Preview.** The file with **Choose another file**; totals Added, Changed, Renamed, Removed; then "What will change", removals first, then the changes also made in Knecta. The first five rows, then **Show n more changes**. No change: "This workbook changes nothing." with only **Close**.
 - **Problems.** "n rows need fixing": row, column and sentence, grouped by sheet. **Import** is off with the reason beside it.
 - **Import.** **Import n changes** shows the step card with "Save the changes" (no Stop in that step). When it removes something, a confirmation names the counts first. Done: the dialog closes and the page shows "Imported n changes" with **See the changes** and **Close**.
-- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is offered only while the ontology is `ready` with no build running; during a build the page says "You can import when the build has ended." Never a technical name where there is a display name. The page header holds **Import business model** (first asks Excel workbook or YAML or JSON) and **Export**, with **Excel workbook** first and then **Export to RDF**. A concept that is connected to data already is named in its own warning with a link to it, which opens in a new tab so that the check stays open. Beside "Download a blank template" the screen says that the template has example rows to replace.
-- **Elsewhere.** The header's work in progress names `excel_export`, `excel_check` and `excel_import`; a click opens the page with `?excel=<jobId>`, which shows that job. The parameter stays while the dialog shows a check or a running import, so a reload shows it again; it goes when the dialog closes, another check starts or the import starts. For an export or a completed import it is removed at once. A job whose dialog is closed shows `JobStatusCompact` with **See progress**; a finished check nobody opened says "Your check is ready" with **See the result**. After three failed polls, the connection notice. A code is never shown; every step, job code and row problem has a sentence.
+- **Ontology pages.** The same screens. An ontology with no concepts offers **Start from Excel** beside **New concept**, with "Download a blank template". Changes are grouped by concept; a renamed concept's heading says `Renamed, was “…”`, a new one "New concept"; the title counts both concepts and changes ("3 concepts, 7 changes"), and a rename and a new concept each count as one change. Import is offered only while the ontology is `ready` with no build running; during a build the page says "You can import when the build has ended." Never a technical name where there is a display name. The page header holds **Import business model** (first asks Excel workbook or YAML or JSON) and **Export**, with **Excel workbook** first, then the ontology and data links as YAML or JSON, then **Export to RDF**. A concept that is connected to data already is named in its own warning with a link to it, which opens in a new tab so that the check stays open. Beside "Download a blank template" the screen says that the template has example rows to replace.
+- **YAML or JSON of an ontology** (OSL.8). One `.yaml`, `.yml` or `.json` file and, optionally, a data links file (10 MB together), Merge or Replace, **Check the file**. A job that ends within a second goes straight to its result; a longer one shows the card ("Read the file", "Check each concept", "Check the data links", "Compare with the ontology"). The report has no sheets or rows. An import that still runs, a closed window, a reload (`?document=<jobId>`) and work in progress behave as for a workbook. The links a file cannot keep are listed after the changes; for a file of another or an unknown semantic model the person chooses **Leave them out** or **Use the ones that fit**; the same applies to a workbook.
+- **Elsewhere.** The header's work in progress names `excel_export`, `excel_check`, `excel_import`, `document_check` and `document_import`; a click opens the page with `?excel=<jobId>`, which shows that job. The parameter stays while the dialog shows a check or a running import, so a reload shows it again; it goes when the dialog closes, another check starts or the import starts. For an export or a completed import it is removed at once. A job whose dialog is closed shows `JobStatusCompact` with **See progress**; a finished check nobody opened says "Your check is ready" with **See the result**. After three failed polls, the connection notice. A code is never shown; every step, job code and row problem has a sentence.
 
 ## 2. The two workbooks
 
@@ -193,6 +194,7 @@ Format `knecta.semantic-model.xlsx/v1`. **One function, `modelRows`, turns an el
 | Description | O | `description` | |
 | Synonyms | O | `ai_context.synonyms` | |
 | Data type | O | Knecta value `data_type` | `DataTypes`, not strict: `text`, `integer`, `bigint`, `numeric`, `boolean`, `date`, `timestamp` |
+| Number format | O | Knecta value `number_format` ("Number format" below) | `NumberFormats`, not strict |
 | Time field | O | `dimension.is_time`: Yes or No | `YesNo`, strict |
 | Expression | R, code | the expression the review screen shows | |
 
@@ -218,6 +220,7 @@ Format `knecta.semantic-model.xlsx/v1`. **One function, `modelRows`, turns an el
 | Synonyms | O | `ai_context.synonyms` | |
 | Example questions | O | `ai_context.examples` | |
 | Formula | R, code | formula | |
+| Number format | O | Knecta value `number_format` | `NumberFormats`, not strict |
 
 A metric scoped to a dataset is not shown (it is kept).
 
@@ -227,6 +230,20 @@ A metric scoped to a dataset is not shown (it is kept).
 |---|---|---|---|
 | Name | R | domain name, at most 60 characters | |
 | Description | O | at most 300 characters | |
+
+**Number format** (width 30, on Fields after Data type and on Metrics after Formula). Help text: "How its numbers are shown: Year, Code, Count, Amount; 2 decimals; USD. Empty: automatic." One cell holds one format (`excel/number-format-cell.ts`: `formatToCell` and `cellToFormat`, each undoing the other):
+
+| Format (`NUMBER-FORMATS.md`, "In the semantic model") | Cell |
+|---|---|
+| none | empty |
+| year, code, count | `Year`, `Code`, `Count` |
+| amount, 2 decimals, USD | `Amount; 2 decimals; USD` |
+| percent, fraction, 1 decimal | `Percent; 1 decimal; 0.125 means 12.5%` |
+| percent, percent, 1 decimal | `Percent; 1 decimal; 12.5 means 12.5%` |
+| unit kg, 1 decimal | `Unit; 1 decimal; kg` |
+| number, 4 decimals | `Number; 4 decimals` |
+
+Without decimals that part is left out. Reading ignores letter case and extra spaces. The parts are a list as every list cell is ("Reading rules"), so a unit that holds a semicolon is written in quotes: `Unit; "a;b"`. The last part of a `Unit` cell is the unit as typed; only decimals may stand before it, so `Unit; 2 decimals` is a unit named "2 decimals". The list offers common formats and takes any other. A stored format that breaks a rule of NUMBER-FORMATS is shown as an empty cell, and stays unless the cell is filled in.
 
 **Check messages** (first match wins)
 
@@ -246,7 +263,7 @@ A metric scoped to a dataset is not shown (it is kept).
 
 **Start here** facts: Model, Description, Exported (UTC), Version, and "Connections" (their names), "Used by" (the number of ontologies on the model), and "Kept but not shown: anything Knecta stores that has no column here stays as it is."
 
-**Template**: the same sheets with a small consistent example from Adventure Works (two datasets of four fields each, one relationship, one metric, one domain), no ids, no version, and "Example rows: replace them with yours." in the facts.
+**Template**: the same sheets with a small consistent example from Adventure Works (two datasets of four fields each, one relationship, one metric, one domain; one field has the number format `Amount; 2 decimals; USD`), no ids, no version, and "Example rows: replace them with yours." in the facts.
 
 Labels, notes and Knecta values are read with `elements/element-document.ts` and `agent/osi/knecta-extensions.ts`; only `sources/dataset-source.ts` reads or writes a dataset `source`; domains through `domains/domain-document.ts`.
 
@@ -391,6 +408,9 @@ Both sides are normalized as the reader does. In a cell that names another eleme
 | Expression, Formula | Replaces the shown dialect and removes the others, with the warning `OTHER_DIALECTS_REMOVED` when there were others |
 | Source, Source key | Through `sources/dataset-source.ts` |
 | Time field | `dimension.is_time`; the rest of `dimension` stays |
+| Number format | The Knecta value `number_format`; an emptied cell removes it. Display only: no check goes back to `not_checked` |
+
+**Number format cells.** A cell that states the same format another way (letter case, spaces) is no change. A text that cannot be read, or breaks a rule of `NUMBER-FORMATS.md`, is the problem `VALUE_NOT_ALLOWED` on that row and column, "Number format: ... Write for example “Amount; 2 decimals; USD”.", and the check cannot be imported. **A file without the column** (exported before it existed) changes no format and gives no warning. A new model from a workbook takes the formats of its rows.
 
 5. **Add** new rows as minimal valid Ossie 0.1.1 elements. A new field goes last in its dataset.
 6. **Remove** (Replace only, §5).
@@ -520,6 +540,7 @@ Percent comes from the weights.
 | `export` | `read_content` (25), `write_workbook` (65), `store_file` (10) |
 | `check`, semantic model | `read_file` (30), `check_rows` (20), `check_document` (15), `look_up_tables` (25), `compare` (10) |
 | `check`, ontology | the same without `look_up_tables` |
+| `check`, semantic model documents | `read_file` (25), `check_document` (25), `look_up_tables` (40, counts datasets), `compare` (10) |
 | `check`, ontology documents | `read_file` (30), `check_document` (40), `check_links` (15), `compare` (15) |
 | `import`, semantic model | `read_file` (20), `check_document` (20), `look_up_tables` (20), `save` (40) |
 | `import`, ontology | `read_file` (20), `check_document` (20), `save` (40), `update_graph` (20) |
@@ -615,6 +636,24 @@ The same jobs, in `excel_jobs` with `format: 'document'` (`xlsx` for workbooks);
 | `GET .../business/document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `ontologies:read` | | as for a workbook |
 
 `GET /api/jobs/mine` links them with `?document=<jobId>`.
+
+### YAML and JSON documents of a semantic model (OSL.14, #1536)
+
+The same jobs and format (`format: 'document'`), one file in `excel_job_contents.file`, parsed in the forked process (`.yaml` with the core schema, so a date-like text stays a text; `.json` strictly). Code: `semantic-models/document/`. The check and the import call `SemanticModelInterchangeService.importDocument` and, for a new model, `ModelFromFileService.createFromRead`, as `POST :id/import` and `POST import` do, with hooks for the steps, the progress and the stop. So the rules, the stored model, history and audit (`format` `yaml` or `json`) are those of the routes: added and changed elements go back to review. A job takes a document of at most 1,500,000 values (a request 200,000).
+
+| Route | Permission | Body | Answer |
+|---|---|---|---|
+| `POST /api/semantic-models/:id/document/check` | `semantic_models:write`, level `edit` | multipart: `file` (.yaml, .yml, .json; 10 MB), `mode?`, `sourceMap?` (JSON text) | 202; 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`; 413; 429 |
+| `POST /api/semantic-models/:id/document/import` | the same | `{ checkJobId, acceptOutdated? }` | 202; the refusals of `excel/import` |
+| `GET .../:id/document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `semantic_models:read`, level `use` | | as for a workbook |
+| `POST /api/semantic-models/document/check` | `semantic_models:write`, `connections:read` | multipart: `name`, `file` or `checkJobId`, `sourceMap?`, `defaultSource?` | 202; as `excel/check` |
+| `POST /api/semantic-models/document/import` | the same | `{ checkJobId, name?, sourceMap?, defaultSource? }` | 202; as `excel/import` of a new model |
+| `GET .../document/jobs/latest?kind=`, `GET .../jobs/:jobId`, `POST .../jobs/:jobId/cancel` | `semantic_models:read` | | the caller's own jobs of new models |
+
+- **Report**: that of a workbook, with `kind: 'semantic_model'`, `outdated: null`, `file` `{ name, exportedAt: null, version: null, sameSubject: false, rows: datasets }`. `changes` are the diff of the import with `title`, the workbook's `sheet` and column names in `fields` (`Other details` when nothing a sheet shows differs) and `row: null`. `problems` are its problems and warnings with `sheet`, `row`, `column` null and also `source`, `pointer`, `element`. It adds `specVersion`, `lossy`, `fixedIssues`, `modelChanged`, `documentChanged`; `modelSourceMap` (the check's `sourceMap`, which the import uses); `unmapped` when a dataset has no source (existing model: map each `key` to a source key of the model in `sourceMap` and check again; datasets listed under `""` name no database, and `sourceMap` cannot place them, so the file has to say which source they read).
+- **Not refused but reported** by a check (`valid: false`): `IMPORT_SOURCE_UNMAPPED`, `SOURCE_SEVERAL_DATABASES`, `OSSIE_VERSION_UNSUPPORTED`, `CONNECTION_ACCESS_REQUIRED` and every document problem.
+- **A connection that does not answer** a table listing within 3 minutes ends the job `source_unavailable`; its report names it in `unavailable: [{ connectionId, connectionName }]`. A listing that fails at once is, as in the routes, `inconclusive`.
+- **Stop**: any time before `save`, also while a table listing waits.
 
 ### The report of a check
 

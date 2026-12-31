@@ -35,7 +35,7 @@
  * content is.
  */
 import { definitionOf, ElementKind, ElementProposal, elementId, stableJson } from '../elements/element-document';
-import { copyKnectaDisplayOnly, withKnectaInline } from '../agent/osi/knecta-extensions';
+import { copyKnectaDisplayOnly, withKnectaInline, carryPresentationValues } from '../agent/osi/knecta-extensions';
 import { DomainAssignments, readDomains, writeDomains } from '../domains/domain-document';
 import { sourceColumnOf } from '../elements/source-columns';
 import { MergeRow } from './regeneration-types';
@@ -102,7 +102,7 @@ function ownOf(ds: Obj): Obj {
 const datasetContent = (ds: Obj) => stableJson(ownOf(withKnectaInline(ds, 'dataset', { keepIdentity: true })));
 const fieldContent = (f: Obj) => stableJson(withKnectaInline(f, 'field'));
 const relationshipContent = (r: Obj) => stableJson(withKnectaInline(r, 'relationship'));
-const metricContent = (m: Obj) => stableJson(m);
+const metricContent = (m: Obj) => stableJson(withKnectaInline(m, 'metric'));
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -305,7 +305,7 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
       if (isProtected('field', key)) {
         keep({ kind: 'field', key, dataset: name, index: fi, fragment: clone(gf) }, fieldChanged);
       } else {
-        curFields[fi] = clone(gf);
+        curFields[fi] = carryPresentationValues(curFields[fi], clone(gf), 'field');
         take('field', key, fieldChanged);
       }
     }
@@ -390,7 +390,7 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
       if (isProtected('metric', gm.name)) {
         keep({ kind: 'metric', key: gm.name, index: mi, fragment: clone(gm) }, changed);
       } else {
-        def.metrics[mi] = clone(gm);
+        def.metrics[mi] = carryPresentationValues(def.metrics[mi], clone(gm), 'metric');
         take('metric', gm.name, changed);
       }
     }

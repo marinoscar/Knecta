@@ -37,6 +37,7 @@ Start on the **Start here** sheet. Each other sheet holds one kind of thing: Dat
 - **Clear** an optional cell to remove its value.
 - **Check column:** every row says `OK` or what to fix. Knecta does not read it and checks everything again.
 - **Leave alone** the sheet names, the header texts, the hidden `Knecta ID` column and the hidden sheets. A new row has no ID. If you copy a row and give it a new name, it becomes a new item.
+- **Number format** (Fields and Metrics of a semantic model) says how numbers are shown, for example `Year`, `Code`, `Count`, `Amount; 2 decimals; USD`, `Percent; 1 decimal; 0.125 means 12.5%` or `Unit; 1 decimal; kg`. Pick from the list or type your own; empty means automatic. A file exported before this column existed changes no format.
 - A text that ends with `[cut by Knecta: too long for a cell]` was too long for Excel. Leave it as it is, or edit it in Knecta.
 - **Ontology domains** have their own **Domains** sheet, one row per domain: **Domain** (at most 60 characters), **Description** (optional, at most 1,000) and **Concepts** (information only). A domain may have no concept.
   - Renaming a domain there renames it on all its concepts; giving it the name of another one merges the two, and the preview warns you.
@@ -62,6 +63,18 @@ Before you use **Replace**, make sure the file is complete: a row you deleted or
 **An older file.** If the item changed in Knecta after you exported it, the preview says so, names who changed it, and marks what was changed in both places where it can tell. Importing can put old values back, so tick the box only after reading the changes, or export the current version and edit that.
 
 **After the import** there is one new version in the change history, from which you can restore. In a semantic model, new items wait for review, and a changed join or formula must be checked again.
+
+## A YAML or JSON file of an ontology
+
+The same window takes the ontology as an Ossie file: choose **Import business model**, then **YAML or JSON**. Choose the file, and **Add a data links file** if you have one (10 MB together), then **Merge** or **Replace** and **Check the file**. Nothing is saved until you confirm, and the check goes on if you close the window. To get such a file, use **Export** and one of **Ontology (YAML or JSON)** or **Data links (YAML or JSON)**.
+
+**Data links** say which table and column hold a concept's data. They fit only the semantic model they were written for:
+
+| The file | What happens |
+|---|---|
+| Names the ontology's semantic model | Links that fit are imported; the others are listed |
+| Names another one, or none that Knecta knows | You choose **Leave them out** or **Use the ones that fit** |
+| Is imported into an ontology without a semantic model | No link is imported. Choose a semantic model, then connect the data: the model your file named is marked |
 
 ## What is not in the file
 
