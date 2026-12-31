@@ -47,14 +47,14 @@ There are two kinds:
 | Button | **Run check-up** | **Full examination** |
 | Reads | The list of tables and columns in the warehouse, and what Knecta has stored | The same, plus your data |
 | Also tests | Nothing on your data | Proves every relationship, and test-runs every metric and active verified query |
-| Cost | Reads no row. Each dataset from a query is run once with zero rows | Uses warehouse compute and can take several minutes; asks you to confirm |
+| Cost | Reads no row. Each table from a query is run once with zero rows | Uses warehouse compute and can take several minutes; asks you to confirm |
 | Finds | A removed or changed column or table, lost access, broken references | Also a join that no longer matches, rows without a match, a formula or query the warehouse refuses, a ratio that is empty for some groups |
 
 A quick check-up keeps the results of the last full examination while the semantic model has not changed. Such a finding says "Found by the full examination on" and the date.
 
 When the model uses several connections, each is checked on its own. A connection that cannot be reached is one finding that names it and what stands on it; the others are still checked, and the verdict is **Needs attention** at best. The full examination proves a relationship between two connections by comparing a sample of keys, and does not run a metric that uses data from two.
 
-A dataset built from a query is checked through its query; see [Datasets from a query](SEMANTIC-MODEL-AUTHORING.md#the-ontology-doctor) for what is checked and how to treat each finding.
+A table built from a query is checked through its query; see [Tables from a query](SEMANTIC-MODEL-AUTHORING.md#the-ontology-doctor) for what is checked and how to treat each finding.
 
 When a column of a table cannot be carried into a query over several connections, the finding says what to do about that column.
 
@@ -110,11 +110,11 @@ The Doctor recommends a treatment for each finding. Its button takes you to the 
 | The finding | Treatment |
 |---|---|
 | A column is gone and one other column looks like its new name | **Review and apply remap** (below). Confirm that it really is the same data: a similar name is only a suggestion |
-| A column or table is gone | Remove the field or dataset, edit a computed field, or point the business concept at other data |
-| A column changed its type | Regenerate the dataset |
+| A column or table is gone | Remove the field or table, edit a computed field, or point the business concept at other data |
+| A column changed its type | Regenerate the table |
 | Knecta may not read a table or column | Copy the grant statement and give it to the database administrator, who replaces `<role>` if it is still there. Knecta never runs it |
 | The warehouse cannot be reached | Open **Connections** and test the connection |
-| New tables or columns | Add the tables, or regenerate the dataset. Nothing is added by itself |
+| New tables or columns | Add the tables, or regenerate the table. Nothing is added by itself |
 | A relationship fails or has rows without a match | Review the relationship |
 | A metric or computed field does not run | Edit its formula |
 | A metric is empty for some groups (**Info**, full examination) | If 0 is the right answer there, edit its formula: see [Add or edit a metric](SEMANTIC-MODEL-AUTHORING.md#add-or-edit-a-metric). If no value is right, change nothing. Only a few fields are tried, so no finding does not prove that every group has a value |
@@ -132,7 +132,7 @@ After you change the semantic model, rebuild the ontology so that the graph foll
 
 **Review and apply remap** points a field at another column of the same table. It first previews the change and writes nothing: the column and type before and after, what follows the field (relationships, metrics, concepts), and what you still have to edit by hand (formulas it cannot rewrite safely, computed fields, verified queries). After **Apply**, rebuild the ontology and run a check-up. Followed relationships and metrics go back to "Not checked".
 
-When several fields read the missing column, the button is **Open the dataset**: you decide field by field.
+When several fields read the missing column, the button is **Open the table**: you decide field by field.
 
 <p align="center">
   <img src="../ux/screenshots/web-ontology-doctor-remap-desktop-dark.png" alt="Remap dialog with the preview of what follows the field and what to edit by hand" width="80%">

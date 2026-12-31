@@ -7,7 +7,7 @@ Load Microsoft's Adventure Works sample into PostgreSQL, give Knecta a reviewed 
 ## What you get
 
 - **13 tables** of sales and product data.
-- **A reviewed semantic model** (`semantic-model.yaml`): 14 datasets, 12 relationships, 12 metrics. One dataset, `salesperson_quota_performance`, is made from a query.
+- **A reviewed semantic model** (`semantic-model.yaml`): 14 tables, 12 relationships, 12 metrics. One table, `salesperson_quota_performance`, is made from a query (a `dataset` in the files).
 - **40 verified questions** (`verified-queries.yaml`): 31 name no date, 9 name a fixed year or quarter.
 - **A benchmark:** an ontology with verified questions is a benchmark suite.
 
@@ -32,7 +32,7 @@ Add your usual `-h`, `-p` and `-U` options to `createdb` and `psql` if the serve
 
 ## 1. Load the data
 
-The database name must be `adventureworks`: the semantic model names it, also inside the query of the quota dataset.
+The database name must be `adventureworks`: the semantic model names it, also inside the query of the quota table.
 
 ```bash
 createdb adventureworks
@@ -78,14 +78,14 @@ This needs no LLM key and spends no tokens. Your user needs `semantic_models:wri
 1. Open **Semantic models** and select **From a file**.
 2. Choose `semantic-model.yaml`. The name is filled in as `Adventure Works`.
 3. Select **Dry run**. The first time, the dialog asks **Which connection is each source?** The file has two names, `adventureworks` and `adventure-works`. Both are the connection `Adventure Works` and the database `adventureworks`. Check what is preselected.
-4. Select **Dry run** again. Nothing is saved yet. Expect 14 datasets, 12 relationships and 12 metrics.
+4. Select **Dry run** again. Nothing is saved yet. Expect 14 tables, 12 relationships and 12 metrics.
 5. Select **Create model**.
 
-The database must be named `adventureworks`: the query of the quota dataset names it, and a query is never rewritten.
+The database must be named `adventureworks`: the query of the quota table names it, and a query is never rewritten.
 
 Imported elements show as **Needs review**. They are part of the model and the ontology uses them, so accepting them is optional. To accept them:
 
-- **Datasets** tab: **Accept all**, then **Accept** in the dialog. This accepts datasets and fields.
+- **Tables** tab: **Accept all**, then **Accept** in the dialog. This accepts tables and fields.
 - **Relationships** and **Metrics** tabs: open each one and select **Accept**. The bulk buttons there take only elements whose checks have run, and an import runs none.
 
 ## 4. Build the ontology

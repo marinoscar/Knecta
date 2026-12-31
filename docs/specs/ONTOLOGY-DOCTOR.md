@@ -822,9 +822,9 @@ Reading and exporting need `ontologies:read`; running, cancelling, acknowledging
 
 ### Remap from a finding
 
-**Where.** The card in the list keeps **See impact and treatment**. On the finding's page the button is **Review and apply remap**. It looks up the field (`useRemapTreatment.ts`) and opens `RemapFieldDialog` over the page, with the finding's suggested column chosen when the table has it. A field that is gone from the model gives a message and no dialog. On a past check-up (`?run=`) the finding's page links to the field (**Open the field**) instead, so the dialog cannot be opened from it. The same dialog opens from "Change source column" in the Datasets tab of the semantic model.
+**Where.** The card in the list keeps **See impact and treatment**. On the finding's page the button is **Review and apply remap**. It looks up the field (`useRemapTreatment.ts`) and opens `RemapFieldDialog` over the page, with the finding's suggested column chosen when the table has it. A field that is gone from the model gives a message and no dialog. On a past check-up (`?run=`) the finding's page links to the field (**Open the field**) instead, so the dialog cannot be opened from it. The same dialog opens from "Change source column" in the Tables tab of the semantic model.
 
-**Several fields.** When one missing column feeds several fields the button is **Open the dataset**. A column can be used by one field only, so the person decides field by field.
+**Several fields.** When one missing column feeds several fields the button is **Open the table**. A column can be used by one field only, so the person decides field by field.
 
 **Before Apply** (a dry run, nothing written). Choosing a column shows the column and type before and after, and a warning when the two types cannot be compared. Then:
 

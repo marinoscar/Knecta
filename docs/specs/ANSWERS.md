@@ -127,7 +127,7 @@ From top to bottom:
 - **Tiles:** Helpful rate ("N of M rated answers"); Answers rated; Could not answer; Verified queries ("N helpful answers to verify"); Median duration; Tokens per answer (with the period total). No cost.
 - **Ratings per week:** stacked columns, helpful and not right, with a table of the same numbers. The chart and its table show the newest 52 weeks at most.
 - **Why answers were not right:** one bar per reason, and a link to the list filtered to "Not right". Answers without a reason are counted in a line below.
-- **Quality by dataset:** Answers, Rated, Helpful rate, Verified queries.
+- **Quality by table:** Answers, Rated, Helpful rate, Verified queries.
 - **By AI model:** Answers, Helpful rate, Median duration, Tokens per answer, with the rated count of each model below. A registered model is shown by its display name, any other by its recorded name. When two rows would read the same, the provider or the recorded name is added.
 - **What Knecta could not answer:** missing topic, Questions, People.
 - **What to do next:** at most four lines.

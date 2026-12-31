@@ -43,24 +43,27 @@ Tools that send a schema and a question to a language model can invent columns, 
 
 ## How Knecta Solves It
 
-Knecta puts an **ontology** between the question and the database. What code can decide, code decides; the language model does the rest inside those limits.
+Knecta puts an **ontology** between the question and the database. What code can decide, code decides; the language model does the rest inside those limits. Four parts, each answering one question:
 
+```mermaid
+flowchart LR
+    C["Connection<br>Where is the data?"] --> S["Semantic model<br>What is in the data?"]
+    S --> O["Ontology<br>What does the business mean?"]
+    O --> A["Data Agent<br>What is the answer?"]
 ```
-Connect  ──>  Understand  ──>  Model  ──>  Ask
-```
+
+<p align="center">
+  <a href="docs/guides/HOW-KNECTA-FITS-TOGETHER.md"><img src="docs/ux/screenshots/web-ontology-detail-flow-desktop-dark.png" alt="The ontology page showing how it fits together: the concept Order traced from its connection and table to the answer" width="70%"></a>
+</p>
 
 1. **Connect** your data sources. Credentials are encrypted with AES-256-GCM, and you can test a connection before you use it.
-2. **Understand** the schema. An agent reads tables, columns, types, keys and sample data into a [semantic model](https://en.wikipedia.org/wiki/Semantic_data_model) that records meaning as well as structure.
-3. **Model** it as a graph ontology in Neo4j. Datasets become nodes and relationships become edges, the source of truth for how your data connects.
+2. **Understand** the data. An agent reads tables, columns, types, keys and sample data into a [semantic model](https://en.wikipedia.org/wiki/Semantic_data_model) that records meaning as well as structure.
+3. **Say what the business means** in an ontology: concepts, how they relate and which table holds each. It is kept as a graph.
 4. **Ask** in plain English. The agent grounds the question in the ontology, writes SQL, checks it, runs it read-only, verifies the result and explains it.
 
-There is a second way in, for a process that has no data yet:
+You can also start from the business, with no data yet: describe the concepts, ask, see the data gaps, then connect the data. See [Start from the business](#start-from-the-business-before-the-data).
 
-```
-Describe  ──>  Ask  ──>  See the data gaps  ──>  Connect data
-```
-
-You describe the business with no connection and no semantic model. The agent explains what things mean. It cannot answer a data question until data is connected: it says what is missing and runs no query. See [Start from the business](#start-from-the-business-before-the-data).
+The whole path, one concept followed from a table to an answer, where to change what, and how to move files in and out: **[How Knecta fits together](docs/guides/HOW-KNECTA-FITS-TOGETHER.md)**.
 
 Why an ontology:
 
@@ -168,7 +171,8 @@ Details: [docs/specs/DATA_AGENT_RESEARCH.md](docs/specs/DATA_AGENT_RESEARCH.md).
 - **Concepts and domains**, with relationships written as sentences. A concept is mapped to datasets once there is data. Mapping status is derived from the mapping, not typed.
 - **Business, Mapping and Physical views** of the same ontology.
 - **Search by meaning**, explore a concept's neighbourhood, browse by kind, or read the glossary.
-- **Import and export** [Apache Ossie](https://github.com/apache/ossie) documents as YAML or JSON.
+- **Import and export** [Apache Ossie](https://github.com/apache/ossie) documents as YAML or JSON, or Excel workbooks. Export a **complete package** (ontology, data links and semantic model) to set up the same ontology elsewhere ([what each file holds](docs/guides/HOW-KNECTA-FITS-TOGETHER.md#files-out-and-back-in-safely)).
+- The ontology page shows **how it fits together**, with one of your concepts traced from its connection to an answer, and says where to change what.
 - **Built for large models**: screens load slices, so an ontology can hold thousands of concepts.
 - With a semantic model, a draft business model is seeded from it. Only people with write access change it.
 - **Built from a semantic model in the background**, in five recorded steps with visible progress. A failed or partial build can be retried. A rebuild keeps chats and never changes a business concept.
@@ -206,7 +210,7 @@ You can describe a process before there is data for it, and connect the data whe
 - **Describe concepts in a form**, in your team's words. No tables, SQL or YAML. You can explore them as a graph and a glossary at once.
 - **Ask from the first day.** The Data Agent explains what things mean. For a data question it names what has no data yet and runs no query.
 - **Data gaps** shows which missing items people ask for most, as counts only.
-- **Connect the data** from a semantic model that describes it. Check the suggested matches concept by concept, then connect the confirmed ones with one button. Nothing is written before that. Suggestions do not read your data, so confirm only what you know.
+- **Connect the data** from a semantic model that describes it. The ontology page lists the four steps. Choose each concept's table (add a missing one to the semantic model and come back), check the suggested matches concept by concept, then connect the confirmed ones with one button. Nothing is written before that. Suggestions do not read your data, so confirm only what you know.
 - **The choice of semantic model is for good.** It cannot be changed or disconnected later.
 - **No concept is lost**, and every step is in the change history.
 - **Who can do what:** describing and connecting need `ontologies:write` (connecting also `semantic_models:read`), and asking needs `data_agent:write` and "Can use" on the ontology. Viewers can ask, but change no ontology.
@@ -223,13 +227,14 @@ Details: [the guide](docs/guides/BUSINESS-FIRST-ONTOLOGY.md) and [the specificat
 </p>
 
 - Each generated relationship is **proven against the data** before it enters the model, and metrics are **dry-run** on the warehouse.
-- **Accept or reject** every dataset, field, relationship and metric.
-- **Add and edit by hand:** datasets (from a table in the catalog, no AI call), fields, relationships and metrics. Optional AI drafts only fill the form, and nothing is saved without your click.
-- **Datasets from a query:** for example, one dataset over two tables. Write it or draft it with AI and test it read-only in the editor; it needs a primary key. Apart from that AI draft, no prompt holds the query.
+- **Accept or reject** every table, field, relationship and metric.
+- **Add and edit by hand:** tables (from the catalog, no AI call), fields, relationships and metrics. Optional AI drafts only fill the form, and nothing is saved without your click.
+- **Tables from a query:** for example, one table over two database tables. Write it or draft it with AI and test it read-only in the editor; it needs a primary key. Apart from that AI draft, no prompt holds the query.
 - **Several connections in one model:** pick tables from a catalog of your connections. Each table is read on its own connection, and generated relationships between connections are proven first.
 - A **run report** says what was kept, rejected or failed, and why.
-- **Domains**: the AI suggests a business domain for each dataset, and people review, edit, merge or move them in the semantic model and in the ontology.
+- **Domains**: the AI suggests a business domain for each table, and people review, edit, merge or move them in the semantic model and in the ontology.
 - **AI suggestions** for synonyms and descriptions, guided by a **generation context** you write for each model. Nothing is saved until you save.
+- **Imports say what they cost:** before a file takes data from an ontology built on the model, the check lists the concepts that lose it.
 - **Schema drift** shows what changed in the database; **regenerate part** of a model without losing accepted or edited elements.
 - Documents are checked against **Apache Ossie 0.1.1**, with import and export, also in the 0.3 draft (a development version).
 
@@ -513,6 +518,7 @@ cd apps/web && npm test
 
 **Guides**
 
+- **[How Knecta fits together](docs/guides/HOW-KNECTA-FITS-TOGETHER.md)**: start here
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Access control](docs/guides/ACCESS-CONTROL.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
 - [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md), [Excel workbooks](docs/guides/EXCEL-WORKBOOKS.md), [AI models](docs/guides/AI-MODELS.md)

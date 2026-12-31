@@ -89,7 +89,9 @@ A semantic model also needs [access to it](ACCESS-CONTROL.md#7-semantic-models):
 
 The mocks are drawn by `docs/ux/mocks/excel-workbooks/source/build.mjs` (`xvfb-run -a node build.mjs <output folder> <node_modules/@fontsource>`, never headless). A change to a mock is made there and needs the owner's approval.
 
-![Import preview: four totals and the list of what will change](../ux/mocks/excel-workbooks/06-import-preview-dark.png)
+The built screen:
+
+![Import preview: four totals and the list of what will change](../ux/screenshots/web-excel-import-preview-desktop-dark.png)
 
 #### Web behaviour
 
@@ -169,7 +171,9 @@ The steps are: **Edit or add rows**; **Look at Check**; **Import into Knecta**; 
 
 Format `knecta.semantic-model.xlsx/v1`. **One function, `modelRows`, turns an element into cells**, for the export and for the comparison of the import.
 
-![The Fields sheet of the semantic model workbook](../ux/mocks/excel-workbooks/12-workbook-semantic-model-dark.png)
+A design drawing of the workbook, not a picture of a file Knecta wrote:
+
+![Design drawing: the Fields sheet of the semantic model workbook](../ux/mocks/excel-workbooks/12-workbook-semantic-model-dark.png)
 
 **Datasets** (`tblDatasets`, frozen after Name)
 

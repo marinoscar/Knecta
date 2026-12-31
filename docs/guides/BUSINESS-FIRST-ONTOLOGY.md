@@ -2,6 +2,8 @@
 
 You can describe how your business works in Knecta before any data exists for it. People can explore it and ask about it from the first day. Knecta says what has no data yet, counts how often it was asked for, and helps you connect the data when it arrives.
 
+[How Knecta fits together](HOW-KNECTA-FITS-TOGETHER.md) shows the whole path first.
+
 This guide is for process owners who describe the business, business users who ask about it, and data stewards who connect the data. For developers: [the specification](../specs/BUSINESS-FIRST-ONTOLOGY.md) and [the API](../API.md).
 
 The example is Supplier management at a company that buys goods and services. All screenshots show sample data.
@@ -32,7 +34,9 @@ The Contributor role has the first four. The Viewer role has the first two: it r
 
 ![The New ontology dialog with From the business selected](../ux/screenshots/web-ontology-new-business-desktop-dark.png)
 
-The ontology is ready at once and marked **Business only**. It needs no connection and no semantic model. To answer with data you choose one later: the **Graph** tab shows the four steps to get there, from describing the business to asking about the numbers.
+The ontology is ready at once and marked **Business only**. It needs no connection and no semantic model. To answer with data you choose one later: the **Graph** tab shows the four steps to get there: **Describe the business**, **Choose a semantic model**, **Match each concept to a table** and **Ask about the numbers**. The done steps are ticked, and the button is on the first one that is not done.
+
+![The steps from a business-only ontology to an answer with data](../ux/screenshots/web-ontology-business-only-desktop-dark.png)
 
 ## Start with domains, or with a file
 
@@ -76,6 +80,8 @@ For a YAML or JSON file, the same window opens and checks it: read the result an
 | You choose **Not now**, or close the preview | The ontology stays, empty. Import the file from its page later |
 | A row or the file has a problem | It is named. Fix the file and choose it again |
 | The workbook was not uploaded | The ontology exists. Choose **Upload again**: no second ontology is made |
+
+The third choice, **Knecta package**, brings a whole ontology and its semantic model from another installation ([how](EXCEL-WORKBOOKS.md#move-an-ontology-elsewhere)).
 
 See [Excel workbooks](EXCEL-WORKBOOKS.md) for how to fill in the sheets.
 
@@ -142,13 +148,15 @@ You need a semantic model that describes the data ([how to review one](SEMANTIC-
 
 > **This choice is for good.** A connected semantic model cannot be changed or disconnected later, and it cannot be deleted while the ontology exists.
 
-The dialog lists the ready semantic models with their tables and connections. Use **Open** to look at the chosen one first, or **Create a semantic model** when none has your data (needs the right to create one). Then choose **Use** followed by the model's name. Knecta builds the graph in the background. Your concepts, definitions and relationships stay as they are. If the build fails, nothing is lost and you can retry.
+The dialog lists the ready semantic models with their tables and connections. If your last imported file named a semantic model, the one with that name is marked **Named in your file**. The match is by name only, so check that it is the model you mean. Use **Open** to look at the chosen one first, or **Create a semantic model** when none has your data (needs the right to create one). Then choose **Use** followed by the model's name. Knecta builds the graph in the background. Your concepts, definitions and relationships stay as they are. If the build fails, nothing is lost and you can retry.
 
 ### 2. Check and confirm each concept
 
 ![The Connect concepts to data screen for Supplier](../ux/screenshots/web-ontology-connect-concepts-desktop-dark.png)
 
-For each concept, Knecta suggests a table and fields, and says why.
+For each concept, Knecta suggests a table and fields, and says why. **Change table** (or **Choose a table**) opens **Which table holds …?**: the suggested tables first, then every table of the semantic model, by connection, with a search and a preview of a table's fields.
+
+![Choosing the table that holds a concept](../ux/screenshots/web-ontology-connect-choose-table-desktop-dark.png)
 
 | Label | What to do |
 |---|---|
@@ -163,7 +171,7 @@ A relationship can be connected only when the semantic model has a join for it.
 **When no table fits**, the concept asks what you want to do:
 
 - **Choose a table**, if you know where this is kept.
-- **Open semantic model**, if the table is not there. Add it, choose **Go back to …**, then choose **Rebuild ontology** on this screen. Your choices are kept. If you may not edit the semantic model, the screen tells you to ask a person who can.
+- **Open semantic model**, if the table is not there. The semantic model page says which concept you need the table for. Add it, choose **Go back to …**, then choose **Rebuild ontology** on this screen. Your choices are kept. If you may not edit the semantic model, the screen tells you to ask a person who can.
 - **Nothing**, if there is no data for it yet.
 
 ![The three choices for a concept that no table looks like](../ux/screenshots/web-ontology-connect-no-table-desktop-dark.png)
@@ -216,6 +224,10 @@ Every step works on a phone. When you connect data, you see the list of concepts
 <img src="../ux/screenshots/web-ontology-business-only-phone-dark.png" alt="The concepts on a phone" width="240"> <img src="../ux/screenshots/web-agent-missing-data-phone-dark.png" alt="A question without data on a phone" width="240"> <img src="../ux/screenshots/web-ontology-connect-concepts-phone-dark.png" alt="The concepts to connect on a phone" width="240">
 
 <img src="../ux/screenshots/web-ontology-new-file-phone-dark.png" alt="New ontology from a file on a phone" width="240"> <img src="../ux/screenshots/web-domains-list-phone-dark.png" alt="The Domain field on a phone" width="240">
+
+## Moving it elsewhere
+
+**Export**, **Complete package** makes one file with the ontology, its data links and its semantic model, to set up the same ontology in another installation. It holds no data. See [how to bring files out and back in safely](HOW-KNECTA-FITS-TOGETHER.md#files-out-and-back-in-safely).
 
 ## Limits to know
 

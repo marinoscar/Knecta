@@ -734,7 +734,7 @@ The web also starts one **from a file** (#1295; no new route or import code). Th
 |---|---|
 | Business layer | Works, projection and search included. Every write stores one version of [change history](CHANGE-HISTORY.md); reading, comparing, pinning and restoring work the same |
 | Rebuild, build retry, value index refresh, verified query create, update and validate, Ontology Doctor run, business seed (every mode), answer review | 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
-| Concept mapping, or an import with mappings | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`: there is no dataset to point at. Removing a mapping and `POST /business/validate` are allowed |
+| Concept mapping | 409 `ONTOLOGY_NO_SEMANTIC_MODEL`: there is no dataset to point at. An import leaves the data links out and lists them ([below](#ontology-files-and-their-data-osl8-1511)). Removing a mapping and `POST /business/validate` are allowed |
 | Graph, slices, RDF, values, verified queries | Empty |
 | Scheduled and triggered check-ups, seed backfills, benchmark suites | Leave it out |
 | Home | Offered for asking, after the ontologies with data the person has not used either. No semantic model name and no "out of date" notice |
@@ -1790,7 +1790,7 @@ Each entry is `{ name, description? }`; unknown keys are kept.
 
 **What an export says about itself.** The ontology document has the annotation `knecta:export` (`ontology_id`, `layer_version`, `exported_at`); the mapping document has a `nonportable_extensions` entry of vendor `KNECTA` with the same and, when the person may use the semantic model, `semantic_model_id`, `semantic_model_name`, `semantic_model_version`. For a model they may not use, the mapping has no concept mappings. An import takes these out before it validates, compares or stores (`ontologies/business/file-facts.ts`).
 
-**Import.** `POST business/import` takes `dataLinks` (`use_fitting`, `leave_out`; default `leave_out` for a file of another semantic model), `fileName` (at most 200) and `acceptOutdated`, and answers also `dataLinks`, `outdated` and `losingData`. A file exported from an older layer version of the same ontology is 409 `FILE_OUTDATED` (`details.exportedVersion`, `currentVersion`) unless `acceptOutdated`; a dry run answers `outdated` instead. A mapping is no longer refused on an ontology without a semantic model: its concepts are imported and its links listed. Concepts with data keep it. A file that changes nothing writes no version. The same is available as background jobs for large files ([`EXCEL-WORKBOOKS.md`](EXCEL-WORKBOOKS.md#yaml-and-json-documents-as-jobs-osl8-1511)). `PUT .../concepts/:name/mapping` still answers 409 `ONTOLOGY_NO_SEMANTIC_MODEL`.
+**Import.** `POST business/import` takes `dataLinks` (`use_fitting`, `leave_out`; default `leave_out` for a file of another semantic model), `fileName` (at most 200) and `acceptOutdated`, and answers also `dataLinks`, `outdated` and `losingData`. A file exported from an older layer version of the same ontology is 409 `FILE_OUTDATED` (`details.exportedVersion`, `currentVersion`) unless `acceptOutdated`; a dry run answers `outdated` instead. A mapping is no longer refused on an ontology without a semantic model: its concepts are imported and its links listed. Concepts with data keep it. A file that changes nothing writes no version. **Limit:** the web remembers the name of the semantic model the last imported file named (in the browser, per person and ontology) and marks a model **Named in your file** when the choice dialog opens. It matches **by name only**, not by id or content, so two models of the same name are both marked. The same is available as background jobs for large files ([`EXCEL-WORKBOOKS.md`](EXCEL-WORKBOOKS.md#yaml-and-json-documents-as-jobs-osl8-1511)). `PUT .../concepts/:name/mapping` still answers 409 `ONTOLOGY_NO_SEMANTIC_MODEL`.
 
 ### Package (OSL.10, #1513)
 
@@ -1841,6 +1841,8 @@ A package always becomes a new semantic model and a new ontology; nothing that e
 | `import` (after a passed check) | `create_model` 15, `create_ontology` 5, `import_concepts` 20, `connect_data` 45, `link_concepts` 15 | after the running step, `stopped` |
 
 **The file is not trusted.** At most 20 MB, 60 MB unpacked and 10 entries, checked before an entry is unpacked; only the five known names, without folders, paths, repeats or encryption; nothing is written to disk. It is read in a process of its own. Every entry must have the size and hash of the manifest. Each document passes the checks of its own import, the data links are judged against the semantic model of the package, and dataset queries pass the read-only rules.
+
+**Limits of what a package can carry.** A dataset query is never rewritten, so a package with one imports only where the database names are those the query uses (the check says so). A package with a semantic model but no concepts imports both; connecting the model to the empty business layer then seeds draft concepts from it, as for any ontology without concepts.
 
 **Check.** Writes nothing but its result. The tables are looked up on the chosen connections (`use` on each, else 404). A source that cannot be listed is `could_not_be_checked`; the check completes and does not pass, so it is checked again or changed first. A missing table does not stop it, as in a new model from a file. A new check voids the earlier one. A statement that already runs on a connection ends by its own time limit.
 
@@ -2142,8 +2144,8 @@ File: `apps/web/src/pages/OntologiesPage.tsx`
 **Purpose:** Main list page for ontologies
 
 **Key Features:**
-- Table with columns: Name, Semantic Model, Status, Nodes, Relationships, Available in the Data Agent, Created, Actions (cards on a phone)
-- An ontology without a semantic model says "Business only" where the model's name stands, and "–" for nodes and relationships
+- Table with columns: Name, Semantic Model, Status, Owner, Access, Available in the Data Agent, Created, Actions (cards on a phone)
+- An ontology without a semantic model says "Business only" where the model's name stands
 - Search by name/description
 - Filter by status (Creating, Ready, Failed, Deleting)
 - Pagination

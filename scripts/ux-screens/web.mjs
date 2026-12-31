@@ -978,7 +978,8 @@ async function headerAction(p, vp, name) {
     await p.getByRole('button', { name: 'More', exact: true }).click();
     await p.getByRole('menuitem', { name }).click();
   } else {
-    await p.getByRole('button', { name, exact: true }).click();
+    // The header comes first: the steps to data on the page offer "Connect data" too.
+    await p.getByRole('button', { name, exact: true }).first().click();
   }
 }
 
