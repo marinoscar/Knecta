@@ -125,6 +125,8 @@ export interface SystemSettings {
   changeHistory?: ChangeHistorySystemSettings;
   /** The access switches (epic #1372); the API fills defaults. */
   access?: AccessSystemSettings;
+  /** How Knecta calls the providers (#1562); the API fills defaults. */
+  llm?: LlmSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -133,6 +135,12 @@ export interface SystemSettings {
 /** The API reference at `/api/docs` and `/api/openapi.json` (#808): both answer 404 while off. */
 export interface ApiDocsSystemSettings {
   enabled: boolean;
+}
+
+/** How Knecta calls the providers (#1562). */
+export interface LlmSystemSettings {
+  /** Off: calls to OpenAI go through Chat Completions. Azure OpenAI and the others are not affected. */
+  openaiResponsesApi: { enabled: boolean };
 }
 
 /** Token budgets and the retention of AI usage (epic #984). */
