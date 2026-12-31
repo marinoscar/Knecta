@@ -72,11 +72,10 @@ const conceptNames = async (request: APIRequestContext, id: string) =>
 const ontologiesNamed = async (request: APIRequestContext, name: string) =>
   (await read<{ items: Array<{ id: string; name: string }> }>(request, '/ontologies?pageSize=100')).items.filter((o) => o.name === name);
 
-/** The exported ontology, without the time of the export: everything else is the ontology's. */
 const exportedYaml = async (request: APIRequestContext, id: string) => {
   const response = await request.get(`/api/ontologies/${id}/business/export?part=ontology&format=yaml`, { headers: bearer() });
   expect(response.status()).toBe(200);
-  return (await response.text()).replace(/^\s*exported_at:.*$/m, '');
+  return response.text();
 };
 
 /** An export without the one value that differs between two exports of the same ontology. */
