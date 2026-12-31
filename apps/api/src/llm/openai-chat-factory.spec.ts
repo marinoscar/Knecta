@@ -1,3 +1,4 @@
+import { tools } from '@langchain/openai';
 import { DynamicStructuredTool, type StructuredToolInterface } from '@langchain/core/tools';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
 import { z } from 'zod';
@@ -215,12 +216,43 @@ describe('createOpenAiChatModel for function tools', () => {
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
   };
 
-  function client(options: { model: string; toolCalling: ToolCallingMode; level?: string; azureVersion?: string; reasoningSummary?: boolean }) {
+  /** A reply with text only, also what a structured reply is read from. */
+  const TEXT = '{"name":"Order"}';
+  const TEXT_REPLY = {
+    ...RESPONSES_REPLY,
+    output: [{ type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: TEXT, annotations: [] }] }],
+  };
+
+  const sse = (events: unknown[]) =>
+    new Response(events.map((e: any) => `${e.type ? `event: ${e.type}\n` : ''}data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+
+  function replyTo(url: string, body: any): Response {
+    const responses = url.includes('/responses');
+    if (body.stream) {
+      return responses
+        ? sse([
+            { type: 'response.output_text.delta', delta: TEXT, content_index: 0, output_index: 0 },
+            // As the API does: the completed response repeats the asked text format
+            { type: 'response.completed', response: { ...TEXT_REPLY, text: body.text } },
+          ])
+        : sse([{ ...CHAT_REPLY, object: 'chat.completion.chunk', choices: [{ index: 0, finish_reason: 'stop', delta: { role: 'assistant', content: TEXT } }] }]);
+    }
+    const functionCalls = body.tools?.some((t: any) => t.type === 'function');
+    const chat = body.response_format
+      ? { ...CHAT_REPLY, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: TEXT } }] }
+      : CHAT_REPLY;
+    const reply = responses ? (functionCalls ? RESPONSES_REPLY : TEXT_REPLY) : chat;
+    return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+
+  function client(options: { model: string; toolCalling?: ToolCallingMode; level?: string; azureVersion?: string; reasoningSummary?: boolean }) {
     const requests: Array<{ url: string; body: any }> = [];
     const fetch = async (url: any, init: any) => {
       requests.push({ url: String(url), body: JSON.parse(init.body) });
-      const reply = String(url).includes('/responses') ? RESPONSES_REPLY : CHAT_REPLY;
-      return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
+      return replyTo(String(url), requests[requests.length - 1].body);
     };
     const azure = options.azureVersion
       ? { endpoint: 'https://example.openai.azure.com', deployment: 'prod', apiVersion: options.azureVersion }
@@ -246,7 +278,7 @@ describe('createOpenAiChatModel for function tools', () => {
       toolCalling: options.toolCalling,
       ...(azure ? { responsesFields: azureResponsesFields(fields, azure) } : {}),
     });
-    return { bound: model.bindTools([getConcept]), requests };
+    return { model, bound: model.bindTools([getConcept]), requests };
   }
 
   const start = [new SystemMessage('scope'), new HumanMessage('question')];
@@ -321,6 +353,99 @@ describe('createOpenAiChatModel for function tools', () => {
     await bound.invoke(start);
     expect(requests[0].url).toBe('https://example.openai.azure.com/openai/deployments/prod/chat/completions?api-version=2025-04-01-preview');
     expect(requests[0].body.reasoning_effort).toBe('none');
+  });
+
+  // #1560: no OpenAI or Azure OpenAI call leaves a stored response at the provider
+  type Options = Parameters<typeof client>[0];
+  type Model = ReturnType<typeof client>['model'];
+  type Call = 'invoke' | 'stream';
+  const question = [new HumanMessage('q')];
+
+  const plain = (m: Model) => m;
+  const webSearch = (m: Model) => m.bindTools([tools.webSearch()]);
+  // Erased schema type, as for getConcept above
+  const structured = (m: Model) => m.withStructuredOutput(z.object({ name: z.string() }) as never);
+
+  async function send(options: Options, wrap: (m: Model) => any, call: Call) {
+    const { model, requests } = client(options);
+    const runnable = wrap(model);
+    if (call === 'invoke') await runnable.invoke(question);
+    else for await (const _chunk of await runnable.stream(question)) void _chunk;
+    expect(requests).toHaveLength(1);
+    return requests[0];
+  }
+
+  const summary: Options = { model: 'gpt-6.3-astra', level: 'medium', reasoningSummary: true };
+
+  it.each(
+    (
+      [
+        ['a reasoning summary', summary, plain],
+        ['web search with an effort', { model: 'gpt-6.3-astra', level: 'medium' }, webSearch],
+        ['web search without an effort', { model: 'gpt-4o' }, webSearch],
+        ['a reasoning summary and web search', summary, webSearch],
+        ['a reasoning summary and a structured reply', summary, structured],
+        ['a model name the library sends there itself', { model: 'gpt-5.2-codex' }, plain],
+      ] as Array<[string, Options, (m: Model) => any]>
+    ).flatMap(([name, options, wrap]) => (['invoke', 'stream'] as Call[]).map((call) => [name, call, options, wrap] as const)),
+  )('stores nothing on the Responses API: %s (%s)', async (_name, call, options, wrap) => {
+    const request = await send(options, wrap, call);
+    expect(request.url).toBe('https://api.openai.com/v1/responses');
+    expect(request.body.store).toBe(false);
+    expect(request.body).not.toHaveProperty('include');
+  });
+
+  // The whole body, so that a field the factory adds to Chat Completions shows up
+  const base = { messages: [{ role: 'user', content: 'q' }], stream: false };
+  const gpt4o = { ...base, model: 'gpt-4o', temperature: 0 };
+  const nameSchema = {
+    $schema: 'http://json-schema.org/draft-07/schema#',
+    type: 'object',
+    properties: { name: { type: 'string' } },
+    required: ['name'],
+    additionalProperties: false,
+  };
+
+  it.each([
+    ['plain', { model: 'gpt-4o' }, plain, 'invoke', gpt4o],
+    ['streamed', { model: 'gpt-4o' }, plain, 'stream', { ...gpt4o, stream: true, stream_options: { include_usage: true } }],
+    ['with an effort', { model: 'gpt-6.3-astra', level: 'high' }, plain, 'invoke', { ...base, model: 'gpt-6.3-astra', reasoning_effort: 'high' }],
+    [
+      'structured',
+      { model: 'gpt-4o' },
+      structured,
+      'invoke',
+      { ...gpt4o, response_format: { type: 'json_schema', json_schema: { name: 'extract', strict: true, schema: nameSchema } } },
+    ],
+  ] as Array<[string, Options, (m: Model) => any, Call, object]>)('leaves a Chat Completions body as it was: %s', async (_name, options, wrap, call, expected) => {
+    const request = await send(options, wrap, call);
+    expect(request.url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(request.body).toEqual(expected);
+  });
+
+  it('leaves the body of the fallback without reasoning as it was', async () => {
+    const { bound, requests } = client({ model: 'gpt-6.3-astra', level: 'medium', toolCalling: 'no_reasoning' });
+    await bound.invoke(question);
+    expect(requests[0].url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(requests[0].body).toEqual({
+      ...base,
+      model: 'gpt-6.3-astra',
+      reasoning_effort: 'none',
+      tools: [{ type: 'function', function: { name: 'get_concept', description: 'Read one concept', parameters: nameSchema } }],
+    });
+  });
+
+  it('sends no store in an Azure OpenAI Chat Completions call', async () => {
+    const request = await send({ model: 'gpt-6.3-astra', level: 'medium', azureVersion: '2025-03-01-preview' }, plain, 'invoke');
+    expect(request.url).toContain('/openai/deployments/prod/chat/completions');
+    expect(request.body).not.toHaveProperty('store');
+  });
+
+  it('stores nothing for function tools on the first Azure OpenAI version with the Responses API', async () => {
+    const { bound, requests } = client({ model: 'gpt-6.3-astra', level: 'medium', toolCalling: 'reasoning', azureVersion: '2025-03-01-preview' });
+    await bound.invoke(question);
+    expect(requests[0].url).toBe('https://example.openai.azure.com/openai/responses?api-version=2025-03-01-preview');
+    expect(requests[0].body).toMatchObject({ store: false, include: ['reasoning.encrypted_content'] });
   });
 
   it.each([

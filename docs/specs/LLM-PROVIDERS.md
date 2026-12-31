@@ -866,6 +866,7 @@ Rules:
 - **LangChain class**: `ChatOpenAI` (`@langchain/openai`)
 - **Authentication**: the provider's `apiKey`, sent as `Authorization: Bearer`
 - **Reasoning**: Built by `createOpenAiChatModel` from the capability table above: an explicit `reasoning: { effort }` on every request to a reasoning model, and `temperature` only where the model accepts it.
+- **No Responses API reply is stored at the provider** (OpenAI and Azure OpenAI). The Responses API stores responses unless told otherwise, so every client sets `zdrEnabled` and each request there carries `store: false`: with a reasoning summary, web search or function tools, and for a model name the library sends there by itself. Chat Completions requests carry no `store`; at OpenAI the project's API call logging setting (Data controls) then decides whether they are stored. `store: false` does not switch off the provider's own abuse monitoring logs, which [OpenAI documents](https://developers.openai.com/api/docs/guides/your-data) as kept for up to 30 days by default.
 - **Default model**: `gpt-4o`
 
 ### Anthropic
@@ -945,7 +946,7 @@ Newer OpenAI models refuse function tools together with a reasoning effort in Ch
 | OpenAI-compatible server | Chat Completions, with the effort only when `sendsReasoningEffort` is on | Then: the same without the effort |
 
 - The caller tries `withoutReasoning` once, when the first call fails with an error `isToolCallShapeError` (`apps/api/src/llm/tool-calling-errors.ts`) recognises. `none` is sent whatever the capability table says: leaving the effort out means the model's own default effort.
-- **Nothing is stored at the provider.** The Responses API stores responses unless told otherwise; Chat Completions does not. These calls send `store: false` and `include: ['reasoning.encrypted_content']`. The next turn sends back the encrypted reasoning, the function calls and their results, without item ids, so it also works for an organisation without storage. Use `invoke`: a streamed reply does not carry the encrypted reasoning.
+- **Encrypted reasoning.** No Responses API reply is stored ([OpenAI](#openai)), so on that API these calls also send `include: ['reasoning.encrypted_content']`. The next turn sends back the encrypted reasoning, the function calls and their results, without item ids, so it also works for an organisation without storage. Use `invoke`: a streamed reply does not carry the encrypted reasoning.
 - An Azure OpenAI deployment gets reasoning in the tool loop only after its provider's API version is raised in Administration.
 
 ### Reasoning summaries and the call time limit (DA5.1)

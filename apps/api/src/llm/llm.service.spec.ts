@@ -64,6 +64,7 @@ describe('LlmService', () => {
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0,
+          zdrEnabled: true,
         });
       });
     });
@@ -101,6 +102,7 @@ describe('LlmService', () => {
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0,
+          zdrEnabled: true,
         });
       });
 
@@ -126,6 +128,7 @@ describe('LlmService', () => {
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
           temperature: 0,
+          zdrEnabled: true,
           // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
           responses: expect.anything(),
         });
@@ -147,6 +150,7 @@ describe('LlmService', () => {
           modelName: 'gpt-4o',
           maxRetries: 3,
           temperature: 0.5,
+          zdrEnabled: true,
         });
       });
 
@@ -184,6 +188,7 @@ describe('LlmService', () => {
           modelName: 'gpt-4o-mini',
           maxRetries: 3,
           temperature: 0,
+          zdrEnabled: true,
         });
       });
 
@@ -227,6 +232,7 @@ describe('LlmService', () => {
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
           temperature: 0,
+          zdrEnabled: true,
           // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
           responses: expect.anything(),
         });
