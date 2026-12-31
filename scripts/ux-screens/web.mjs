@@ -414,99 +414,7 @@ const sm647Respond = (method, path) => {
   const p = path.split('?')[0];
   if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return { ...sma5Model(), sources: SM647_SOURCES };
   if (/\/drift$/.test(p)) return sm647Drift();
-  if (/\/semantic-models\/m-1\/import$/.test(p)) return {
-    ...SM_IMPORT_DRY_RUN,
-    warnings: [],
-    sourceMapping: ['orders', 'promotions', 'ledger_entries'].map((dataset, i) => ({ dataset, sourceKey: i < 2 ? 'ventas' : 'finanzas' })),
-    sources: { ...SM_IMPORT_DRY_RUN.sources, status: 'partial', unchecked: [{ dataset: 'ledger_entries', source: 'contabilidad.dbo.ledger_entries', pointer: '/semantic_model/0/datasets/2/source', reason: 'listing_failed' }] },
-  };
   return sma5Respond(() => SMA5_CHECKS[0])(method, path);
-};
-/** A document from another deployment: its databases are not those of the model. */
-const SM647_IMPORT_TEXT = ['version: 0.1.1', 'semantic_model:', '  - name: Sales and customers', '    datasets:', ...[['orders', 'dwh_ventas.SALES.ORDERS'], ['promotions', 'dwh_ventas.SALES.PROMOTIONS'], ['ledger_entries', 'contabilidad.dbo.ledger_entries']].flatMap(([name, source]) => [`      - name: ${name}`, `        source: ${source}`])].join('\n');
-let sm647Imports = 0;
-/** The first dry run is refused; the one with the answers passes. */
-const sm647Unmapped = (method, p) => (method === 'POST' && /\/import$/.test(p) && sm647Imports++ % 2 === 0
-  ? { status: 422, json: { code: 'IMPORT_SOURCE_UNMAPPED', message: 'The document names sources the model does not have', details: { unmapped: [{ dataset: 'orders', source: 'dwh_ventas.SALES.ORDERS' }, { dataset: 'promotions', source: 'dwh_ventas.SALES.PROMOTIONS' }, { dataset: 'ledger_entries', source: 'contabilidad.dbo.ledger_entries' }] } } }
-  : undefined);
-const sm647Map = async (p, vp) => {
-  sm647Imports = 0;
-  await headerAction(p, vp, 'Import');
-  await p.getByRole('button', { name: 'YAML or JSON' }).click();
-  await p.getByRole('button', { name: 'Paste text' }).click();
-  await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM647_IMPORT_TEXT);
-  await p.getByRole('button', { name: 'Dry run' }).click();
-  const step = p.getByRole('region', { name: 'Which connection is each source?' });
-  await step.waitFor();
-  for (const [name, option] of [['dwh_ventas', /Ventas Warehouse/], ['contabilidad', /Finanzas/]]) {
-    await step.getByRole('combobox', { name: new RegExp(name) }).click();
-    await p.getByRole('option', { name: option }).click();
-  }
-  await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  await p.waitForTimeout(500);
-};
-// #958: a new model from a file. Sources by name (dwh_ventas, not on any connection), by connection (operaciones) and over two databases.
-const SM958_TEXT = ['version: 0.1.1', 'semantic_model:', '  - name: Ventas y compras', '    datasets:', ...[['pedidos', 'dwh_ventas.SALES.PEDIDOS'], ['promociones', 'dwh_ventas.SALES.PROMOCIONES'], ['ordenes_compra', 'erp.public.ordenes_compra'], ['tiendas', 'ventas.comercial.tiendas'], ['inventario', 'inventario.public.existencias']].flatMap(([name, source]) => [`      - name: ${name}`, `        source: ${source}`])].join('\n');
-const SM958_UNMAPPED = {
-  status: 422,
-  json: { code: 'IMPORT_SOURCE_UNMAPPED', message: 'The document names sources that have no connection yet', details: { unmapped: [], unnamed: [], names: [
-    { name: 'dwh_ventas', databases: ['dwh_ventas'], datasets: ['pedidos', 'promociones'] },
-    { name: 'operaciones', databases: ['erp'], datasets: ['ordenes_compra'] },
-    { name: 'servidor-central', databases: ['ventas', 'inventario'], datasets: ['tiendas', 'inventario'] },
-  ] } },
-};
-const SM958_RESULT = {
-  dryRun: true, valid: true, problems: [], fixedIssues: [], counts: { dataset: 5, field: 48, relationship: 4, metric: 6 },
-  warnings: [{ source: 'knecta', severity: 'warning', code: 'SOURCE_NOT_FOUND', pointer: '/semantic_model/0/datasets/1/source', message: 'Dataset promociones: source ANALYTICS.SALES.PROMOCIONES was not found on the connection', element: { kind: 'dataset', key: 'promociones' } }],
-  sources: { status: 'checked', checked: 5, missing: [{ dataset: 'promociones', source: 'ANALYTICS.SALES.PROMOCIONES', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
-  modelSources: [
-    { key: 'dwh-ventas', connectionId: 'w-1', connectionName: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
-    { key: 'operaciones', connectionId: 'w-2', connectionName: 'Operaciones', dbType: 'postgresql', databaseName: 'erp' },
-    { key: 'servidor-central', connectionId: 'w-6', connectionName: 'Servidor Central', dbType: 'postgresql', databaseName: null },
-  ],
-  sourceMapping: [['pedidos', 'dwh-ventas'], ['promociones', 'dwh-ventas'], ['ordenes_compra', 'operaciones'], ['tiendas', 'servidor-central'], ['inventario', 'servidor-central']].map(([dataset, sourceKey]) => ({ dataset, sourceKey })),
-  databasesChanged: [{ from: 'dwh_ventas', to: 'ANALYTICS', datasets: 2 }],
-  normalization: null, specVersion: '0.1.1', lossy: [], suggestedName: 'Ventas y compras', semanticModel: null,
-};
-/** Without the source of ordenes_compra, and with two datasets of one name. */
-const SM958_BROKEN_TEXT = SM958_TEXT.replace('\n        source: erp.public.ordenes_compra', '').replace('name: tiendas', 'name: inventario');
-const SM958_INVALID = {
-  ...SM958_RESULT, valid: false, counts: null, warnings: [], databasesChanged: [], modelSources: [], sourceMapping: [], sources: { status: 'skipped', checked: 0, missing: [], unchecked: [] },
-  problems: [
-    { source: 'ossie', severity: 'error', pointer: '/semantic_model/0/datasets/2', message: "must have required property 'source'", element: { kind: 'dataset', key: 'ordenes_compra' } },
-    { source: 'knecta', severity: 'error', code: 'DUPLICATE_NAME', pointer: '/semantic_model/0/datasets/4/name', message: 'Two datasets are named inventario', element: { kind: 'dataset', key: 'inventario' } },
-  ],
-};
-/** Each dry run gets the next of `answers`; every picture starts again. */
-const sm958Shot = (name, answers, after, text = SM958_TEXT) => {
-  let sent = 0;
-  return {
-    name, path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],
-    mock: (method, p) => (method === 'POST' && /\/semantic-models\/import$/.test(p) ? answers[Math.min(sent++, answers.length - 1)] : undefined),
-    action: async (p, vp) => {
-      sent = 0;
-      await headerAction(p, vp, 'From a file');
-      await p.getByRole('button', { name: 'YAML or JSON' }).click();
-      await p.getByRole('button', { name: 'Paste text' }).click();
-      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(text);
-      await p.getByRole('button', { name: 'Dry run' }).click();
-      await after(p);
-      await p.waitForTimeout(500);
-    },
-  };
-};
-const sm958Answer = async (p) => {
-  const step = p.getByRole('region', { name: 'Which connection is each source?' });
-  await step.getByRole('combobox', { name: 'Connection for dwh_ventas' }).click();
-  await p.getByRole('option', { name: /Ventas Warehouse/ }).click();
-  await step.getByRole('combobox', { name: 'Database for dwh_ventas' }).click();
-  await p.getByRole('option', { name: 'ANALYTICS' }).click();
-  await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
-};
-const sm958Preview = async (p) => {
-  await sm958Answer(p);
-  await p.getByRole('button', { name: 'Dry run' }).click();
-  await p.getByTestId('new-model-preview').waitFor();
 };
 /** A stored dataset or field: what the dry run of a rename answers, and the relationships of orders. */
 const SMA5_DEPENDENTS = [
@@ -975,17 +883,6 @@ const SM_DOCUMENT = {
   }],
 };
 // SMQ.15: a dry run of an edited copy of the model (replace), and "Validate against Ossie" on the stored model.
-const SM_IMPORT_TEXT = [
-  'version: 0.1.1',
-  'semantic_model:',
-  '  - name: Sales and customers',
-  '    datasets:',
-  '      - name: orders',
-  '        source: ANALYTICS.SALES.ORDERS',
-  '      - name: promotions',
-  '        source: ANALYTICS.SALES.PROMOTIONS',
-  '',
-].join('\n');
 const smKind = (added = [], changed = [], removed = []) => ({ added, changed, removed });
 const smKindCount = (d) => ({ added: d.added.length, changed: d.changed.length, removed: d.removed.length });
 const SM_IMPORT_DIFF = {
@@ -1011,16 +908,6 @@ const SM_IMPORT_DRY_RUN = {
   specVersion: '0.1.1', modelVersion: 7,
 };
 // #768: the dry run of an Ossie 0.3 document from another tool, with details the stored 0.1.1 shape cannot hold.
-const SM768_TEXT = [
-  'version: 0.3.0.dev0',
-  'name: Ventas',
-  'datasets:',
-  '  - name: tiendas',
-  '    source: { kind: table, identifier: [ANALYTICS, VENTAS, TIENDAS] }',
-  '  - name: vendedores',
-  '    source: { kind: table, identifier: [ANALYTICS, VENTAS, VENDEDORES] }',
-  '',
-].join('\n');
 const SM768_DIFF = {
   dataset: smKind(['tiendas', 'vendedores']),
   field: smKind(['tiendas.tienda_id', 'tiendas.fecha_apertura', 'tiendas.provincia', 'vendedores.vendedor_id', 'vendedores.tienda_id']),
@@ -3827,7 +3714,6 @@ function respond(method, path) {
     if (p === '/semantic-models/drafts') return WIZARD_DRAFTS['d-new'].draft;
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
-    if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
     if (/^\/semantic-models\/[^/]+\/validate$/.test(p)) return SM_VALIDATION;
     // SMQ.21: a suggestion writes nothing; a domain write answers the domains again.
     if (/^\/semantic-models\/[^/]+\/domains\/suggest$/.test(p)) return SM_DOMAIN_SUGGESTION;
@@ -4149,6 +4035,87 @@ const XL_IMPACT = {
   changesTotal: 4,
   impact: smImpact([smImpactConcept('Contract', 'table_removed', 'contracts'), smImpactConcept('Site', 'table_renamed', 'supplier_sites', 'vendor_sites')]),
 };
+// OSL.14 (#1536): a semantic model's YAML or JSON file, checked in the background in the workbook's window.
+const smFileJob = (kind, jobId, report, status = 'completed') => ({
+  jobId, kind, file: null, report: status === 'completed' ? report : null,
+  progress: xlProgress(`document_${kind}`, status, (kind === 'check' ? ['read_file', 'check_document', 'look_up_tables', 'compare'] : ['read_file', 'check_document', 'look_up_tables', 'save'])
+    .map((k, i) => (status === 'completed' || i === 0 ? xlStep(k, 'done') : xlStep(k, i === 1 ? 'running' : 'waiting')))),
+});
+/** What a check reports, from the change lists of `dry`. */
+function smFileReport(dry, over = {}) {
+  const KINDS = ['dataset', 'field', 'relationship', 'metric'];
+  const SHEETS = { dataset: 'Datasets', field: 'Fields', relationship: 'Relationships', metric: 'Metrics' };
+  const changes = KINDS.flatMap((kind) => ['added', 'changed', 'removed'].flatMap((change) => (dry.diff?.[kind]?.[change] ?? []).map((key) => ({ kind, key, change, fields: [], sheet: SHEETS[kind], row: null, changedSince: false }))));
+  return {
+    kind: 'semantic_model', mode: dry.mode ?? 'merge', valid: true, outdated: null, file: { name: 'sales-and-customers.yaml', rows: 4 },
+    counts: Object.fromEntries(KINDS.map((k) => [k, xlCounts(...['added', 'changed'].map((c) => dry.diff?.[k]?.[c].length ?? 0), 0, dry.diff?.[k]?.removed.length ?? 0)])),
+    changes, changesTotal: changes.length, problems: (dry.warnings ?? []).map((w) => ({ sheet: null, row: null, column: null, ...w })), problemsTotal: (dry.warnings ?? []).length,
+    sources: dry.sources, impact: dry.impact, specVersion: dry.specVersion, lossy: dry.lossy, fixedIssues: dry.fixedIssues ?? [], documentChanged: true,
+    ...over,
+  };
+}
+const smFileShot = (name, job, extra) => ({
+  name, path: `/semantic-models/m-1?document=${job.jobId}`, viewports: ['desktop', 'phone'], modes: XL_MODES, settle: 1500, dialog: true,
+  respond: (method, path) => (method === 'GET' && new RegExp(`/document/jobs/${job.jobId}$`).test(path) ? job : undefined), ...extra,
+});
+/** A model on several connections: the file names databases it does not have. */
+const sm647File = (jobId, report) => (method, path, body) => (method === 'GET' && new RegExp(`/document/jobs/${jobId}$`).test(path) ? smFileJob('check', jobId, report) : sm647Respond(method, path, body));
+const SM647_UNMAPPED = smFileReport(SM_IMPORT_DRY_RUN, {
+  valid: false, changes: [], changesTotal: 0, counts: {}, problems: [], problemsTotal: 0,
+  unmapped: [{ key: 'dwh_ventas', datasets: ['orders', 'promotions'], databases: ['dwh_ventas'] }, { key: 'contabilidad', datasets: ['ledger_entries'], databases: ['contabilidad'] }],
+});
+const SM647_CHECKED = smFileReport(SM_IMPORT_DRY_RUN, {
+  problems: [], problemsTotal: 0,
+  sourceMapping: ['orders', 'promotions', 'ledger_entries'].map((dataset, i) => ({ dataset, sourceKey: i < 2 ? 'ventas' : 'finanzas' })),
+  sources: { ...SM_IMPORT_DRY_RUN.sources, status: 'inconclusive', unchecked: [{ dataset: 'ledger_entries', source: 'contabilidad.dbo.ledger_entries', pointer: '/semantic_model/0/datasets/2/source', reason: 'listing_failed' }] },
+});
+// #958: a new model from a file. Sources by name (dwh_ventas, not on any connection), by connection (operaciones) and over two databases.
+const SM958_BASE = {
+  kind: 'semantic_model', mode: null, valid: true, outdated: null, problems: [], problemsTotal: 0, changes: [], changesTotal: 0, counts: {}, specVersion: '0.1.1', lossy: [], fixedIssues: [],
+  file: { name: 'ventas-y-compras.yaml', rows: 5 }, choices: { name: 'Ventas y compras' },
+};
+const SM958_SOURCES = {
+  ...SM958_BASE, valid: false,
+  unmapped: [
+    { key: 'dwh_ventas', databases: ['dwh_ventas'], datasets: ['pedidos', 'promociones'] },
+    { key: 'operaciones', databases: ['erp'], datasets: ['ordenes_compra'] },
+    { key: 'servidor-central', databases: ['ventas', 'inventario'], datasets: ['tiendas', 'inventario'] },
+  ],
+};
+const SM958_ADDED = [['dataset', 'pedidos'], ['dataset', 'promociones'], ['dataset', 'ordenes_compra'], ['dataset', 'tiendas'], ['dataset', 'inventario'], ['metric', 'ventas_totales']]
+  .map(([kind, key]) => ({ kind, key, change: 'added', fields: [], sheet: kind === 'metric' ? 'Metrics' : 'Datasets', row: null, changedSince: false }));
+const SM958_CHECKED = {
+  ...SM958_BASE,
+  counts: { dataset: xlCounts(5, 0, 0, 0), field: xlCounts(48, 0, 0, 0), relationship: xlCounts(4, 0, 0, 0), metric: xlCounts(6, 0, 0, 0) },
+  changes: SM958_ADDED, changesTotal: 63, documentChanged: true,
+  sources: { status: 'checked', checked: 5, missing: [{ dataset: 'promociones', source: 'ANALYTICS.SALES.PROMOCIONES', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+  modelSources: [
+    { key: 'dwh-ventas', connectionId: 'w-1', connectionName: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
+    { key: 'operaciones', connectionId: 'w-2', connectionName: 'Operaciones', dbType: 'postgresql', databaseName: 'erp' },
+    { key: 'servidor-central', connectionId: 'w-6', connectionName: 'Servidor Central', dbType: 'postgresql', databaseName: null },
+  ],
+  sourceMapping: [['pedidos', 'dwh-ventas'], ['promociones', 'dwh-ventas'], ['ordenes_compra', 'operaciones'], ['tiendas', 'servidor-central'], ['inventario', 'servidor-central']].map(([dataset, sourceKey]) => ({ dataset, sourceKey })),
+  databasesChanged: [{ from: 'dwh_ventas', to: 'ANALYTICS', datasets: 2 }],
+};
+const SM958_INVALID = {
+  ...SM958_BASE, valid: false, problemsTotal: 2,
+  problems: [
+    { source: 'ossie', severity: 'error', code: 'SCHEMA_INVALID', pointer: '/semantic_model/0/datasets/2', message: "must have required property 'source'", element: { kind: 'dataset', key: 'ordenes_compra' }, sheet: null, row: null, column: null },
+    { source: 'knecta', severity: 'error', code: 'DUPLICATE_NAME', pointer: '/semantic_model/0/datasets/4/name', message: 'Two datasets are named inventario', element: { kind: 'dataset', key: 'inventario' }, sheet: null, row: null, column: null },
+  ],
+};
+const sm958Answer = async (p) => {
+  const step = p.getByRole('region', { name: 'Which connection is each source?' });
+  await step.getByRole('combobox', { name: 'Connection for dwh_ventas' }).click();
+  await p.getByRole('option', { name: /Ventas Warehouse/ }).click();
+  await step.getByRole('combobox', { name: 'Database for dwh_ventas' }).click();
+  await p.getByRole('option', { name: 'ANALYTICS' }).click();
+  await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+};
+const smNewFileShot = (name, report, action) => {
+  const job = smFileJob('check', `n-${name}`, report);
+  return smFileShot(name, job, { path: `/semantic-models?document=${job.jobId}`, ...(action ? { action: async (p) => { await action(p); await p.waitForTimeout(500); } } : {}) });
+};
 const EXCEL_SHOTS = [
   xlShot('import-impact', xlCheck(XL_IMPACT), {
     dialog: true,
@@ -4397,58 +4364,46 @@ const SHOTS = [
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light', 'dark'] },
   // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
   { name: 'semantic-model-metrics', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('sum_store_id', { exact: true }).first().click(); await p.waitForTimeout(500); } },
-  // SMQ.15: Import (a pasted edited copy, dry run in replace mode) and Validate against Ossie on the stored model.
+  // SMQ.15 and OSL.14 (#1536): Import of a YAML or JSON file, checked and imported in the background; then Validate against Ossie.
   {
-    name: 'semantic-model-import', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    name: 'semantic-model-import-pick', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, dialog: true,
     action: async (p, vp) => {
       await headerAction(p, vp, 'Import');
       await p.getByRole('button', { name: 'YAML or JSON' }).click();
-      await p.getByRole('button', { name: 'Paste text' }).click();
-      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM_IMPORT_TEXT);
-      await p.getByRole('radio', { name: /^Replace/ }).check();
-      await p.getByRole('button', { name: 'Dry run' }).click();
-      await p.getByTestId('import-preview').waitFor();
-      // The shot shows the dry run: the dialog scrolls to the summary and the diff.
-      await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.getByLabel('YAML or JSON file').waitFor({ state: 'attached' });
       await p.waitForTimeout(400);
     },
   },
-  // #1512: the dry run of an import that takes data from concepts, one of them in an ontology that cannot be seen.
-  {
-    name: 'semantic-model-import-impact', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, dialog: true,
-    respond: (method, path) => (method === 'POST' && /\/semantic-models\/m-1\/import$/.test(path) ? SM_IMPACT_DRY_RUN : undefined),
-    action: async (p, vp) => {
-      await headerAction(p, vp, 'Import');
-      await p.getByRole('button', { name: 'YAML or JSON' }).click();
-      await p.getByRole('button', { name: 'Paste text' }).click();
-      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM_IMPORT_TEXT);
-      await p.getByRole('radio', { name: /^Replace/ }).check();
-      await p.getByRole('button', { name: 'Dry run' }).click();
-      await p.getByTestId('import-preview').waitFor();
-      await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  smFileShot('semantic-model-import-checking', smFileJob('check', 'd-r', null, 'running')),
+  smFileShot('semantic-model-import', smFileJob('check', 'd-p', smFileReport(SM_IMPORT_DRY_RUN, { mode: 'replace' }))),
+  // #1512: an import that takes data from concepts, one of them in an ontology that cannot be seen.
+  smFileShot('semantic-model-import-impact', smFileJob('check', 'd-i', smFileReport(SM_IMPACT_DRY_RUN, { mode: 'replace' })), {
+    action: async (p) => {
+      await p.getByRole('region', { name: 'Concepts that lose their data' }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await p.waitForTimeout(400);
     },
-  },
-  // #958: "From a file" of the list: the sources to answer, a valid dry run, a document with problems; and the empty list with both ways to start.
-  sm958Shot('semantic-model-from-file-sources', [SM958_UNMAPPED], sm958Answer),
-  sm958Shot('semantic-model-from-file-checked', [SM958_UNMAPPED, { status: 200, json: { data: SM958_RESULT } }], sm958Preview),
-  sm958Shot('semantic-model-from-file-problems', [{ status: 200, json: { data: SM958_INVALID } }], (p) => p.getByRole('list', { name: 'Import problems' }).waitFor(), SM958_BROKEN_TEXT),
+  }),
+  smFileShot('semantic-model-import-problems', smFileJob('check', 'd-x', smFileReport(SM_IMPORT_DRY_RUN, {
+    valid: false, changes: [], changesTotal: 0, counts: {}, problemsTotal: 2,
+    problems: [
+      { severity: 'error', source: 'ossie', code: 'SCHEMA_INVALID', pointer: '/semantic_model/0/datasets/2', message: "must have required property 'source'", element: { kind: 'dataset', key: 'orders' }, sheet: null, row: null, column: null },
+      { severity: 'error', source: 'knecta', code: 'DUPLICATE_NAME', pointer: '/semantic_model/0/metrics/1/name', message: 'Two metrics are named total_sales', element: { kind: 'metric', key: 'total_sales' }, sheet: null, row: null, column: null },
+    ],
+  }))),
+  smFileShot('semantic-model-imported', smFileJob('import', 'd-d', smFileReport(SM_IMPORT_DRY_RUN, { modelVersion: 8, needsReview: 3 })), {
+    dialog: false,
+    action: async (p) => { await p.getByText(/^Imported \d+ changes/).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); },
+  }),
+  // #768: an Ossie 0.3 file: the version read and what will be left out
+  smFileShot('semantic-model-import-ossie-03', smFileJob('check', 'd-3', smFileReport(SM768_DRY_RUN)), {
+    modes: ['dark'],
+    action: async (p) => { await p.getByTestId('ossie-03-left-out').evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); },
+  }),
+  // #958: "From a file" of the list: the sources to answer, a file that fits, a file with problems; and the empty list with both ways to start.
+  smNewFileShot('semantic-model-from-file-sources', SM958_SOURCES, async (p) => { await sm958Answer(p); }),
+  smNewFileShot('semantic-model-from-file-checked', SM958_CHECKED),
+  smNewFileShot('semantic-model-from-file-problems', SM958_INVALID),
   { name: 'semantic-models-empty', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: (method, path) => (method === 'GET' && /\/semantic-models(\/runs)?(\?|$)/.test(path) ? page([]) : undefined) },
-  // #768: the same dialog after the dry run of an Ossie 0.3 document: the version read and what will be left out
-  {
-    name: 'semantic-model-import-ossie-03', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200,
-    respond: (method, path) => (method === 'POST' && /\/semantic-models\/m-1\/import$/.test(path) ? SM768_DRY_RUN : undefined),
-    action: async (p, vp) => {
-      await headerAction(p, vp, 'Import');
-      await p.getByRole('button', { name: 'YAML or JSON' }).click();
-      await p.getByRole('button', { name: 'Paste text' }).click();
-      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM768_TEXT);
-      await p.getByRole('button', { name: 'Dry run' }).click();
-      await p.getByTestId('ossie-03-left-out').waitFor();
-      await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
-      await p.waitForTimeout(400);
-    },
-  },
   {
     name: 'semantic-model-validate', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
     action: async (p, vp) => {
@@ -4665,18 +4620,22 @@ const SHOTS = [
       await p.waitForTimeout(500);
     },
   },
-  { name: 'semantic-model-import-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sm647Respond, mock: sm647Unmapped, action: sm647Map },
-  {
-    name: 'semantic-model-import-connections-checked', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sm647Respond, mock: sm647Unmapped,
-    action: async (p, vp) => {
-      await sm647Map(p, vp);
-      await p.getByRole('button', { name: 'Dry run' }).click();
-      await p.getByTestId('import-preview').waitFor();
-      // The lookup per connection is under the diff
-      await p.getByTestId('import-source-check').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-      await p.waitForTimeout(400);
+  smFileShot('semantic-model-import-connections', smFileJob('check', 'd-m', SM647_UNMAPPED), {
+    respond: sm647File('d-m', SM647_UNMAPPED),
+    action: async (p) => {
+      const step = p.getByRole('region', { name: 'Which connection is each source?' });
+      for (const [name, option] of [['dwh_ventas', /Ventas Warehouse/], ['contabilidad', /Finanzas/]]) {
+        await step.getByRole('combobox', { name: new RegExp(name) }).click();
+        await p.getByRole('option', { name: option }).click();
+      }
+      await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.waitForTimeout(500);
     },
-  },
+  }),
+  smFileShot('semantic-model-import-connections-checked', smFileJob('check', 'd-n', SM647_CHECKED), {
+    respond: sm647File('d-n', SM647_CHECKED),
+    action: async (p) => { await p.getByTestId('import-source-check').evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); },
+  }),
   { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
   // OD.16 (#584): change the source column of a field from its row: the row action, the preview, then what is left after Apply
   { name: 'semantic-model-remap-row', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },

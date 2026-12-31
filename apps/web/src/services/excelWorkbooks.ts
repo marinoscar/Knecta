@@ -2,8 +2,8 @@
  * Excel export, check and import (epic #1257, docs/specs/EXCEL-WORKBOOKS.md).
  * Every route is under a base path, so the same calls serve a semantic model
  * (`/semantic-models/:id/excel`), a new model (`/semantic-models/excel`) and
- * a business ontology (`/ontologies/:id/business/excel`, and
- * `/ontologies/:id/business/document` for its YAML or JSON file).
+ * a business ontology (`/ontologies/:id/business/excel`). The YAML or JSON file
+ * of each has the same jobs under `document` in place of `excel`.
  *
  * The export, check and import are background jobs: their `GET` is the source
  * of truth, and a 404 means the job is no longer kept (24 hours).
@@ -13,7 +13,8 @@ import { api } from './api';
 import { hasErrorStatus } from './errorCodes';
 import { errorFromResponse, readBody, readJson, uploadWithSession } from './http';
 import { announceWork } from './workStarted';
-import type { ImportImpact, SourceCheck } from './semanticModelInterchange';
+import type { ImportImpact, LossyMapping, SourceCheck, SourceMapping } from './semanticModelInterchange';
+import type { SemanticModelSource } from '../types';
 import type { JobProgressView } from '../types/jobProgress';
 
 export type ExcelJobKind = 'export' | 'check' | 'import';
@@ -29,6 +30,10 @@ export interface ExcelRoutes {
 
 export const modelExcelRoutes = (modelId: string): ExcelRoutes => ({ base: `/semantic-models/${modelId}/excel`, template: '/semantic-models/excel/template' });
 export const newModelExcelRoutes: ExcelRoutes = { base: '/semantic-models/excel', template: '/semantic-models/excel/template' };
+
+/** A semantic model's YAML or JSON file. There is no starter file. */
+export const modelFileRoutes = (modelId: string): ExcelRoutes => ({ base: `/semantic-models/${modelId}/document`, template: '' });
+export const newModelFileRoutes: ExcelRoutes = { base: '/semantic-models/document', template: '' };
 
 export const ontologyExcelRoutes = (ontologyId: string): ExcelRoutes => ({
   base: `/ontologies/${ontologyId}/business/excel`,
@@ -90,6 +95,11 @@ export interface ExcelRowProblem {
   /** Of an ontology, when the API states them: the concept's display and technical name. */
   concept?: string | null;
   conceptKey?: string | null;
+  /** Of a YAML or JSON semantic model: where in the document, which check, and the element. */
+  pointer?: string;
+  source?: 'ossie' | 'knecta' | 'parse';
+  element?: { kind: 'dataset' | 'field' | 'relationship' | 'metric'; key: string };
+  document?: 'result';
 }
 
 export interface ExcelKindCounts {
@@ -133,9 +143,20 @@ export interface ExcelReport {
   unmapped?: { key: string; datasets: string[]; databases: string[] }[] | null;
   /** A new model only: a source given one database for several. */
   severalDatabases?: { key: string; databases: string[] }[] | null;
-  modelSources?: unknown[];
-  sourceMapping?: { dataset: string; sourceKey: string }[];
+  modelSources?: SemanticModelSource[];
+  sourceMapping?: SourceMapping;
   databasesChanged?: { from: string; to: string; datasets: number }[];
+  /** Of a YAML or JSON semantic model: the Ossie version, what of it is left out and what was fixed. */
+  specVersion?: string;
+  lossy?: LossyMapping[];
+  fixedIssues?: string[];
+  /** The model's own properties change; anything at all changes. */
+  modelChanged?: boolean;
+  documentChanged?: boolean;
+  /** Of an existing model: the `sourceMap` the check was given. */
+  modelSourceMap?: Record<string, string>;
+  /** Of a job that ended `source_unavailable`: the connections that did not answer. */
+  unavailable?: { connectionId: string; connectionName: string }[];
   /** Of an import: the version it made, and how many new elements wait for a review. */
   modelVersion?: number | null;
   needsReview?: number | null;
@@ -183,7 +204,10 @@ export const startExcelImport = (routes: ExcelRoutes, body: { checkJobId: string
 /** Upload a file, or name an earlier check whose file is read again (`checkJobId`). */
 export async function startExcelCheck(
   routes: ExcelRoutes,
-  input: { file?: File; mappingFile?: File; checkJobId?: string; mode?: ExcelImportMode } & NewModelExcelFields,
+  /** `sourceMap` is a connection and database for a new model, and a source key of the model for an existing one. */
+  input: { file?: File; mappingFile?: File; checkJobId?: string; mode?: ExcelImportMode } & Omit<NewModelExcelFields, 'sourceMap'> & {
+      sourceMap?: NewModelExcelFields['sourceMap'] | Record<string, string>;
+    },
 ): Promise<ExcelJobStarted> {
   const form = new FormData();
   // Fields before the file: a streaming reader of the body sees them first

@@ -225,15 +225,17 @@ A link from the Ontology Doctor that adds new tables says which connection they 
 
 ### Import a file
 
-Knecta matches each dataset of the file to one of the model's connections, mostly by its database name. When the file names a database the model does not have, the dry run asks **Which connection is each source?** Choose a connection for each and press **Dry run** again. The names in the file stay as they are.
+Choose **Import**, then **YAML or JSON**, pick the file (at most 10 MB), choose **Merge** or **Replace** and press **Check the file**. Nothing is saved until you confirm the changes. You can close the window: the check or the import goes on, and the model page and the list of your work in the header take you back to it.
 
-<img src="../ux/screenshots/web-semantic-model-import-connections-desktop-dark.png" alt="Import dialog asking which connection of the model each source of the document is" width="100%">
+Knecta matches each dataset of the file to one of the model's connections, mostly by its database name. When the file names a database the model does not have, the check asks **Which connection is each source?** Choose a connection for each and press **Check again**. The names in the file stay as they are.
 
-A dataset whose source names no database cannot be placed in the dialog. Write its source as `database.schema.table` in the file and import it again.
+<img src="../ux/screenshots/web-semantic-model-import-connections-desktop-dark.png" alt="Import window asking which connection of the model each source of the file is" width="100%">
 
-The preview then shows how many datasets go to each connection, and which tables were not found, by connection.
+A dataset whose source names no database cannot be placed in the dialog. Write its source as `database.schema.table` in the file and check it again.
 
-<img src="../ux/screenshots/web-semantic-model-import-connections-checked-desktop-dark.png" alt="Dry run preview with the datasets per connection and the source check grouped by connection" width="100%">
+The result then shows how many datasets go to each connection, and which tables were not found, by connection.
+
+<img src="../ux/screenshots/web-semantic-model-import-connections-checked-desktop-dark.png" alt="Result of the check with the datasets per connection and the source check grouped by connection" width="100%">
 
 ## Accept all
 

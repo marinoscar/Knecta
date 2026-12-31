@@ -734,7 +734,7 @@ describe('SemanticModelDetailPage', () => {
       await moreAction(user, 'Import');
       // #1266: an Excel workbook unless the person says YAML or JSON
       await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'YAML or JSON' }));
-      expect(await screen.findByRole('dialog', { name: 'Import an Ossie document' })).toBeInTheDocument();
+      expect(await screen.findByLabelText('YAML or JSON file')).toBeInTheDocument();
     });
 
     it('offers the Excel workbook first in Export, also without semantic_models:write', async () => {

@@ -4,11 +4,20 @@
  * history of a version is.
  */
 import type { ReactNode } from 'react';
-import type { ExcelJob } from '../../services/excelWorkbooks';
-import { modelExcelRoutes, newModelExcelRoutes, ontologyExcelRoutes, ontologyFileRoutes, type ExcelRoutes } from '../../services/excelWorkbooks';
+import {
+  modelExcelRoutes,
+  modelFileRoutes,
+  newModelExcelRoutes,
+  newModelFileRoutes,
+  ontologyExcelRoutes,
+  ontologyFileRoutes,
+  type ExcelJob,
+  type ExcelRoutes,
+} from '../../services/excelWorkbooks';
 import { businessHistoryPaths, modelHistoryPaths } from '../history/historyPaths';
 import { fileProblem } from '../ontologies/fileRules';
-import { codeText, FILE_STEPS, ONTOLOGY_CODES, ONTOLOGY_FILE_CODES, ONTOLOGY_STEPS, type ExcelStepWords } from './excelText';
+import type { SemanticModelSource } from '../../types';
+import { codeText, FILE_STEPS, MODEL_FILE_CODES, MODEL_FILE_STEPS, ONTOLOGY_CODES, ONTOLOGY_FILE_CODES, ONTOLOGY_STEPS, type ExcelStepWords } from './excelText';
 
 /** What the window says of the file it takes: an Excel workbook, or a YAML or JSON document. */
 export interface FileWords {
@@ -24,6 +33,7 @@ export interface FileWords {
   dropHint: string;
   inputLabel: string;
   none: string;
+  /** Empty when there is no file to start from. */
   templateLink: string;
   /** Heads the card of an import. */
   importLabel: string;
@@ -101,6 +111,8 @@ export interface ExcelSubject {
   codeWords?: Record<string, string>;
   /** Set for a business ontology: changes are shown grouped by concept, each with where the concept is. */
   concepts?: { href: (technicalName: string) => string };
+  /** Of an existing semantic model: its id and its sources, for the file's questions and links. */
+  model?: { id: string; sources: readonly SemanticModelSource[] };
 }
 
 export const modelExcelSubject = (id: string, name: string): ExcelSubject => ({
@@ -111,6 +123,26 @@ export const modelExcelSubject = (id: string, name: string): ExcelSubject => ({
 });
 
 export const newModelExcelSubject: ExcelSubject = { routes: newModelExcelRoutes, noun: 'model', name: '', isNew: true };
+
+const MODEL_FILE_WORDS: FileWords = { ...DOCUMENT_WORDS, templateLink: '' };
+
+/** A semantic model's YAML or JSON file: the same screens over the document routes. */
+export const modelFileSubject = (id: string, name: string, sources: readonly SemanticModelSource[] = []): ExcelSubject => ({
+  ...modelExcelSubject(id, name),
+  routes: modelFileRoutes(id),
+  words: MODEL_FILE_WORDS,
+  stepWords: MODEL_FILE_STEPS,
+  codeWords: MODEL_FILE_CODES,
+  model: { id, sources },
+});
+
+export const newModelFileSubject: ExcelSubject = {
+  ...newModelExcelSubject,
+  routes: newModelFileRoutes,
+  words: MODEL_FILE_WORDS,
+  stepWords: MODEL_FILE_STEPS,
+  codeWords: MODEL_FILE_CODES,
+};
 
 export const ontologyExcelSubject = (id: string, name: string): ExcelSubject => ({
   routes: ontologyExcelRoutes(id),

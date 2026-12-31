@@ -1333,20 +1333,20 @@ Issue [#1512](https://github.com/marinoscar/knecta/issues/1512). Every import an
 
 **Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema of the document's version) and `knecta` (structural and reference checks and the sources), and lists in `lossy` what an import of a 0.3 document would leave out.
 
-![Import dialog showing a dry run of a 0.3 document, the items that will be left out and the changes per kind](../ux/screenshots/web-semantic-model-import-ossie-03-desktop-dark.png)
+![Import window showing the check of a 0.3 file, the items that will be left out and the changes](../ux/screenshots/web-semantic-model-import-ossie-03-desktop-dark.png)
 
-*A dry run of an Ossie 0.3.0.dev0 document.*
+*The check of an Ossie 0.3.0.dev0 file.*
 
 **Audit and logs.** `semantic_model.imported` (applied imports only) and `semantic_model.exported` (downloads) hold ids, mode, format, spec (an import: `specVersion` and the count `lossyMappings`), counts per kind, warning counts and the source check outcome. Never a document, a description, an expression or a source name: logs carry ids and counts too.
 
 **Web** (`apps/web/src/components/semantic-models/interchange/`, service `apps/web/src/services/semanticModelInterchange.ts`):
-- **Import** (`ImportModelDialog`, full screen below `sm`): choose a file (or drop one; `.yaml`, `.yml`, `.json`, at most 1 MB, the format follows the extension) or paste the text; format YAML or JSON; mode **Merge** (the default; the label says merge never removes an element) or **Replace**. **Dry run** sends `dryRun: true`; for a 0.3 document it shows the version read, that 0.3 is a development version and the model is stored as 0.1.1, and what will be left out, by reason (`Ossie03Notice`; the Validate dialog shows the same). It shows the totals, a table of added, changed and removed per kind with the element keys, the source check (all found, N not found, *inconclusive* or *not checked*: never shown as passed), the warnings, the auto-fixes and the problems. **Apply import** is enabled only after a valid dry run of the same text, format and mode that changes something; it sends `If-Match: <modelVersion>`. A 409 offers **Reload**; a 422 shows the API's message and `details.problems`. Afterwards the page reloads the model and the review counts.
-  - **Which connection is each source?** (#647, `ImportSourceStep`, `importSources.ts`). When a dry run answers 422 `IMPORT_SOURCE_UNMAPPED`, the dialog lists each database or source key of the document that the model does not have, with its datasets and a connection to choose among the model's sources. **Dry run** waits until each has one; the choices go as `sourceMap` with the dry run and the apply, and are forgotten when the document changes. A dataset that states neither a source key nor a database cannot be placed here: its `source` must be written as `database.schema.table` in the document. With several sources, a preview also shows **Datasets per connection** and groups the datasets not found or not looked up by connection (**Connection not known** when it cannot be told).
-- **Problems** (`ProblemList`) show the check that found each one (Ossie schema, Knecta, parse), the pointer, the line in the text (pasted or chosen YAML, through `yamlPointer.ts`) and, where the element is on the model page, a link to its tab: `/semantic-models/:id/<datasets|relationships|metrics>?element=<key>`. In the import dialog an element the import would add has no link.
+- **Import** (#1536): **Import**, then **Excel workbook** or **YAML or JSON**, both in the window of the workbook (`components/excel/`, `modelFileSubject`; full screen below `sm`). One `.yaml`, `.yml` or `.json` file of at most 10 MB, **Merge** (the default, removes nothing) or **Replace**, **Check the file**. The check and the import are [background jobs](EXCEL-WORKBOOKS.md#yaml-and-json-documents-of-a-semantic-model-osl14-1536): the step card, **Stop** and **Close**, the reminder on the page (**See progress**, **See the result**), work in progress and `?document=<jobId>` behave as for a workbook. The result shows the counts and changes, the concepts that lose their data (**Import and affect N concepts**), for a 0.3 document what is left out (`Ossie03Notice`; the Validate dialog shows the same), the source check, the automatic fixes and the problems. A file that was checked before the model changed cannot be imported: check it again. The web no longer pastes text and no longer calls `POST :id/import`, which stays for scripts.
+  - **Which connection is each source?** (#647, `ImportSourceStep`, `importSources.ts`). A check that finds databases or source keys the model does not have (`report.unmapped`) lists each with its datasets and a connection to choose among the model's sources, then **Check again**. The browser uploads the file again with `sourceMap`; after a reload it asks for the file first. A dataset that states neither a source key nor a database cannot be placed here: its `source` must be written as `database.schema.table` in the file. With several sources the result also shows **Datasets per connection** and groups the datasets not found or not looked up by connection (**Connection not known** when it cannot be told).
+- **Problems** (`ProblemList`) show the check that found each one (Ossie schema, Knecta, parse), the pointer and, where the element is on the model page, a link to its tab: `/semantic-models/:id/<datasets|relationships|metrics>?element=<key>`; in the import window an element the import would add has no link, and a line number is shown when the report has one.
 - **YAML tab**: text that says it is 0.3 cannot be saved there; Validate checks it and Import brings it in.
 - **Validate against Ossie** (`OssieValidationDialog`) calls `POST /validate` without a body, shows the two results (Ossie schema with its version; Knecta problems, warnings, auto-fixes and the source check), and the page reloads so the header chips show the stored result.
 - **Export** is a header menu: YAML or JSON, Ossie 0.1.1 or Ossie 0.3 (marked development). It downloads `GET /export?format=&spec=` and reads its headers: a development version, `X-Ossie-Lossy-Mappings` above 0 or `X-Ossie-Schema-Valid: false` turn the confirmation into a warning that says so.
-- Tests: `interchange/__tests__/` (dialog, words), `src/__tests__/pages/SemanticModelDetailPage.test.tsx`, `src/__tests__/components/semantic-models/YamlEditor.test.tsx`. Screenshots: `semantic-model-import`, `semantic-model-import-connections`, `semantic-model-import-connections-checked`, `semantic-model-import-ossie-03` and `semantic-model-validate` in `scripts/ux-screens/web.mjs`.
+- Tests: `components/excel/__tests__/modelFile.test.tsx`, `interchange/__tests__/` (words), `src/__tests__/pages/SemanticModelDetailPage.test.tsx`, `src/__tests__/components/semantic-models/YamlEditor.test.tsx`. Screenshots: `semantic-model-import`, `-pick`, `-checking`, `-impact`, `-problems`, `semantic-model-imported`, `semantic-model-import-connections`, `semantic-model-import-connections-checked`, `semantic-model-import-ossie-03` and `semantic-model-validate` in `scripts/ux-screens/web.mjs`.
 
 **Tests.** `src/semantic-models/interchange/import-document.spec.ts` (parse, pointers, merge, diff, sources), the `ossie-03` import specs, `test/semantic-model-import.integration.spec.ts` (RBAC, status codes, audit) and `test/semantic-model-import.pg.integration.spec.ts` (opt-in with `IMPORT_IT_DATABASE`: export then import is a no-op, a dry run changes nothing, merge never removes, element rows, validate).
 
@@ -1373,27 +1373,26 @@ A dataset query is never rewritten. A query that names another database than the
 
 **The model.** Status `ready`, the description of the document, element rows `imported`, `needs_review`, `not_checked`. All or nothing, in one transaction. The audit event `semantic_model.created_from_file` holds ids, codes and counts only; a dry run is not audited.
 
-**Web.** **From a file** is on the Semantic Models page, in the header and in the empty list. It needs `semantic_models:write` and `connections:read`. It opens `NewModelFromFileDialog` (full screen below `sm`):
+**Web.** **From a file** is on the Semantic Models page, in the header and in the empty list. It needs `semantic_models:write` and `connections:read`. **From a file** takes an **Excel workbook** or **YAML or JSON** in one window (`NewModelExcelDialog`, `newModelFileSubject`; full screen below `sm`), checked and imported in the background (#1536; `POST document/check` and `document/import`):
 
-1. Choose a file, drop one or paste the text. The browser fills in the name from the document, else from the file name. A name the person types is kept.
-2. **Dry run** stores nothing.
-3. When a source has no connection, **Which connection is each source?** asks, per name, for a connection and a database. Datasets that name no source are one more question. Only connections whose tables Knecta can list are offered. Then run the dry run again.
-4. The result shows the counts, datasets per connection, the databases that change, the source check, what a 0.3 document loses, warnings, automatic fixes and problems.
-5. **Create model** is enabled only after a valid dry run of the same input. A change of the input asks for a new one. A request that got no answer, or a 429, keeps it. The dialog then opens the new model. A taken name is reported at the name field.
+1. Choose a file or drop one. The name is filled in from the document, else from the file name; a name the person types is kept. **Check the file**.
+2. When a source has no connection, **Which connection is each source?** asks, per name, for a connection and a database. Datasets that name no source are one more question. Only connections whose tables Knecta can list are offered. Then **Check again**, with no second upload.
+3. The result shows the counts and changes, datasets per connection, the databases that change, the source check, what a 0.3 document loses, automatic fixes and problems.
+4. The import button creates the model. The window can be closed: the job goes on, the list page and work in progress (`?document=<jobId>`) show it, and the model opens when it is made. A taken name is reported at the name field.
 
-What the dialog preselects (`newModelSources.ts`), always changeable:
+What the window preselects (`newModelSources.ts`), always changeable:
 
 - **Connection.** The only one whose name, as a slug, is the source name. Else the only one saved on the database of the source. The first choice is also set for every other source without one.
 - **Database.** The one the document names when the connection has it, else the saved one, else the only one. A source over several databases keeps them.
 - **A source with no database of its own** (only queries name it, or its datasets name none) follows the other source on the same connection: the same database, or the databases of the document. When those sources use several databases, the person chooses.
 
-A 422 `SOURCE_SEVERAL_DATABASES` makes that source keep its databases, and the dialog asks for a new dry run.
+A source over several databases cannot be given one (`severalDatabases` of the report): it keeps them, and the person checks again.
 
-![The dry run of a new semantic model from a file](../ux/screenshots/web-semantic-model-from-file-checked-desktop-dark.png)
+![The check of a new semantic model from a file](../ux/screenshots/web-semantic-model-from-file-checked-desktop-dark.png)
 
-*A dry run before the model is created.*
+*A checked file before the model is created.*
 
-**Tests.** `apps/api/test/semantic-model-from-file.integration.spec.ts`, `apps/api/test/semantic-model-sources-from-file.pg.integration.spec.ts`, `apps/api/test/architecture/semantic-model-authoring.spec.ts` and the specs under `interchange/`; `apps/web/src/components/semantic-models/interchange/__tests__/NewModelFromFileDialog.test.tsx`. Screenshots: `semantic-model-from-file-sources`, `-checked`, `-problems` and `semantic-models-empty` in `scripts/ux-screens/web.mjs`.
+**Tests.** `apps/api/test/semantic-model-from-file.integration.spec.ts`, `apps/api/test/semantic-model-sources-from-file.pg.integration.spec.ts`, `apps/api/test/architecture/semantic-model-authoring.spec.ts` and the specs under `interchange/`; `apps/web/src/components/excel/__tests__/modelFile.test.tsx`. Screenshots: `semantic-model-from-file-sources`, `-checked`, `-problems` and `semantic-models-empty` in `scripts/ux-screens/web.mjs`.
 
 ---
 
