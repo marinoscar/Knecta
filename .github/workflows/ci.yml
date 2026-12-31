@@ -886,6 +886,15 @@ jobs:
         env:
           DATA_LINK_IT_DATABASE: data_link
 
+      # The import of an ontology package (#1514): read, check and import, stop and continue, two API processes and hostile
+      # files. The spec creates, migrates and drops its own two databases.
+      - name: Run the ontology package import spec
+        if: matrix.part == 2
+        run: npx jest --config ./test/jest.config.js -w 1 'ontology-package-import\.pg'
+        working-directory: apps/api
+        env:
+          PACKAGE_IMPORT_IT_DATABASE: package_import
+
       # Change history (#1163, #1164, #1165, #1166, #1167, #1168, #1169, #1170): versions recorded, rebuilt, read, restored
       # and pinned, the one an ontology was built from, the graph after a restore, and a restore after retention (#1178), on a real PostgreSQL.
       # Also every route of an ontology without a semantic model (#1228), the answers on one (#1232), and connecting one (#1236).

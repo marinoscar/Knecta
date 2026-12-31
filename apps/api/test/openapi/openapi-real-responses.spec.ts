@@ -1296,6 +1296,9 @@ describe('Real responses match the API reference', () => {
     db.semanticModelContextFileJob.findMany.mockResolvedValue([
       heldRow('SemanticModelContextFileJob', { status: 'running', steps: [], semanticModel: { id: ID, name: 'Clientes' } }),
     ]);
+    db.ontologyPackageImport.findMany.mockResolvedValue([
+      heldRow('OntologyPackageImport', { id: ID, phase: 'import', status: 'running', steps: [], ontologyId: ID, ontologyName: 'Ventas', fileName: null, cancelRequestedAt: null, user: starter }),
+    ]);
     db.ontologyValueRefresh.findMany.mockRejectedValue(new Error('down'));
     const { data } = await matches('get', '/api/jobs/mine', 200);
     expect(data.items.map((job: any) => job.type).sort()).toEqual([
@@ -1310,6 +1313,7 @@ describe('Real responses match the API reference', () => {
       'excel_export',
       'ontology_build',
       'ontology_deletion',
+      'ontology_package',
       'sample_data',
       'semantic_model_deletion',
       'semantic_model_run',
@@ -1319,7 +1323,60 @@ describe('Real responses match the API reference', () => {
     expect(data.unavailable).toEqual(['value_refresh']);
 
     db.ontologyValueRefresh.findMany.mockResolvedValue([heldRow('OntologyValueRefresh', { ...mine, status: 'running', steps: [] })]);
-    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(17);
+    expect((await matches('get', '/api/jobs/mine', 200)).data.items).toHaveLength(18);
+  });
+
+  it('ontology package: an uploaded file, before and after a check', async () => {
+    const path = '/api/ontologies/packages/{packageId}';
+    const link = { concept: 'Cliente', column: 'name', value: 'customer.name', reason: 'no_field' };
+    const row = heldRow('OntologyPackageImport', {
+      id: ID,
+      phase: 'read',
+      status: 'running',
+      steps: [],
+      errorCode: null,
+      cancelRequestedAt: null,
+      user: { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null },
+      fileName: 'ventas.knecta.zip',
+      manifest: null,
+      report: null,
+      ontologyName: null,
+      modelName: null,
+      sourceMap: null,
+      checkedAt: null,
+      semanticModelId: null,
+      ontologyId: null,
+    });
+    db.ontologyPackageImport.findFirst.mockResolvedValue(row);
+    db.ontologyPackageImport.count.mockResolvedValue(1);
+    expect((await matches('get', path, 200, { params: { packageId: ID } })).data).toMatchObject({ manifest: null, choices: null, check: null });
+
+    db.ontologyPackageImport.findFirst.mockResolvedValue({
+      ...row,
+      phase: 'check',
+      status: 'completed',
+      manifest: {
+        exportedAt: '2026-12-01T00:00:00.000Z',
+        ontology: { id: ID, name: 'Ventas', layerVersion: 2, concepts: 1 },
+        semanticModel: { id: ID, name: 'Ventas', version: 1, tables: 1, sources: [{ key: 'main', connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'shop', tables: 1 }] },
+        notIncluded: [],
+      },
+      report: {
+        read: { problems: [], sourceNames: [{ name: 'shop', databases: ['shop'], tables: 1, connectionName: 'Ventas', dbType: 'postgresql' }], links: { total: 1, fit: 0, notFitting: [link] } },
+        check: {
+          passed: false,
+          sources: [{ sourceKey: 'main', connectionId: ID, connectionName: 'Ventas', status: 'could_not_be_checked', code: 'listing_failed', tables: 1, found: 0, missing: [], unchecked: [{ dataset: 'customer', reason: 'listing_failed' }] }],
+          problems: [],
+          warnings: [],
+          links: { total: 0, fit: 0, notFitting: [] },
+        },
+      },
+      ontologyName: 'Copia',
+      modelName: 'Copia',
+      sourceMap: { shop: { connectionId: ID, database: 'shop' } },
+    });
+    const { data } = await matches('get', path, 200, { params: { packageId: ID } });
+    expect(data).toMatchObject({ check: { passed: false }, canContinue: false });
   });
 
   it('usage rebuild: started, running and stopping', async () => {

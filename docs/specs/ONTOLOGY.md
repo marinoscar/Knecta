@@ -1824,6 +1824,26 @@ interface PackageManifest {
 
 **Access.** A person who may not use the model is 403 `PACKAGE_MODEL_NO_ACCESS`, without its name, at the start and again at each download. Only the person who started a job sees it (404). 409 `ONTOLOGY_DELETING`. At most 10 per person per minute, over all servers. Audit `ontology.package_exported`: ids, versions, `concepts`, `tables`, `bytes`. No MCP tool, OAuth code or Data Agent code reaches it.
 
+### Package import (OSL.11, #1514)
+
+A package always becomes a new semantic model and a new ontology; nothing that exists is changed (to change an ontology, use its workbook or YAML import). One row of `ontology_package_imports` per upload, with one job at a time: job type `ontology_package`, claimed by one conditional update, so that of two servers one runs it.
+
+| Phase | Steps (weight) | Stop |
+|---|---|---|
+| `read` (starts with the upload) | `open_package` 30, `check_files` 20, `check_content` 50 | at once |
+| `check` (`{ ontologyName, modelName, sourceMap }`) | `look_up_tables` 60, `check_model` 25, `check_links` 15 | at once |
+| `import` (after a passed check) | `create_model` 15, `create_ontology` 5, `import_concepts` 20, `connect_data` 45, `link_concepts` 15 | after the running step, `stopped` |
+
+**The file is not trusted.** At most 20 MB, 60 MB unpacked and 10 entries, checked before an entry is unpacked; only the five known names, without folders, paths, repeats or encryption; nothing is written to disk. It is read in a process of its own. Every entry must have the size and hash of the manifest. Each document passes the checks of its own import, the data links are judged against the semantic model of the package, and dataset queries pass the read-only rules.
+
+**Check.** Writes nothing but its result. The tables are looked up on the chosen connections (`use` on each, else 404). A source that cannot be listed is `could_not_be_checked`; the check completes and does not pass, so it is checked again or changed first. A missing table does not stop it, as in a new model from a file. A new check voids the earlier one. A statement that already runs on a connection ends by its own time limit.
+
+**Import.** `create_model` is a new model from a file; `create_ontology` an ontology without a model; `import_concepts` replaces its empty business layer; `connect_data` connects the model and follows the build of the graph; `link_concepts` merges the mapping and leaves out the links that do not fit (`linksLeftOut`). A package without a semantic model has the second and third step only. The ids of what is made are stored in the transaction that makes it, so `continue` starts at the first step that is not done and never makes a second one. A failed build is retried with the retry of the ontology. Rights are read again before each step. An item made by a finished step and deleted since ends the job with `PACKAGE_ITEM_DELETED`. An import whose process stopped is `stopped`; a read or check is `failed` with `interrupted`.
+
+Job codes: `PACKAGE_UNREADABLE`, `PACKAGE_TOO_LARGE`, `PACKAGE_ENTRY_REFUSED`, `PACKAGE_VERSION_UNSUPPORTED`, `PACKAGE_DAMAGED`, `PACKAGE_TOO_COMPLEX`, `PACKAGE_READ_TOO_SLOW`, `PACKAGE_READER_STOPPED`, `PACKAGE_INVALID`, `PACKAGE_PERMISSION_LOST`, `PACKAGE_CONNECTION_ACCESS_LOST`, `PACKAGE_ITEM_DELETED`, `PACKAGE_FILE_GONE`, `PACKAGE_BUILD_FAILED`, `TOKEN_BUDGET_EXCEEDED`, the codes of the imports it uses (such as `SEMANTIC_MODEL_NAME_TAKEN`, `IMPORT_SOURCE_UNMAPPED`, `SOURCE_NOT_DISCOVERABLE`, `ONTOLOGY_BUILDING`), `interrupted` and `internal`.
+
+**Limits and privacy.** At most 5 packages with a file per person and 10 uploads per minute. The file is removed once the import completed or the read failed, and after 24 hours without use (hourly task). Only the uploader sees a package. Its names and texts are never logged or audited; audit `ontology.package_imported`: ids and counts. No MCP tool, OAuth code or Data Agent code reaches it (`apps/api/test/architecture/ontology-package-import.spec.ts`).
+
 ### Domain suggestions (SMQ.20)
 
 `POST /business/domains/suggest` proposes a domain for entity concepts. **It writes nothing.** It reads the layer through `BusinessOntologyReadService` and returns a list; the only row it creates is its audit event. A person looks at the list and applies what they keep with `domains/assign`. This keeps the rule of the business layer: a model's output never writes a concept or a domain. Only a signed-in user with `ontologies:write`, through the business controller, and the deterministic seed and fill write (`apps/api/test/architecture/business-ontology.spec.ts`). `DomainSuggestionService` never imports the write service, and the suggestion route never calls the fill.

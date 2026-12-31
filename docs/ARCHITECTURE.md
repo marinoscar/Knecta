@@ -552,6 +552,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Answer benchmarks (resumed after a restart; ends `runner_gave_up` after repeated failures) | After the request returns | `benchmarks/runner/` |
 | Suite installs and uninstalls, generated semantics, public packs and component checks: jobs with steps; one whose process stopped is ended by any process | After the request returns | `benchmarks/`, `common/jobs/` |
 | Sample data install and removal: jobs with steps; one whose process stopped is ended `interrupted` | After the request returns | `sample-data/`, `common/jobs/` |
+| Ontology package import: read, check and import jobs on one row; an import whose process stopped is ended `stopped` and can be continued | After the request returns | `ontologies/package/`, `common/jobs/` |
 | Cleanup of device codes, refresh tokens, personal access tokens, OAuth rows and storage uploads | Daily | `*/tasks/`, `*-cleanup.task.ts` |
 | Expiry of idle MCP sessions | On a timer | `mcp/mcp-sessions.task.ts` |
 | LLM trace retention (Data Agent; semantic model suggestions and drafts) | Daily | `data-agent/diagnostics/`, `semantic-models/trace-retention/` |
@@ -834,6 +835,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 | Benchmarks | `benchmark_suite_installs`, `benchmarks`, `benchmark_trials`, `benchmark_check_runs` |
 | Sample data | `sample_data_installs` |
 | Excel workbooks | `excel_jobs`, `excel_job_contents` |
+| Ontology package import | `ontology_package_imports` |
 
 ### 6.2 JSONB Schema Definitions
 

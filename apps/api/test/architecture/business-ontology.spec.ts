@@ -44,6 +44,8 @@ const CONTROLLER = `${DIR}business-ontology.controller.ts`;
 const PROJECTION = `${DIR}business-projection.service.ts`;
 const MODULE = 'ontologies/ontologies.module.ts';
 /** BO.5 adds this file; it may call `seed` and (SMQ.20) `seedDomains` only. */
+// OSL.11 (#1514): the package import's controller gives its job the one write, `importLayer`, as the person who imports
+const PACKAGE = 'ontologies/package/ontology-package-import.controller.ts';
 const SEED = `${DIR}business-seed.service.ts`;
 const SEED_METHODS = ['seed', 'seedDomains'];
 const WRITE_METHODS = [
@@ -111,7 +113,7 @@ describe('business layer: only a user action writes it (architecture)', () => {
       .filter((f) => f.path !== SERVICE && /business-ontology\.service['"]/.test(f.text))
       .map((f) => f.path)
       .sort();
-    const allowed = [CONTROLLER, MODULE, SEED];
+    const allowed = [CONTROLLER, MODULE, SEED, PACKAGE];
     expect(importers.filter((p) => !allowed.includes(p))).toEqual([]);
     expect(importers).toEqual(expect.arrayContaining([CONTROLLER, MODULE]));
   });
@@ -123,7 +125,7 @@ describe('business layer: only a user action writes it (architecture)', () => {
     for (const f of files) {
       if (f.path === SERVICE || f.path === CONTROLLER) continue;
       if (!/BusinessOntologyService\b/.test(f.text)) continue;
-      const allowed = f.path === SEED ? SEED_METHODS : [];
+      const allowed = f.path === SEED ? SEED_METHODS : f.path === PACKAGE ? ['importLayer'] : [];
       for (const m of WRITE_METHODS) {
         if (allowed.includes(m)) continue;
         const called = new RegExp(`\\.${m}\\(`).test(f.text);
@@ -297,7 +299,10 @@ describe('Data for an ontology is a person\'s action (architecture, BF.9, #1236)
   it('each step has one caller', () => {
     expect(usersOf(/\.applyMappings\(/)).toEqual([CONTROLLER]);
     expect(usersOf(/\bMappingSuggestionService\b/)).toEqual([CONTROLLER, `${SUGGESTIONS}mapping-suggestion.service.ts`, MODULE].sort());
-    expect(usersOf(/\.connectSemanticModel\(/)).toEqual([SEED, 'ontologies/ontologies.controller.ts', 'ontologies/ontologies.service.ts'].sort());
+    // OSL.11 (#1514): the package import connects the model it has just made, as the person who imports; its controller gives the call to its job
+    expect(usersOf(/\.connectSemanticModel\(/)).toEqual(
+      [SEED, 'ontologies/ontologies.controller.ts', 'ontologies/ontologies.service.ts', PACKAGE, 'ontologies/package/ontology-package-import.service.ts'].sort(),
+    );
     expect(usersOf(/\.claimConnection\(/)).toEqual(['ontologies/ontologies.service.ts']);
   });
 
