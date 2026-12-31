@@ -1,12 +1,15 @@
 /**
  * This person's latest Excel job of one kind on a subject: read when the page
  * opens, followed every 3 seconds while it runs, stopped on request. A 404 ends
- * it quietly: it is no longer kept.
+ * it quietly: it is no longer kept. A first read that failed for a passing
+ * reason is asked again, quietly, until it is answered or another job takes its
+ * place.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePolling } from '../../hooks/usePolling';
 import { cancelExcelJob, getExcelJob, getLatestExcelJob, type ExcelJob, type ExcelJobKind, type ExcelJobStarted, type ExcelRoutes } from '../../services/excelWorkbooks';
-import { hasErrorCode } from '../../services/errorCodes';
+import { hasErrorCode, hasErrorStatus } from '../../services/errorCodes';
+import { isTemporaryFailure } from '../../services/http';
 import { isExcelLive } from './excelText';
 
 export interface ExcelJobHandle {
@@ -33,22 +36,47 @@ export function useExcelJob(routes: ExcelRoutes, kind: ExcelJobKind, enabled = t
   latestRoutes.current = routes;
   /** Raised when another job may take the place of this one: an answer about the old one is then too late. */
   const round = useRef(0);
+  /** The latest job is not known yet: no answer to the first read, and no other job in its place. */
+  const unread = useRef(false);
+  const [retrying, setRetrying] = useState(false);
+
+  const settle = useCallback(() => {
+    unread.current = false;
+    setRetrying(false);
+  }, []);
+
+  /** Rejects when it is worth asking again. */
+  const readLatest = useCallback(async () => {
+    const mine = round.current;
+    const current = () => mine === round.current && unread.current;
+    try {
+      const latest = await getLatestExcelJob(latestRoutes.current, kind);
+      if (!current()) return;
+      settle();
+      setJob(latest);
+    } catch (err) {
+      if (!current()) return;
+      // A refusal is an answer too
+      if (!isTemporaryFailure(err) && !hasErrorStatus(err, 429)) return settle();
+      setRetrying(true);
+      throw err;
+    }
+  }, [kind, settle]);
 
   useEffect(() => {
     setJob(null);
-    const mine = ++round.current;
-    if (enabled) {
-      getLatestExcelJob(latestRoutes.current, kind)
-        .then((latest) => {
-          if (mine === round.current) setJob(latest);
-        })
-        // Not knowing says nothing: the work goes on, and starting one again joins it
-        .catch(() => undefined);
-    }
+    round.current += 1;
+    settle();
+    unread.current = enabled;
+    // Not knowing says nothing: the work goes on, and starting one again joins it
+    if (enabled) readLatest().catch(() => undefined);
     return () => {
       round.current += 1;
     };
-  }, [base, kind, enabled]);
+  }, [base, enabled, readLatest, settle]);
+
+  // Its `failing` is not shown: nothing is known to be running
+  usePolling(readLatest, { active: retrying });
 
   const check = useCallback(async (jobId: string) => {
     const mine = round.current;
@@ -62,33 +90,47 @@ export function useExcelJob(routes: ExcelRoutes, kind: ExcelJobKind, enabled = t
 
   const show = useCallback(async (id: string) => {
     const mine = ++round.current;
-    const next = await getExcelJob(latestRoutes.current, id);
-    if (mine === round.current && next && next.kind === kind) setJob(next);
-    return next;
-  }, [kind]);
+    try {
+      const next = await getExcelJob(latestRoutes.current, id);
+      if (mine === round.current && next && next.kind === kind) {
+        settle();
+        setJob(next);
+      }
+      return next;
+    } finally {
+      // No job took the place, and the answer to the first read may have been dropped
+      if (mine === round.current && unread.current) setRetrying(true);
+    }
+  }, [kind, settle]);
 
   const start = useCallback(
     async (request: () => Promise<ExcelJobStarted>) => {
       const mine = ++round.current;
-      let next: ExcelJob | null;
       try {
-        next = placeholder(kind, await request());
-      } catch (err) {
-        if (!hasErrorCode(err, 'EXCEL_JOB_RUNNING')) throw err;
-        const running = (err as { details?: { jobId?: string | null } }).details?.jobId;
-        next = running ? await getExcelJob(latestRoutes.current, running) : await getLatestExcelJob(latestRoutes.current, kind);
-        // A job of another kind is not this one: say that work is going on. So is a
-        // job that is not named and whose latest one here has ended: that one is older
-        if (!next || next.kind !== kind || (!running && !isExcelLive(next))) throw err;
+        let next: ExcelJob | null;
+        try {
+          next = placeholder(kind, await request());
+        } catch (err) {
+          if (!hasErrorCode(err, 'EXCEL_JOB_RUNNING')) throw err;
+          const running = (err as { details?: { jobId?: string | null } }).details?.jobId;
+          next = running ? await getExcelJob(latestRoutes.current, running) : await getLatestExcelJob(latestRoutes.current, kind);
+          // A job of another kind is not this one: say that work is going on. So is a
+          // job that is not named and whose latest one here has ended: that one is older
+          if (!next || next.kind !== kind || (!running && !isExcelLive(next))) throw err;
+        }
+        if (mine === round.current) {
+          settle();
+          setJob(next);
+          // A job with little to do has ended before the first poll
+          check(next.jobId).catch(() => undefined);
+        }
+        return next.jobId;
+      } finally {
+        // As in `show`: a job that runs is still looked for
+        if (mine === round.current && unread.current) setRetrying(true);
       }
-      if (mine === round.current) {
-        setJob(next);
-        // A job with little to do has ended before the first poll
-        check(next.jobId).catch(() => undefined);
-      }
-      return next.jobId;
     },
-    [kind, check],
+    [kind, check, settle],
   );
 
   const stop = useCallback(async () => {
@@ -104,8 +146,9 @@ export function useExcelJob(routes: ExcelRoutes, kind: ExcelJobKind, enabled = t
 
   const clear = useCallback(() => {
     round.current += 1;
+    settle();
     setJob(null);
-  }, []);
+  }, [settle]);
 
   return { job, live, failing, lastSuccessAt, show, start, stop, clear };
 }
