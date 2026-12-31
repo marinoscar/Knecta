@@ -1513,7 +1513,7 @@ Get system-wide settings.
   "auth": {},
   "semanticModel": {},
   "ontologyDoctor": {},
-  "llm": { "openaiResponsesApi": { "enabled": true }, "azureOpenaiResponsesApi": { "enabled": true } },
+  "llm": { "openaiResponsesApi": { "enabled": true }, "azureOpenaiResponsesApi": { "enabled": false } },
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "updatedBy": {
     "id": "uuid",
@@ -1532,7 +1532,7 @@ Get system-wide settings.
 | `agentConfigs`, `notifications` | object | Optional. Per-agent model settings; notification channels |
 | `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor` | object | Settings blocks, returned with their defaults filled in |
 | `llm.openaiResponsesApi.enabled` | boolean | Default true: chat calls to OpenAI go to the Responses API; off, through Chat Completions ([SETTINGS.md](specs/SETTINGS.md#llm-providers-llm-1562)) |
-| `llm.azureOpenaiResponsesApi.enabled` | boolean | Default true: chat calls to Azure OpenAI go to the Responses API at `<endpoint>/openai/v1`; off, to the deployment address with the saved API version ([SETTINGS.md](specs/SETTINGS.md#llm-providers-llm-1562)) |
+| `llm.azureOpenaiResponsesApi.enabled` | boolean | Default false: chat calls to Azure OpenAI go to the deployment address with the saved API version; on, to the Responses API at `<endpoint>/openai/v1` ([SETTINGS.md](specs/SETTINGS.md#llm-providers-llm-1562)) |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
 | `updatedBy` | object | User who last updated settings |
 | `version` | number | Version number for optimistic concurrency control |

@@ -818,17 +818,17 @@ The optional `llm` block of system settings (`llmSettingsSchema` in `apps/api/sr
 | Key | Default | Type | Effect |
 |-----|---------|------|--------|
 | `openaiResponsesApi.enabled` | `true` | boolean | On, chat calls to OpenAI go to the Responses API. Off, they go through Chat Completions, as before #1562. Azure OpenAI and the other providers do not read it |
-| `azureOpenaiResponsesApi.enabled` | `true` | boolean | On, chat calls to Azure OpenAI go to the Responses API at `<endpoint>/openai/v1`, whatever API version is saved (#1563). Off, they go to the deployment address with the saved API version, as before; web search and, where that version has the Responses API, function tools with a reasoning effort still use the Responses API |
+| `azureOpenaiResponsesApi.enabled` | `false` | boolean | On, chat calls to Azure OpenAI go to the Responses API at `<endpoint>/openai/v1`, whatever API version is saved (#1563). Off, they go to the deployment address with the saved API version, as before; web search and, where that version has the Responses API, function tools with a reasoning effort still use the Responses API |
 
 - Administrators change them at Administration > LLM providers, in the section **OpenAI API**.
 - **At once:** they are read from the database each time a model client is built, never from a cache, so a change counts on every server. A running answer or job keeps the clients it started with.
-- PATCH merges the block. **A PUT that leaves out the block or a switch keeps the stored value**, so the way back is not undone silently.
-- A stored block that is invalid means the default, on.
-- After an update, check the switches: a server of an older version that saves settings while old and new servers run side by side drops what it does not know (the whole block, or a version before #1563 the Azure OpenAI switch), which switches it on again.
+- PATCH merges the block. **A PUT that leaves out the block or a switch keeps the stored value**, so a choice is not undone silently.
+- A stored block that is invalid means the defaults: the OpenAI switch on, the Azure OpenAI switch off.
+- After an update, check the switches: a server of an older version that saves settings while old and new servers run side by side drops what it does not know (the whole block, or a version before #1563 the Azure OpenAI switch). A dropped switch is at its default again: on for OpenAI, off for Azure OpenAI.
 - The audit row of a change (`system_settings:patch` or `system_settings:replace`) has `openaiResponsesApi: { from, to }` and `azureOpenaiResponsesApi: { from, to }`, each only when it changed.
 
 ```json
-{ "llm": { "openaiResponsesApi": { "enabled": false }, "azureOpenaiResponsesApi": { "enabled": false } } }
+{ "llm": { "openaiResponsesApi": { "enabled": false }, "azureOpenaiResponsesApi": { "enabled": true } } }
 ```
 
 ### Audit Trail

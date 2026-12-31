@@ -1490,7 +1490,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 
 **LLM system settings** (block `llm`, #1562; `docs/specs/SETTINGS.md`):
 - `llm.openaiResponsesApi.enabled` (true) - Chat calls to OpenAI use the Responses API; off, Chat Completions. Azure and other providers do not read it. A `PUT` without it keeps it; changes are audited with from and to
-- `llm.azureOpenaiResponsesApi.enabled` (true) - Chat calls to Azure OpenAI use the Responses API at `<endpoint>/openai/v1`; off, the deployment address with the saved API version. A `PUT` without it keeps it; changes are audited with from and to
+- `llm.azureOpenaiResponsesApi.enabled` (false) - On, chat calls to Azure OpenAI use the Responses API at `<endpoint>/openai/v1`; off, the deployment address with the saved API version. A `PUT` without it keeps it; changes are audited with from and to
 
 **Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
 - `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column
