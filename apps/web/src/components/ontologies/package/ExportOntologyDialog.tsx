@@ -14,7 +14,7 @@ import { useBreakpoint } from '../../../ui/useBreakpoint';
 import { errorText, isExcelLive, plural } from '../../excel/excelText';
 import type { ExcelJob } from '../../../services/excelWorkbooks';
 import { PackageFacts } from './PackageFacts';
-import { HIDDEN_MODEL_REASON, NOT_INCLUDED, PACKAGE_CODES, ROLE_REASON } from './packageText';
+import { HIDDEN_MODEL_REASON, NOT_INCLUDED, PACKAGE_EXPORT_CODES, ROLE_REASON } from './packageText';
 
 type Choice = 'package' | 'excel' | 'files' | 'rdf';
 export type ExportScope = 'ontology' | 'mapping' | 'semantic_model';
@@ -96,7 +96,7 @@ export function ExportOntologyDialog({ ontologyId, name, model, canReadModels, r
     try {
       setPending(await onPrepare());
     } catch (err) {
-      setError(errorText(err, PACKAGE_CODES));
+      setError(errorText(err, PACKAGE_EXPORT_CODES));
       setBusy(false);
     }
   };

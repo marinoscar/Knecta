@@ -13,7 +13,7 @@ import type { ExcelSubject } from '../../excel/excelSubject';
 import { errorText } from '../../excel/excelText';
 import { forgetClosed, readClosed, useExcelJob, writeClosed } from '../../excel/useExcelJob';
 import { PackageFacts } from './PackageFacts';
-import { NOT_INCLUDED, PACKAGE_CODES, PACKAGE_STEPS } from './packageText';
+import { NOT_INCLUDED, PACKAGE_EXPORT_CODES, PACKAGE_EXPORT_STEPS } from './packageText';
 
 export const packageRoutes = (ontologyId: string): ExcelRoutes => ({ base: `/ontologies/${ontologyId}/package`, template: '' });
 
@@ -83,8 +83,8 @@ export function usePackageExport(ontologyId: string, name: string, { enabled, mo
     routes,
     noun: 'ontology',
     name,
-    stepWords: PACKAGE_STEPS,
-    codeWords: PACKAGE_CODES,
+    stepWords: PACKAGE_EXPORT_STEPS,
+    codeWords: PACKAGE_EXPORT_CODES,
     exportWords: {
       label: 'Package export',
       preparing: 'Preparing your package',
@@ -127,7 +127,7 @@ export function usePackageExport(ontologyId: string, name: string, { enabled, mo
             writeClosed(base, job.jobId);
             setClosed(readClosed(base));
           }}
-          onRetry={() => void prepare().catch((err: unknown) => setError(errorText(err, PACKAGE_CODES)))}
+          onRetry={() => void prepare().catch((err: unknown) => setError(errorText(err, PACKAGE_EXPORT_CODES)))}
           onDownload={() => downloadExcelFile(routes, job.jobId, job.file!.name)}
         />
       )}

@@ -34,6 +34,7 @@ import { businessFirstHistoryFixtures, businessHistoryFixtures, historyFixtures 
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 import { accessShots } from './access-fixtures.mjs';
+import { packageImportShots } from './package-import-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
 import { LARGE_CONNECTION, LARGE_SELECTION, LARGE_TABLES, LARGE_TREE } from './large-catalog.mjs';
 
@@ -4322,6 +4323,7 @@ const WD_SHOT = {
 };
 
 const SHOTS = [
+  ...packageImportShots({ ago, openNewOntology, businessFirst: BUSINESS_FIRST }),
   WD_SHOT,
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.

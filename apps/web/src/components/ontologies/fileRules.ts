@@ -4,8 +4,10 @@ import { codeText, ONTOLOGY_CODES } from '../excel/excelText';
 /** Biggest workbook and biggest ontology document: 10 MB each. */
 export const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+/** Biggest package: 20 MB. */
+export const MAX_PACKAGE_BYTES = 20 * 1024 * 1024;
 
-export type FileKind = 'excel' | 'yaml';
+export type FileKind = 'excel' | 'yaml' | 'package';
 
 export const tooLargeText = (name: string) => `${name} is larger than 10 MB.`;
 
@@ -13,6 +15,12 @@ export const tooLargeText = (name: string) => `${name} is larger than 10 MB.`;
 export function fileProblem(file: File, kind: FileKind): string | null {
   const isWorkbook = /\.xlsx$/i.test(file.name);
   const isDocument = /\.(ya?ml|json)$/i.test(file.name);
+  const isPackage = /\.zip$/i.test(file.name);
+  if (kind === 'package') {
+    if (!isPackage) return 'Choose a .knecta.zip file.';
+    return file.size > MAX_PACKAGE_BYTES ? `${file.name} is larger than 20 MB.` : null;
+  }
+  if (isPackage) return 'This is a package. Use “Knecta package” above.';
   if (kind === 'excel') {
     if (isDocument) return 'This is a YAML or JSON file. Use “YAML or JSON” above.';
     if (!isWorkbook) return 'Choose an .xlsx file.';
