@@ -494,7 +494,7 @@ export class SuiteInstallService {
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { ontologyId } });
     await this.assertOntologyEmbedded(ontologyId);
     // 4b. The pack's curated business layer (DA4.17), through the business import
-    await this.importBusinessLayer(suite, ontologyId, userId);
+    await this.importBusinessLayer(suite, ontologyId, person);
     await job.stepEnded('build_ontology', 'done');
 
     // 5. Value index, then the verified examples (dry run on the read-only login)
@@ -579,7 +579,7 @@ export class SuiteInstallService {
     const since = await this.lastValueIndexRefresh(ontologyId);
     await this.rebuildOntology(ontologyId, userId);
     await this.assertOntologyEmbedded(ontologyId);
-    await this.importBusinessLayer(suite, ontologyId, userId);
+    await this.importBusinessLayer(suite, ontologyId, person);
     await job.stepEnded('build_ontology', 'done');
     await this.indexValues(job, ontologyId, since, () => this.syncExamples(suite, ontologyId, userId));
 
@@ -962,15 +962,15 @@ export class SuiteInstallService {
 
   /**
    * DA4.17: a pack with a curated business layer replaces the seeded draft
-   * with it, through `BusinessOntologyController.import` (the code of
+   * with it, through `BusinessOntologyController.importPackLayer` (the code of
    * `POST /api/ontologies/:id/business/import`, same validation, audit and
    * projection refresh), as the admin who started the operation. A pack
    * without one keeps the seed.
    */
-  private async importBusinessLayer(suite: LoadedSuite, ontologyId: string, userId: string): Promise<void> {
+  private async importBusinessLayer(suite: LoadedSuite, ontologyId: string, person: PersonActor): Promise<void> {
     if (!suite.businessLayer) return;
-    const importer = this.moduleRef.get(BusinessOntologyController, { strict: false }) as unknown as BusinessLayerImporter;
-    await importSuiteBusinessLayer(importer, ontologyId, userId, suite.businessLayer, (m) =>
+    const importer: BusinessLayerImporter = this.moduleRef.get(BusinessOntologyController, { strict: false });
+    await importSuiteBusinessLayer(importer, ontologyId, person, suite.businessLayer, (m) =>
       this.logger.log(`Benchmark suite ${suite.manifest.key}: ${m}`),
     );
   }

@@ -22,6 +22,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AccessService } from '../../access/access.service';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { PersonActor } from '../../access/access-actor';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
@@ -137,7 +138,7 @@ export class BusinessOntologyController {
   @Inject(AccessService) private readonly access!: AccessService;
 
   /** Whether the person may use a semantic model, for what a file or a report may name. */
-  private maySeeSemanticModel(user: RequestUser): MaySeeSemanticModel {
+  private maySeeSemanticModel(user: PersonActor): MaySeeSemanticModel {
     return async (modelId) => (await this.access.levelOf(user, 'semantic_model', modelId)) !== null;
   }
 
@@ -458,6 +459,15 @@ export class BusinessOntologyController {
     @Headers('if-match') ifMatch?: string,
   ) {
     return this.service.importLayer(id, dto, parseIfMatch(ifMatch), user.id, this.maySeeSemanticModel(user));
+  }
+
+  /**
+   * Not a route: the benchmark suite install puts its pack's curated layer in
+   * place of the seed's (`BusinessLayerImporter`). Unlike `import`, the pack's
+   * data links replace those stored.
+   */
+  async importPackLayer(id: string, pack: { ontology: unknown; mapping: unknown }, person: PersonActor) {
+    return this.service.importLayer(id, { mode: 'replace', ...pack }, undefined, person.id, this.maySeeSemanticModel(person), { replaceData: true });
   }
 
   @Post('seed')

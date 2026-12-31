@@ -335,6 +335,12 @@ export interface ImportRequest {
   acceptOutdated?: boolean;
 }
 
+/** What only code decides about an import: no request body can set it. */
+export interface ImportOptions {
+  /** The file's data links replace those stored: a benchmark pack's curated layer over the seed's. */
+  replaceData?: boolean;
+}
+
 export interface ValidateRequest {
   ontology?: unknown;
   mapping?: unknown;
@@ -770,8 +776,9 @@ export class BusinessOntologyService {
     expectedLayerVersion: number | undefined,
     userId: string,
     maySeeSemanticModel: MaySeeSemanticModel,
+    options: ImportOptions = {},
   ): Promise<ImportResult> {
-    return (await this.importDocuments(ontologyId, request, expectedLayerVersion, userId, maySeeSemanticModel)).result;
+    return (await this.importDocuments(ontologyId, request, expectedLayerVersion, userId, maySeeSemanticModel, undefined, options)).result;
   }
 
   /**
@@ -785,6 +792,7 @@ export class BusinessOntologyService {
     userId: string,
     maySeeSemanticModel: MaySeeSemanticModel,
     onStep: (step: 'check_links' | 'save' | 'update_graph') => Promise<void> = async () => {},
+    options: ImportOptions = {},
   ): Promise<ImportedDocuments> {
     const parsed = this.parseDocument(request.ontology, 'ontology');
     const mapping =
@@ -830,9 +838,12 @@ export class BusinessOntologyService {
 
         // Copies: `importMutation` edits them, and a retry starts from the request again.
         const copy = isObject(ontology) && Array.isArray(ontology.concepts) ? clone(ontology) : ontology;
-        const m = this.importMutation(layer, copy, undefined, request.mode, false);
+        const given = options.replaceData && isObject(mapping) ? clone(mapping) : undefined;
+        const m = this.importMutation(layer, copy, given, request.mode, false);
         await onStep('check_links');
-        const data = this.importedData(layer, m, mapping, choice);
+        const data = options.replaceData
+          ? { mappings: m.mappings, mappingDocument: m.mappingDocument, links: [], kept: [] }
+          : this.importedData(layer, m, mapping, choice);
         links = data.links;
         laid = { before: layer, ontology: m.ontology, mappings: data.mappings, kept: data.kept, hidden };
         if (!dryRun) await onStep('save');
