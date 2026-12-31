@@ -219,9 +219,17 @@ export function buildColumnStatsSql(
   return `SELECT ${parts.join(', ')} FROM (${sampleOf(tableRef, '*', sampleRows, random)}) ${name('knecta_sample')}`;
 }
 
+/** Most characters of one value a top-values statement returns (#1555): a text column can hold whole documents. */
+export const MAX_TOP_VALUE_LENGTH = 500;
+
+/** The start of a text, for the output only: values are grouped, ranked and ordered whole. */
+const startOfText = (text: string): string => `SUBSTRING(${text}, 1, ${MAX_TOP_VALUE_LENGTH})`;
+
 /**
  * The most frequent non-blank values of one column in the sample, as text,
- * most frequent first (ties alphabetical): output columns `v`, `c`.
+ * most frequent first (ties alphabetical): output columns `v`, `c`. Of a value
+ * only its first `MAX_TOP_VALUE_LENGTH` characters are returned, so two long
+ * values can come back as the same text.
  */
 export function buildTopValuesSql(
   tableRef: string,
@@ -235,7 +243,7 @@ export function buildTopValuesSql(
   const q = name(column);
   const v = asText(q);
   return (
-    `SELECT ${v} AS ${name('v')}, COUNT(*) AS ${name('c')} ` +
+    `SELECT ${startOfText(v)} AS ${name('v')}, COUNT(*) AS ${name('c')} ` +
     `FROM (${sampleOf(tableRef, q, sampleRows, random, ` WHERE ${q} IS NOT NULL`)}) ${name('knecta_sample')} ` +
     `WHERE TRIM(${v}) <> '' ` +
     `GROUP BY ${v} ORDER BY COUNT(*) DESC, ${v} LIMIT ${Math.max(1, Math.floor(limit))}`
@@ -268,7 +276,8 @@ export const PROFILE_COLUMNS_PER_STATEMENT = 50;
  * The most frequent non-blank values of several columns in one statement
  * (#756), as text: output columns `c` (position of the column in `columns`)
  * and `v`, in the order of the columns, most frequent first (ties
- * alphabetical), at most `limit` rows per column.
+ * alphabetical), at most `limit` rows per column, each value cut as in
+ * `buildTopValuesSql`.
  *
  * The relation is named once, so a view is computed once however many columns
  * are read, and only the given columns are selected. The values of every
@@ -303,7 +312,7 @@ export function buildTopValuesOfColumnsSql(
   const ranked =
     `SELECT ${c}, ${v}, ROW_NUMBER() OVER (PARTITION BY ${c} ORDER BY COUNT(*) DESC, ${v}) AS ${r} ` +
     `FROM (${cells}) ${name('knecta_cells')} WHERE TRIM(${v}) <> '' GROUP BY ${c}, ${v}`;
-  return `SELECT ${c}, ${v} FROM (${ranked}) ${name('knecta_ranked')} WHERE ${r} <= ${Math.max(1, Math.floor(limit))} ORDER BY ${c}, ${r}`;
+  return `SELECT ${c}, ${startOfText(v)} AS ${v} FROM (${ranked}) ${name('knecta_ranked')} WHERE ${r} <= ${Math.max(1, Math.floor(limit))} ORDER BY ${c}, ${r}`;
 }
 
 /**

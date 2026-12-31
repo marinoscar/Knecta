@@ -5,6 +5,9 @@ import { ColumnInfo } from '../../../connections/drivers/driver.interface';
  * Determine if a column is eligible for sample_data injection.
  * Only text/string types and enum types qualify.
  * Primary keys are excluded (IDs are not useful for sample data).
+ * The declared length says nothing about the values (#1555): Snowflake reports
+ * 16,777,216 for a plain VARCHAR. The profile's distinct count decides whether
+ * values are shown.
  * Values are always truncated to 25 chars downstream.
  */
 export function isEligibleForSampleData(col: ColumnInfo): boolean {
@@ -25,21 +28,14 @@ export function isEligibleForSampleData(col: ColumnInfo): boolean {
     'user-defined',
   ]);
 
-  if (!TEXT_TYPES.has(dt)) return false;
-
-  // Cap at 500 to exclude truly large text columns
-  // (e.g., Snowflake default VARCHAR(16777216), SQL Server ntext 1GB)
-  // maxLength == null is allowed (PG text, PG varchar without length)
-  if (col.maxLength != null && col.maxLength > 500) return false;
-
-  return true;
+  return TEXT_TYPES.has(dt);
 }
 
 /**
  * Programmatically inject data_type and sample_data from ColumnInfo into each
  * field's ai_context. This ensures the Data Agent has accurate type information
  * for SQL generation without relying on the LLM to include it.
- * For eligible short text columns, sample_data is injected from the provided map.
+ * For eligible text columns, sample_data is injected from the provided map.
  *
  * Mutates the dataset in place for efficiency.
  * Only injects if the field name matches a column name (case-insensitive).

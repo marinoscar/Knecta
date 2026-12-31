@@ -2069,8 +2069,8 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 **Eligible column types:**
 - Text/string types: `varchar`, `character varying`, `text`, `char`, `character`, `nvarchar`, `nchar`, `ntext`, `string`
 - PostgreSQL enum types (reported as `USER-DEFINED` in `data_type`)
-- `maxLength` may be `null` (allowed for PG `text` and `varchar` without explicit length)
-- `maxLength` must be ≤ 500 when defined (excludes Snowflake default `VARCHAR(16777216)`)
+
+The declared length of a column (`maxLength`) is not looked at (#1555): Snowflake reports 16,777,216 or more for a plain `VARCHAR`. Whether values are shown is decided by the distinct count of the profile (at most `LOW_CARDINALITY_MAX`, 50).
 
 **Ineligible column types (never injected):**
 - Primary key columns (regardless of data type)
@@ -2081,11 +2081,11 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 - UUID / UNIQUEIDENTIFIER
 - Binary (bytea, blob, binary, varbinary, image)
 - Network, geometric, spatial, and full-text search types
-- Text columns with `maxLength > 500`
 
 **Collection rules:**
 - Values come from the profile (`profile_tables`), so no extra query runs: only low-cardinality text columns outside the value deny patterns have any
 - At most `semanticModel.profiling.maxSampleValues` values per column (default 5), each cut to 25 characters
+- A long value never travels whole: the statement that reads the values groups on the full value and returns at most its first 500 characters
 
 #### Stage 2: Relationship Column Types
 `injectRelationshipDataTypes()` utility (same file):
@@ -2108,7 +2108,7 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 - **100% accuracy** from database system catalogs
 - **Preserves LLM-generated** semantic context
 - **Downstream SQL correctness** (Data Agent sees accurate types)
-- **Improved column understanding** (Data Agent sees real sample values for short text columns, improving filter and WHERE clause generation)
+- **Improved column understanding** (Data Agent sees real sample values for text columns with few values, improving filter and WHERE clause generation)
 
 ### Ossie schema validation (SMQ.4)
 
@@ -2178,10 +2178,11 @@ const graph = new StateGraph<AgentState>()
 These two nodes replace `discover_and_generate`. Design: `docs/research/semantic-model-quality.md` section 5.
 
 **profile_tables** (`agent/nodes/profile-tables.ts`, `agent/profile/table-profile.ts`, `discovery/table-profile-sql.ts`; 0 LLM calls). Per selected table, deterministic and read-only:
-- Per column: distinct count, empty share, `isUnique`, `allEmpty`, min and max, a rule-based date format for text dates, and up to `maxSampleValues` sample values of at most 25 characters, only for low-cardinality text columns. Columns matching `dataAgent.valueIndex.denyPatterns` get no sample values.
+- Per column: distinct count, empty share, `isUnique`, `allEmpty`, min and max, a rule-based date format for text dates, and up to `maxSampleValues` sample values of at most 25 characters, only for low-cardinality text columns (at most 50 distinct values, whatever length the type declares, #1555). Columns matching `dataAgent.valueIndex.denyPatterns` get no sample values.
 - Table and column comments (`getTableComment`) and declared UNIQUE constraints (`listUniqueConstraints`) from the driver. Both are implemented for PostgreSQL; Snowflake and data lake drivers return `null` and `[]`.
 - Statistics come from one query per 50 columns over a sample of about `sampleRows` rows ([random where the engine can](#random-profile-sample-1345)), with a per-column fallback when the batch fails. A column whose query fails is `inconclusive` with `query_failed`; an empty table is `no_rows`. Sample-value omissions carry a reason (`deny_pattern`, `not_text`, `high_cardinality`, `values_query_failed`, `timeout`, or that of the statistics).
 - Sample values come from one query per 50 eligible columns (#756; `buildTopValuesOfColumnsSql`), not one per column: a view with heavy joins takes as long to read for one column as for all. The query names the relation once and selects only the eligible columns, so a denied column is nowhere in it. If it fails, each of its columns is read with a query of its own, and only the column at fault gets `values_query_failed`.
+- Both forms of the statement (`buildTopValuesSql`, `buildTopValuesOfColumnsSql`), on PostgreSQL, Snowflake, Databricks and DuckDB, group on the full value and return at most its first 500 characters (#1555). So two values that differ only after character 500 stay two values.
 - All columns share one sample, the rows the statistics read. Before #756 each column had its own first `sampleRows` non-null rows, so a mostly empty column can now give fewer sample values, or no date format. The time flag probe (`time-flags/time-flag-probe.ts`) still reads one column that way.
 - After a statement that runs out of time, no further statement on the table's data is sent (#756). Columns with no statistics yet are `inconclusive` with `timeout`; columns that have them keep them; text columns with no values read yet get none, reason `timeout`. The table continues to `describe_datasets`. `isWarehouseTimeout` (`connections/drivers/warehouse-error.ts`) decides what a time limit is, for the profile and for relationship proofs.
 - Statements run on pooled sessions kept for profiling ([DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md), "Lanes"), with a limit of 60 s each on PostgreSQL and Snowflake (`PROFILE_STATEMENT_TIMEOUT_MS`) and the driver's 120 s on a data lake. A dataset from a query is profiled with the same statements on its own read-only session, limited by `semanticModel.queryDatasets.testTimeoutSeconds`.
