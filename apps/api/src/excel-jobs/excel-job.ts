@@ -24,6 +24,8 @@ export type ExcelJobSubject = { semanticModelId: string } | { ontologyId: string
 
 export type ExcelStepKey =
   | 'read_content'
+  | 'read_model'
+  | 'write_package'
   | 'write_workbook'
   | 'store_file'
   | 'read_file'
@@ -52,6 +54,8 @@ const CODES = [
   'document_too_complex',
   'document_process_stopped',
   'document_too_slow',
+  'package_too_large',
+  'package_model_no_access',
   // Not an error: the reason of a step a job that completed had no use for
   'not_needed',
 ] as const;
@@ -66,6 +70,8 @@ const steps = (...definitions: [ExcelStepKey, number][]) =>
   );
 
 const EXPORT_STEPS = steps(['read_content', 25], ['write_workbook', 65], ['store_file', 10]);
+// An ontology package (OSL.10); `read_model` is skipped without a semantic model
+const PACKAGE_EXPORT_STEPS = steps(['read_content', 20], ['read_model', 40], ['write_package', 30], ['store_file', 10]);
 // `check` and `import` differ for an ontology: it reads no data source, and an import updates its graph
 const CHECK_MODEL_STEPS = steps(['read_file', 30], ['check_rows', 20], ['check_document', 15], ['look_up_tables', 25], ['compare', 10]);
 const CHECK_ONTOLOGY_STEPS = steps(['read_file', 30], ['check_rows', 20], ['check_document', 15], ['compare', 10]);
@@ -81,7 +87,7 @@ export function excelJobSteps(
   ontology: boolean,
   format: ExcelJobFormat = 'xlsx',
 ): JobSteps<ExcelStepKey, ExcelJobCode> {
-  if (kind === 'export') return EXPORT_STEPS;
+  if (kind === 'export') return format === 'package' ? PACKAGE_EXPORT_STEPS : EXPORT_STEPS;
   if (kind === 'check' && format === 'document' && ontology) return CHECK_DOCUMENT_STEPS;
   if (kind === 'check') return ontology ? CHECK_ONTOLOGY_STEPS : CHECK_MODEL_STEPS;
   return ontology ? IMPORT_ONTOLOGY_STEPS : IMPORT_MODEL_STEPS;

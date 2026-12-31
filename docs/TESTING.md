@@ -1080,11 +1080,13 @@ When you filter specs with `--testPathIgnorePatterns`, do not use `e2e` in a wor
 
 `apps/api/test/semantic-model-excel.pg.integration.spec.ts` exports semantic models as workbooks through the real API (#1261). It runs when `EXCEL_EXPORT_IT_DATABASE` names a database it may create, migrate and drop, on the server of the `AUTH_E2E_PG_*` variables; CI runs it beside the Excel job specs. It prints the time for 5,000 fields; `EXCEL_EXPORT_IT_EVIDENCE=<file>` keeps the Adventure Works workbook.
 
+`apps/api/test/ontology-package.pg.integration.spec.ts` exports ontology packages (#1513) with the same switch, on the database `<EXCEL_EXPORT_IT_DATABASE>_package`: the entries against the manifest, a marked secret searched in every entry, and access.
+
 `apps/api/test/ontology-excel.pg.integration.spec.ts` does the same for ontologies (#1264), with the graph stubbed (no Neo4j). It uses the database `<EXCEL_EXPORT_IT_DATABASE>_ontology`, prints the time for 3,000 concepts with 10,000 attributes and how `GET /api/health/live` answered meanwhile; `EXCEL_EXPORT_IT_ONTOLOGY_EVIDENCE=<file>` keeps the Adventure Works workbook.
 
 ```bash
 cd apps/api
-EXCEL_EXPORT_IT_DATABASE=excel_export npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg'
+EXCEL_EXPORT_IT_DATABASE=excel_export npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg' 'ontology-package\.pg'
 ```
 
 `apps/api/test/semantic-model-excel-import.pg.integration.spec.ts` edits exported workbooks and checks and imports them (#1262). It runs when `EXCEL_IMPORT_IT_DATABASE` names such a database; `EXCEL_IMPORT_IT_EVIDENCE=<file>` keeps the report of the Adventure Works check.
