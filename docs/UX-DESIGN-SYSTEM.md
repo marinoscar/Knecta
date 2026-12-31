@@ -2400,7 +2400,7 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 | Rebuild of the question usage | `RebuildUsage` | `rebuildText.ts` |
 | Data import | `ImportProgressCard` | `importText.ts` |
 | Excel export, check and import of a semantic model or an ontology, and a new model from a workbook | `ExcelExportCard`, `ExcelImportDialog`, `NewModelExcelDialog` | `excel/excelText.ts` |
-| Check and import of a YAML or JSON file of an ontology | `ExcelImportDialog` | `excel/excelText.ts`, `excel/excelSubject.ts` |
+| Check and import of a YAML or JSON file of an ontology or a semantic model | `ExcelImportDialog` | `excel/excelText.ts`, `excel/excelSubject.ts` |
 | Benchmark suite operations, generated semantics, public packs, component checks | `BenchmarkJobCard` | `benchmarkJobText.ts` |
 
 The refresh of the value index has the compact form only. An answer benchmark is measured in trials, not steps: it keeps its own views (§9.7e, §9.7h) and follows the rules on the connection notice and polling. So does an answer in the Data Agent chat (#817).
@@ -2808,7 +2808,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-models` | `/semantic-models` (with live runs) | desktop, phone | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
 | `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
-| `semantic-model-import` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-import` | `/semantic-models/m-1?document=d-p` (a checked YAML file) | desktop, phone | light, dark |
+| `semantic-model-import-pick` | `/semantic-models/m-1` (Import, YAML or JSON) | desktop, phone | light, dark |
+| `semantic-model-import-checking` | `/semantic-models/m-1?document=d-r` | desktop, phone | light, dark |
+| `semantic-model-import-impact` | `/semantic-models/m-1?document=d-i` (concepts that lose their data) | desktop, phone | light, dark |
+| `semantic-model-import-problems` | `/semantic-models/m-1?document=d-x` | desktop, phone | light, dark |
+| `semantic-model-imported` | `/semantic-models/m-1?document=d-d` | desktop, phone | light, dark |
 | `semantic-model-validate` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-relationships` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
 | `semantic-model-relationships-list` | `/semantic-models/m-1/relationships` | phone | light, dark |
@@ -2917,8 +2922,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-query-dataset-card-connections` | `/semantic-models/m-1/datasets?dataset=customer_support` (one over two connections) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-stored` | `/semantic-models/m-1/datasets?dataset=customers_360&edit=1` (the editor with the query as the source) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-drift` | `/semantic-models/m-1` (schema changes with query datasets) | desktop, phone | light, dark |
-| `semantic-model-import-connections` | `/semantic-models/m-1` (import: a connection chosen for each source of the document) | desktop, phone | light, dark |
-| `semantic-model-import-connections-checked` | `/semantic-models/m-1` (import: the dry run, per connection) | desktop, phone | light, dark |
+| `semantic-model-import-connections` | `/semantic-models/m-1?document=d-m` (import: a connection chosen for each source of the file) | desktop, phone | light, dark |
+| `semantic-model-import-connections-checked` | `/semantic-models/m-1?document=d-n` (import: the checked file, per connection) | desktop, phone | light, dark |
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
 | `semantic-model-datasets-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | phone | light, dark |
 | `ontologies` | `/ontologies` | desktop, phone | light, dark |
@@ -3178,9 +3183,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `connections-linked` | `/connections?connection=c-3` | desktop, phone | dark |
 | `semantic-models-connections` | `/semantic-models` | desktop, phone | light, dark |
 | `semantic-models-empty` | `/semantic-models` (no model yet, two ways to start) | desktop, phone | light, dark |
-| `semantic-model-from-file-sources` | `/semantic-models` (opens "From a file", databases without a connection) | desktop, phone | light, dark |
-| `semantic-model-from-file-checked` | `/semantic-models` (the same, file checked) | desktop, phone | light, dark |
-| `semantic-model-from-file-problems` | `/semantic-models` (the same, a file with problems) | desktop, phone | light, dark |
+| `semantic-model-from-file-sources` | `/semantic-models?document=...` (a new model from a file, databases without a connection) | desktop, phone | light, dark |
+| `semantic-model-from-file-checked` | `/semantic-models?document=...` (the same, file checked) | desktop, phone | light, dark |
+| `semantic-model-from-file-problems` | `/semantic-models?document=...` (the same, a file with problems) | desktop, phone | light, dark |
 | `excel-new-pick` | `/semantic-models` (a new model from an Excel workbook, choosing the file) | desktop, phone | light, dark |
 | `excel-new-sources` | `/semantic-models?excel=x-n-sources` (choosing a connection per source) | desktop, phone | light, dark |
 | `excel-new-preview` | `/semantic-models?excel=x-n-preview` (what the workbook would create) | desktop, phone | light, dark |

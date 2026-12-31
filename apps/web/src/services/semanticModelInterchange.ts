@@ -1,19 +1,14 @@
 /**
- * SMQ.15 (#323): a semantic model as an Ossie document. Import with a dry
- * run, validate on demand (Ossie schema and Knecta's checks), and export as
+ * SMQ.15 (#323): a semantic model as an Ossie document. Validate on demand (Ossie schema and Knecta's checks), and export as
  * YAML or JSON in the stored 0.1.1 shape or the Ossie 0.3 development shape.
- * Import and validate read both versions (#768); the model is stored as 0.1.1.
- *
- * Applying an import sends `If-Match` with the model version the page loaded;
- * the API answers 409 `MODEL_VERSION_STALE` when it is no longer current.
+ * Validate and the import (`excelWorkbooks.ts`, the
+ * `document` jobs) read both versions (#768); the model is stored as 0.1.1.
  */
 import { api } from './api';
 import { readBody } from './http';
-import type { SemanticModelSource } from '../types';
 import type { ElementKind } from './semanticModelElements';
 
 export type InterchangeFormat = 'yaml' | 'json';
-export type ImportMode = 'replace' | 'merge';
 /** `0.1.1` is the stored shape; `0.3` is Ossie 0.3.0.dev0, a development version. */
 export type ExportSpec = '0.1.1' | '0.3';
 
@@ -33,20 +28,6 @@ export interface LocatedProblem {
   line?: number;
   column?: number;
 }
-
-export interface KindDiff {
-  added: string[];
-  changed: string[];
-  removed: string[];
-}
-
-export interface DiffCounts {
-  added: number;
-  changed: number;
-  removed: number;
-}
-
-export const ELEMENT_KINDS: ElementKind[] = ['dataset', 'field', 'relationship', 'metric'];
 
 /** Whether every dataset `source` names a table or view on the model's connection. */
 export interface SourceCheck {
@@ -72,17 +53,6 @@ export function isOssie03(specVersion: string | null | undefined): boolean {
   return !!specVersion && /^0\.3(\.|$)/.test(specVersion);
 }
 
-export interface ImportBody {
-  document: string | Record<string, unknown>;
-  format?: InterchangeFormat;
-  mode: ImportMode;
-  dryRun?: boolean;
-  /** The name of the chosen file, for the history of the model; at most 200 characters. */
-  fileName?: string;
-  /** #647: a database or source key of the document to a source key of the model. */
-  sourceMap?: Record<string, string>;
-}
-
 /** OSL.9 (#1512): the most concepts an impact lists. */
 export const MAX_IMPACT_CONCEPTS = 200;
 
@@ -106,28 +76,8 @@ export interface ImportImpact {
   hidden: { concepts: number; verifiedQueries: number; ontologies: number };
 }
 
-export interface ImportResult {
-  dryRun: boolean;
-  mode: ImportMode;
-  valid: boolean;
-  problems: LocatedProblem[];
-  warnings: LocatedProblem[];
-  fixedIssues: string[];
-  diff: Record<ElementKind, KindDiff> | null;
-  counts: (Record<ElementKind, DiffCounts> & { total: DiffCounts }) | null;
-  modelChanged: boolean;
-  documentChanged: boolean;
-  sources: SourceCheck;
-  /** Dry run: the source of the model each dataset goes to. */
-  sourceMapping?: { dataset: string; sourceKey: string }[];
-  /** The version of the imported document: `0.1.1` or `0.3.0.dev0`. */
-  specVersion: string;
-  /** What a 0.3 document says that is left out; empty for 0.1.1. */
-  lossy?: LossyMapping[];
-  impact: ImportImpact;
-  modelVersion: number;
-  elements?: { created: number; removed: number; renamed: number; reinstated: number; reset: number };
-}
+/** The source of the model each dataset goes to. */
+export type SourceMapping = { dataset: string; sourceKey: string }[];
 
 /** Where a source of the document is; `database` null: the databases the document names. */
 export interface NewModelSourceTarget {
@@ -135,39 +85,12 @@ export interface NewModelSourceTarget {
   database: string | null;
 }
 
-/** #958: a new model from a document. */
+/** #958: what a new model from a document is told about its sources. */
 export interface NewModelImportBody {
-  name: string;
-  document: string | Record<string, unknown>;
-  format?: InterchangeFormat;
-  dryRun?: boolean;
-  /** The name of the chosen file, for the history of the model; at most 200 characters. */
-  fileName?: string;
   /** By database or source key of the document. */
   sourceMap?: Record<string, NewModelSourceTarget>;
   /** For datasets that name neither. */
   defaultSource?: NewModelSourceTarget;
-}
-
-export interface NewModelImportResult {
-  dryRun: boolean;
-  valid: boolean;
-  /** Pointers go into the document as it was given. */
-  problems: LocatedProblem[];
-  warnings: LocatedProblem[];
-  fixedIssues: string[];
-  /** Null when the document is not valid. */
-  counts: Record<ElementKind, number> | null;
-  sources: SourceCheck;
-  modelSources: SemanticModelSource[];
-  sourceMapping: { dataset: string; sourceKey: string }[];
-  /** Databases of the document that the chosen ones replace. */
-  databasesChanged: { from: string; to: string; datasets: number }[];
-  specVersion: string;
-  lossy?: LossyMapping[];
-  suggestedName: string | null;
-  /** Null on a dry run. */
-  semanticModel: { id: string; name: string; modelVersion: number } | null;
 }
 
 export interface ValidateResult {
@@ -198,23 +121,6 @@ export interface ExportedModelFile {
   schemaValid: boolean | null;
   /** 0.3 only: mappings that could not carry information portably. */
   lossyMappings: number | null;
-}
-
-/**
- * `POST /semantic-models/:id/import`. A dry run needs no version; applying
- * sends `If-Match: "<modelVersion>"`.
- */
-export function importSemanticModel(modelId: string, body: ImportBody, modelVersion?: number): Promise<ImportResult> {
-  return api.post<ImportResult>(
-    `/semantic-models/${modelId}/import`,
-    body,
-    modelVersion !== undefined ? { headers: { 'If-Match': `"${modelVersion}"` } } : undefined,
-  );
-}
-
-/** `POST /semantic-models/import`: a new model from a document; a dry run stores nothing. */
-export function importNewSemanticModel(body: NewModelImportBody): Promise<NewModelImportResult> {
-  return api.post<NewModelImportResult>('/semantic-models/import', body);
 }
 
 /**

@@ -1,16 +1,13 @@
 /**
  * Which connection of the model each source of an imported document is
- * (#647). The API answers 422 `IMPORT_SOURCE_UNMAPPED` with the datasets it
- * could not place; the person says, per database or source key of the
- * document, which connection it is, and that goes back as `sourceMap`. Pure.
+ * (#647). The check lists the datasets it could not place (OSL.14); the person
+ * says, per database of the document, which connection it is, and that goes
+ * back as `sourceMap`. And what a check says per connection. Pure.
  */
 import { load } from 'js-yaml';
-import { ApiError } from '../../../services/api';
-import type { ImportResult, InterchangeFormat, SourceCheck } from '../../../services/semanticModelInterchange';
+import type { SourceMapping, InterchangeFormat, SourceCheck } from '../../../services/semanticModelInterchange';
 import type { SemanticModelSource } from '../../../types';
 import { keyLabel, sourceLabel } from '../modelSources';
-import { findDataset, knectaValue } from '../review/datasetDocument';
-import { sourceNames } from '../sourceNames';
 
 /** One source of the document, and its datasets that could not be placed. */
 export interface DocumentSource {
@@ -33,60 +30,8 @@ export function parseDocument(text: string, format: InterchangeFormat): unknown 
   }
 }
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** A dataset of the document: under `semantic_model[0]` in 0.1.1, at the root in 0.3 (#768). */
-function documentDataset(document: unknown, name: string): Obj | null {
-  if (!isObj(document) || document.semantic_model !== undefined) return findDataset(document, name);
-  const datasets = Array.isArray(document.datasets) ? document.datasets : [];
-  return datasets.filter(isObj).find((d) => d.name === name) ?? null;
-}
-
-/** The source key a dataset states: Knecta's 0.1.1 extension, or its 0.3 one, whose data is an object. */
-function statedKey(dataset: Obj | null): string | null {
-  const entries = Array.isArray(dataset?.nonportable_extensions) ? dataset.nonportable_extensions.filter(isObj) : [];
-  const knecta = entries.find((e) => typeof e.vendor_name === 'string' && e.vendor_name.toUpperCase() === 'KNECTA');
-  const key = isObj(knecta?.data) ? knecta.data.source_key : knectaValue(dataset, 'source_key');
-  return typeof key === 'string' && key.trim() ? key.trim() : null;
-}
-
-/** The database a dataset's source names: the first of three names, as text or as a 0.3 `identifier`. */
-function statedDatabase(dataset: Obj | null, source: string): string | null {
-  const own = dataset?.source;
-  const names = isObj(own) && Array.isArray(own.identifier) ? own.identifier : sourceNames(source);
-  return names?.length === 3 && typeof names[0] === 'string' && names[0].trim() ? names[0].trim() : null;
-}
-
-/** The sources to ask about, from the error of a dry run; null for any other error. */
-export function unmappedSources(err: unknown, text: string, format: InterchangeFormat): UnmappedSources | null {
-  if (!(err instanceof ApiError) || err.code !== 'IMPORT_SOURCE_UNMAPPED') return null;
-  const unmapped = (err.details as { unmapped?: { dataset: string; source: string }[] } | undefined)?.unmapped ?? [];
-  const document = parseDocument(text, format);
-  const sources = new Map<string, DocumentSource>();
-  const nameless: string[] = [];
-  for (const { dataset, source } of unmapped) {
-    const own = documentDataset(document, dataset);
-    const name = statedKey(own) ?? statedDatabase(own, source);
-    if (!name) nameless.push(dataset);
-    else {
-      const id = name.toLowerCase();
-      const asked = sources.get(id) ?? { name, datasets: [] };
-      asked.datasets.push(dataset);
-      sources.set(id, asked);
-    }
-  }
-  return { sources: [...sources.values()], nameless };
-}
-
-/** What was asked before stays, so that an answer can be changed. */
-export function mergeSources(before: UnmappedSources | null, next: UnmappedSources): UnmappedSources {
-  const asked = new Set(next.sources.map((s) => s.name.toLowerCase()));
-  return { sources: [...(before?.sources ?? []).filter((s) => !asked.has(s.name.toLowerCase())), ...next.sources], nameless: next.nameless };
-}
-
 /** Datasets per connection of the model, in the order of its sources. */
-export function datasetsPerSource(mapping: NonNullable<ImportResult['sourceMapping']>, sources: readonly SemanticModelSource[], label = sourceLabel): { key: string; label: string; count: number }[] {
+export function datasetsPerSource(mapping: SourceMapping, sources: readonly SemanticModelSource[], label = sourceLabel): { key: string; label: string; count: number }[] {
   return sources
     .map((s) => ({ key: s.key, label: label(s, sources), count: mapping.filter((m) => m.sourceKey === s.key).length }))
     .filter((s) => s.count > 0);
@@ -105,7 +50,7 @@ const MAX_NAMES = 10;
 const named = (datasets: string[]) => (datasets.length <= MAX_NAMES ? datasets.join(', ') : `${datasets.slice(0, MAX_NAMES).join(', ')} and ${(datasets.length - MAX_NAMES).toLocaleString('en-US')} more`);
 
 /** Per connection, which datasets were not found and which could not be looked up, and why. */
-export function sourceCheckLines(check: SourceCheck, mapping: ImportResult['sourceMapping'], sources: readonly SemanticModelSource[]): { key: string; label: string; notes: string[] }[] {
+export function sourceCheckLines(check: SourceCheck, mapping: SourceMapping | undefined, sources: readonly SemanticModelSource[]): { key: string; label: string; notes: string[] }[] {
   const keyOf = new Map((mapping ?? []).map((m) => [m.dataset, m.sourceKey]));
   const groups = new Map<string, Map<string, string[]>>();
   const add = (dataset: string, note: string, unknown = false) => {

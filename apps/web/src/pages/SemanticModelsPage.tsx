@@ -51,10 +51,10 @@ import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../compon
 import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { runErrorText, runJobStatus } from '../components/semantic-models/runs/runText';
 import { useLiveRuns } from '../components/semantic-models/runs/useLiveRuns';
-import { NewModelFromFileDialog } from '../components/semantic-models/interchange/NewModelFromFileDialog';
-import { useExcelPanel } from '../components/excel/useExcelPanel';
+import { useExcelPanel, type ExcelPanel } from '../components/excel/useExcelPanel'
+import type { ExcelJob } from '../services/excelWorkbooks';
 import { NewModelExcelDialog } from '../components/excel/NewModelExcelDialog';
-import { newModelExcelSubject } from '../components/excel/excelSubject';
+import { newModelExcelSubject, newModelFileSubject } from '../components/excel/excelSubject';
 import { fromRunState, isRunLive } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
@@ -119,17 +119,18 @@ export default function SemanticModelsPage() {
 
   // #958: a model from a file; its datasets are put on connections the person can read
   const canImport = hasPermission('semantic_models:write') && hasPermission('connections:read');
-  const [importing, setImporting] = useState(false);
-  // #1266: the same from a workbook, checked and created in the background
-  const excel = useExcelPanel(newModelExcelSubject, {
+  const newFromFile = {
     enabled: canImport,
     canImport,
     Dialog: NewModelExcelDialog,
-    onYaml: () => setImporting(true),
-    onImported: (job) => {
+    onImported: (job: ExcelJob) => {
       if (job.semanticModelId) navigate(`/semantic-models/${job.semanticModelId}`);
     },
-  });
+  };
+  // #1266: the same from a workbook, checked and created in the background
+  const excel = useExcelPanel(newModelExcelSubject, { ...newFromFile, onYaml: () => fileImport.openImport() });
+  // OSL.14: and from a YAML or JSON file
+  const fileImport: ExcelPanel = useExcelPanel(newModelFileSubject, { ...newFromFile, onExcel: () => excel.openImport() });
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -593,6 +594,7 @@ export default function SemanticModelsPage() {
       />
 
       {excel.status}
+      {fileImport.status}
 
       <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
         <Tab label="Models" />
@@ -767,8 +769,8 @@ export default function SemanticModelsPage() {
           onChanged={(shared) => sharing.access && replaceModel({ ...sharing, access: { ...sharing.access, shared } })}
         />
       )}
-      {importing && <NewModelFromFileDialog onClose={() => setImporting(false)} onCreated={(model) => navigate(`/semantic-models/${model.id}`)} />}
       {excel.dialog}
+      {fileImport.dialog}
       {inUseDialog}
 
       <Snackbar
