@@ -1053,7 +1053,7 @@ export const BenchmarkDetailSchema = component(
     semanticsFingerprint: z.string().nullable(),
     baselineId: z.string().nullable(),
     userId: z.string().nullable(),
-    settingsSnapshot: z.unknown().describe('`dataAgent`, `agentConfigs.dataAgent`, prices (settings and registered models), health threshold, and `models`: by id, each registered model of the arms with its steps, `outputMode`, `contextWindow` and `prices`, all as at the start. No credential and no address.'),
+    settingsSnapshot: z.unknown().describe('`dataAgent`, `agentConfigs.dataAgent`, prices (settings and registered models), health threshold, `llm` (the API OpenAI was called through), and `models`: by id, each registered model of the arms with its steps, `outputMode`, `contextWindow` and `prices`, all as at the start. No credential and no address.'),
     updatedAt: z.string(),
     id: z.string(),
     name: z.string(),

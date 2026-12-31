@@ -166,9 +166,9 @@ describe('LlmService per-phase models', () => {
       const { model, withoutReasoning } = await service.getToolCallingModel('openai', undefined, 'research_scope');
       expect(bothParams(model)).toEqual({ responses: true, effort: 'medium' });
       expect(bothParams(withoutReasoning)).toEqual({ responses: false, effort: 'none' });
-      // The phase's own model, which writes the brief, is as before
+      // The phase's own model, which writes the brief, uses the same API (#1562)
       const { models } = await service.getPhaseModels('openai', undefined);
-      expect(bothParams(models.research_scope)).toEqual({ responses: false, effort: 'medium' });
+      expect(bothParams(models.research_scope)).toEqual({ responses: true, effort: 'medium' });
     });
 
     it('takes the phase and the client options from the caller', async () => {
@@ -177,9 +177,9 @@ describe('LlmService per-phase models', () => {
       expect(model).toMatchObject({ model: 'gpt-6.3-astra', timeout: 5000, reasoning: { effort: 'high' } });
     });
 
-    it('OpenAI without an effort: Chat Completions, no fallback', async () => {
+    it('OpenAI without an effort: no fallback', async () => {
       const { model, withoutReasoning } = await service.getToolCallingModel('openai', { model: 'gpt-4o' }, 'research_scope');
-      expect(bothParams(model)).toEqual({ responses: false, effort: undefined });
+      expect(bothParams(model)).toEqual({ responses: true, effort: undefined });
       expect(withoutReasoning).toBeNull();
     });
 

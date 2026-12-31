@@ -5,6 +5,7 @@ import { ChatOpenAI } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { AiUsageCallbackHandler } from '../ai-usage/ai-usage-callback';
 import { AiUsageRecorder } from '../ai-usage/ai-usage-recorder';
+import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { LlmProviderService, type RegisteredModel } from './llm-provider.service';
 import {
   TYPE_ALIASES,
@@ -148,6 +149,13 @@ export interface ChatClientOptions {
    * Set by `getToolCallingModel`.
    */
   toolCalling?: ToolCallingMode;
+  /**
+   * #1562: whether OpenAI is called through the Responses API; the other
+   * providers do not read it. Absent: `getChatModel` reads the system setting,
+   * `getChatModelFromConfig` takes the default (on). Set by code that builds
+   * several clients, so that one reading holds for all of them.
+   */
+  responsesApi?: boolean;
 }
 
 /** The clients of a phase that binds function tools (#848). */
@@ -197,6 +205,22 @@ const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 const NO_OPENAI_ACCOUNT = { organization: null, project: null };
 
+/**
+ * Whether `OPENAI_BASE_URL` sends the environment's provider to a server that
+ * is not OpenAI's: a gateway need not have the Responses API (#1562). An
+ * address that cannot be read counts as one.
+ */
+function usesOpenAiGateway(): boolean {
+  const address = process.env.OPENAI_BASE_URL?.trim();
+  if (!address) return false;
+  try {
+    const { hostname } = new URL(address);
+    return hostname !== 'openai.com' && !hostname.endsWith('.openai.com');
+  } catch {
+    return true;
+  }
+}
+
 /** A missing, empty or blank credential. The clients take an empty string as set. */
 function isBlank(credential: unknown): boolean {
   return typeof credential !== 'string' || credential.trim() === '';
@@ -212,6 +236,8 @@ export class LlmService {
     private readonly llmProviderService: LlmProviderService,
     /** Absent only in a service built by hand: its models then record no usage. */
     @Optional() private readonly usageRecorder?: AiUsageRecorder,
+    /** Absent only in a service built by hand: the settings it reads then have their defaults. */
+    @Optional() private readonly systemSettings?: SystemSettingsService,
   ) {}
 
   async getEnabledProviders(): Promise<LLMProviderInfo[]> {
@@ -227,9 +253,10 @@ export class LlmService {
   async getChatModel(
     provider?: ProviderRef,
     config?: LlmModelConfig,
-    client?: ChatClientOptions,
+    clientOptions?: ChatClientOptions,
   ): Promise<BaseChatModel> {
     const { ref, type } = await this.resolveTarget(provider);
+    const client = await this.withOpenAiApi(type, clientOptions);
     const maxRetries = client?.maxRetries ?? this.getMaxRetries();
 
     // Try DB provider first. An id that names no usable provider ends here with an error
@@ -258,6 +285,17 @@ export class LlmService {
     }
   }
 
+  /**
+   * `client` with the API OpenAI is called through (#1562), read from
+   * PostgreSQL each time and never kept: a switch holds on every server for
+   * the next client. A run keeps the clients it started with.
+   */
+  private async withOpenAiApi(type: string, client: ChatClientOptions | undefined): Promise<ChatClientOptions | undefined> {
+    if (type !== 'openai' || client?.responsesApi !== undefined || !this.systemSettings) return client;
+    const { openaiResponsesApi } = await this.systemSettings.getLlmSettings();
+    return { ...client, responsesApi: openaiResponsesApi.enabled };
+  }
+
   /** `llm.maxRetries` (`LLM_MAX_RETRIES`, default 3): retries of a model request. */
   getMaxRetries(): number {
     const value = this.configService.get<number>('llm.maxRetries');
@@ -267,7 +305,8 @@ export class LlmService {
   /**
    * Create a model from a raw (already decrypted) config object.
    * Used by the test endpoint which already holds the decrypted config. Its
-   * output limit is its own: no stated window lowers it.
+   * output limit is its own: no stated window lowers it. The setting for
+   * OpenAI's API is not read here (`ChatClientOptions.responsesApi`).
    */
   getChatModelFromConfig(type: string, config: any, client?: ChatClientOptions, named?: NamedModel): BaseChatModel {
     const maxRetries = this.configService.get<number>('llm.maxRetries') ?? 3;
@@ -293,12 +332,13 @@ export class LlmService {
       this.configService,
       { getDecryptedConfig: async () => config, getModelFacts: async () => [] } as unknown as LlmProviderService,
       this.usageRecorder,
+      this.systemSettings,
     );
     // Its config names no model: a registered one gives its name, else there is only the server to reach
     const own = type === 'openai_compatible' ? { ...(config as OpenAICompatibleProviderConfig & { model?: string }), ...(named?.model ? { model: named.model } : {}) } : null;
     return {
       ...(own ? this.ownServerTest(own, agentConfig, client) : {}),
-      connection: async () => this.getChatModelFromConfig(type, config, { ...client, reasoningSummary: false }, named),
+      connection: async () => this.getChatModelFromConfig(type, config, await this.withOpenAiApi(type, { ...client, reasoningSummary: false }), named),
       structuredOutput: async () => {
         const { config: resolved } = await tested.resolvePhaseConfig(type, agentConfig, 'router');
         return tested.getChatModel(type, resolved, client);
@@ -503,10 +543,11 @@ export class LlmService {
     provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     phase: PhaseModelKey,
-    client?: ChatClientOptions,
+    clientOptions?: ChatClientOptions,
   ): Promise<ToolCallingModel> {
     const { config: resolved, info } = await this.resolvePhaseConfig(provider, config, phase);
     const providerType = await this.resolveProviderType(provider);
+    const client = await this.withOpenAiApi(providerType, clientOptions);
     const sendsEffort =
       (providerType === 'openai' || providerType === 'azure_openai') && info.reasoningEffort !== null;
     return {
@@ -551,11 +592,13 @@ export class LlmService {
     config: LlmModelConfig | undefined,
     keys: K[],
     rules: PhaseRules,
-    client?: ChatClientOptions,
+    clientOptions?: ChatClientOptions,
   ): Promise<{ models: Record<K, BaseChatModel>; info: Record<K, PhaseModelInfo> }> {
     const models = {} as Record<K, BaseChatModel>;
     const info = {} as Record<K, PhaseModelInfo>;
     const cache = new Map<string, BaseChatModel>();
+    // One reading for all phases
+    const client = await this.withOpenAiApi(await this.resolveProviderType(provider), clientOptions);
 
     for (const key of keys) {
       const resolved = await this.resolveAgentPhaseConfig(provider, config, key, rules);
@@ -642,6 +685,7 @@ export class LlmService {
           effortIsDefault: runtimeConfig?.effortIsDefault,
           reasoningSummary: client?.reasoningSummary === true,
           toolCalling: client?.toolCalling,
+          responsesApi: client?.responsesApi ?? true,
         }).model);
       }
 
@@ -859,6 +903,7 @@ export class LlmService {
           effortIsDefault: config?.effortIsDefault,
           reasoningSummary: client?.reasoningSummary === true,
           toolCalling: client?.toolCalling,
+          responsesApi: (client?.responsesApi ?? true) && !usesOpenAiGateway(),
         }).model);
       }
 

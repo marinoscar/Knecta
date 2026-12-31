@@ -21,7 +21,7 @@ describe('output-token limit in the request', () => {
   );
 
   it.each([
-    ['openai', 'max_completion_tokens'],
+    ['openai', 'max_output_tokens'],
     ['azure_openai', 'max_completion_tokens'],
     ['anthropic', 'max_tokens'],
     ['snowflake_cortex', 'max_completion_tokens'],
@@ -36,12 +36,13 @@ describe('output-token limit in the request', () => {
       const unlimited: any = await service.getChatModel(provider, undefined, { maxOutputTokens: 0 });
       expect(unlimited.invocationParams({}).max_tokens).toBeUndefined();
       expect(unlimited.invocationParams({}).max_completion_tokens).toBeUndefined();
+      expect(unlimited.invocationParams({}).max_output_tokens).toBeUndefined();
     }
   });
 
   it('semantic model phases take the limit of their client options', async () => {
     const { models } = await service.getSemanticModelPhaseModels('openai', undefined, { maxOutputTokens: 9000 });
-    expect((models.describe as any).invocationParams({}).max_completion_tokens).toBe(9000);
+    expect((models.describe as any).invocationParams({}).max_output_tokens).toBe(9000);
     expect(models.describe).toBe(models.default);
   });
 });
