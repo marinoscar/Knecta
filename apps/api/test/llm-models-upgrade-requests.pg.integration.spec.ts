@@ -13,6 +13,12 @@
  * it to make a test pass: a line that differs is a deployment whose answers
  * change with the upgrade.
  *
+ * One later change is meant: since #1562 provider type `openai` calls the
+ * Responses API, by default also in an upgraded deployment, so its requests are
+ * stated apart (`RESPONSES_DEFAULT`, written by reading the code the same way).
+ * With the system setting `llm.openaiResponsesApi.enabled` off, the deployment
+ * sends `BEFORE`, unchanged.
+ *
  * The settings that the upgrade stores are the subject of
  * `llm-models-upgrade.pg`. The providers are stubs at `fetch`, because their
  * addresses are fixed (`https://api.openai.com`); any other host fails the test.
@@ -153,6 +159,31 @@ const BEFORE: Record<string, Requests> = {
   },
 };
 
+const RESPONSES = 'https://api.openai.com/v1/responses';
+
+/**
+ * What the deployment sends today, the switch on (#1562): for `openai` the same
+ * model names, efforts, temperatures and limit, on the Responses API, which is
+ * told to store nothing. Every other provider as before.
+ */
+const RESPONSES_DEFAULT: Record<string, Requests> = {
+  ...BEFORE,
+  openai: {
+    router: `${RESPONSES} gpt-5.5 reasoning.effort=low max_output_tokens=16000 store=false`,
+    planner: `${RESPONSES} gpt-5.5 reasoning.effort=high max_output_tokens=16000 store=false`,
+    sql: `${RESPONSES} gpt-4.1 temperature=0 max_output_tokens=16000 store=false`,
+    repair: `${RESPONSES} gpt-5.5 reasoning.effort=none max_output_tokens=16000 store=false`,
+    verifier: `${RESPONSES} gpt-5.5 reasoning.effort=low max_output_tokens=16000 store=false`,
+    explainer: `${RESPONSES} gpt-5.2 reasoning.effort=none temperature=0.2 max_output_tokens=16000 store=false`,
+    chart: `${RESPONSES} gpt-5.5 reasoning.effort=none max_output_tokens=16000 store=false`,
+    research_scope: `${RESPONSES} gpt-5.5 reasoning.effort=high max_output_tokens=16000 store=false`,
+    research_reflect: `${RESPONSES} gpt-5.5 reasoning.effort=low max_output_tokens=16000 store=false`,
+    research_investigate: `${RESPONSES} gpt-5.5 reasoning.effort=high max_output_tokens=16000 store=false`,
+    // Function tools with an effort went to the Responses API before
+    tools: BEFORE.openai.tools,
+  },
+};
+
 /** Before API version 2024-09-01 Azure OpenAI takes `max_tokens`; without the Responses API the tools stay on Chat Completions. */
 const BEFORE_PLAIN_AZURE: Requests = everyStep(
   'https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2024-02-01 gpt-3.5-turbo temperature=0 max_tokens=16000',
@@ -237,8 +268,19 @@ function chatReply(body: any): Response {
 }
 
 function responsesReply(body: any): Response {
-  const output = [{ type: 'message', id: 'm1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: TEXT, annotations: [] }] }];
-  return json({ id: 'r1', object: 'response', created_at: 1, status: 'completed', model: body.model, output, usage: { input_tokens: 7, output_tokens: 3, total_tokens: 10 } });
+  const tool: string | undefined = body.tool_choice?.name;
+  const text = body.text?.format?.type === 'json_schema' ? JSON.stringify(ASKED) : TEXT;
+  const item = tool
+    ? { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: tool, arguments: JSON.stringify(ASKED), status: 'completed' }
+    : { type: 'message', id: 'm1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] };
+  const usage = { input_tokens: 7, output_tokens: 3, total_tokens: 10 };
+  const reply = { id: 'r1', object: 'response', created_at: 1, status: 'completed', model: body.model, output: [item], usage };
+  if (!body.stream) return json(reply);
+  const added = tool ? { ...item, arguments: '' } : { ...item, content: [] };
+  const delta = tool
+    ? { type: 'response.function_call_arguments.delta', output_index: 0, item_id: item.id, delta: JSON.stringify(ASKED) }
+    : { type: 'response.output_text.delta', output_index: 0, item_id: item.id, content_index: 0, delta: text };
+  return events([{ type: 'response.output_item.added', output_index: 0, item: added }, delta, { type: 'response.completed', response: reply }], true);
 }
 
 function anthropicReply(body: any): Response {
@@ -370,6 +412,10 @@ describeIfDb('What an upgraded deployment sends to its providers (PostgreSQL, #1
     return sent as Requests;
   }
 
+  /** The switch of Administration, read from PostgreSQL whenever a client is built. */
+  const responsesApi = (enabled: boolean) =>
+    db.query(`UPDATE system_settings SET value = jsonb_set(value, '{llm}', $1::jsonb) WHERE key = 'global'`, [JSON.stringify({ openaiResponsesApi: { enabled } })]);
+
   /** Asks over HTTP and returns the requests the answer made, with what the message says of its model. */
   async function ask(person: keyof typeof people, chatId?: string) {
     const token = app.module.get(JwtService).sign({ sub: people[person], email: `${person}@example.com`, roles: ['contributor'] });
@@ -396,20 +442,20 @@ describeIfDb('What an upgraded deployment sends to its providers (PostgreSQL, #1
     beforeAll(() => upgrade('types', EVERY_TYPE), 240_000);
     afterAll(stop);
 
-    it.each(EVERY_TYPE.providers.map(({ type }) => type))('a chat that names %s: every step sends what it sent before', async (type) => {
-      expect(await requestsOf(chats[type])).toEqual(BEFORE[type]);
+    it.each(EVERY_TYPE.providers.map(({ type }) => type))('a chat that names %s: every step keeps its model and parameters, openai on the Responses API', async (type) => {
+      expect(await requestsOf(chats[type])).toEqual(RESPONSES_DEFAULT[type]);
     });
 
     it('a chat that names none: the default provider', async () => {
-      expect(await requestsOf(chats.none)).toEqual(BEFORE.openai);
+      expect(await requestsOf(chats.none)).toEqual(RESPONSES_DEFAULT.openai);
     });
 
     /** An answer about a term makes two requests: what the question asks (router) and the explanation. */
-    const answerOf = (type: string) => ({
+    const answerOf = (type: string, sent: Record<string, Requests> = RESPONSES_DEFAULT) => ({
       status: 'complete',
       provider: `Our ${type}`,
       notice: undefined,
-      requests: [BEFORE[type].router, BEFORE[type].explainer],
+      requests: [sent[type].router, sent[type].explainer],
     });
 
     it.each(['none', ...EVERY_TYPE.providers.map(({ type }) => type)])('a question in the old chat with provider %s, over HTTP', async (type) => {
@@ -420,6 +466,18 @@ describeIfDb('What an upgraded deployment sends to its providers (PostgreSQL, #1
       expect(await ask('ana')).toEqual(answerOf('openai'));
       expect(await ask('ben')).toEqual(answerOf('anthropic'));
       expect(await ask('caro')).toEqual(answerOf('azure_openai'));
+    });
+
+    it('with the Responses API switched off, openai sends what it sent before: every step, and a question over HTTP', async () => {
+      await responsesApi(false);
+      try {
+        expect(await requestsOf(chats.openai)).toEqual(BEFORE.openai);
+        expect(await requestsOf(chats.none)).toEqual(BEFORE.openai);
+        expect(await ask('ana', chats.openai)).toEqual(answerOf('openai', BEFORE));
+        expect(await ask('ana')).toEqual(answerOf('openai', BEFORE));
+      } finally {
+        await responsesApi(true);
+      }
     });
   });
 
