@@ -6,6 +6,7 @@ import type {
   BenchmarksSettings,
   ChangeHistorySettings,
   DataAgentSettings,
+  LlmSettings,
   McpSettings,
   OntologyDoctorSettings,
   SemanticModelSettings,
@@ -91,6 +92,7 @@ export interface SystemSettingsValue {
   aiUsage?: AiUsageSettings;
   changeHistory?: ChangeHistorySettings;
   access?: AccessSettings;
+  llm?: LlmSettings;
 }
 
 /**

@@ -1335,6 +1335,35 @@ export function mergeAccessSettings(current: AccessSettings, patch: AccessSettin
   };
 }
 
+/** How the LLM providers are called (#1562; `docs/specs/LLM-PROVIDERS.md`). Optional block. */
+export const llmSettingsSchema = z.object({
+  openaiResponsesApi: z
+    .object({
+      /** Off: calls to OpenAI go through Chat Completions, as before #1562. The other providers do not read it. */
+      enabled: z.boolean().default(true),
+    })
+    .default({}),
+});
+
+export type LlmSettings = z.infer<typeof llmSettingsSchema>;
+
+/** Used by PATCH and by PUT: a replace that leaves the switch out keeps it. */
+export const llmSettingsPatchSchema = z.object({
+  openaiResponsesApi: z.object({ enabled: z.boolean().optional() }).optional(),
+});
+
+export type LlmSettingsPatch = z.infer<typeof llmSettingsPatchSchema>;
+
+/** Resolve a stored (possibly missing or partial) `llm` block to full settings. */
+export function resolveLlmSettings(raw: unknown): LlmSettings {
+  const parsed = llmSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : llmSettingsSchema.parse({});
+}
+
+export function mergeLlmSettings(current: LlmSettings, patch: LlmSettingsPatch | undefined): LlmSettings {
+  return { openaiResponsesApi: { enabled: patch?.openaiResponsesApi?.enabled ?? current.openaiResponsesApi.enabled } };
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -1362,6 +1391,7 @@ export const systemSettingsSchema = z.object({
   aiUsage: aiUsageSettingsSchema.optional(),
   changeHistory: changeHistorySettingsSchema.optional(),
   access: accessSettingsSchema.optional(),
+  llm: llmSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;
