@@ -54,7 +54,7 @@ jobs:
       # On a pull request the filter reads the changed files from the API.
       - name: Checkout
         if: github.event_name == 'push'
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -165,11 +165,11 @@ jobs:
       # The link check looks for every image, so it needs the whole tree.
       - name: Checkout (whole tree)
         if: env.SCRIPTS == 'true'
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Checkout
         if: env.SCRIPTS != 'true'
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -227,7 +227,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -263,7 +263,7 @@ jobs:
         shard: [1, 2]
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -340,7 +340,7 @@ jobs:
       BENCHMARK_E2E_IT: '1'
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -435,7 +435,7 @@ jobs:
       BENCHMARK_E2E_IT: '1'
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -555,7 +555,7 @@ jobs:
       SEMANTIC_CHECKS_IT_DATABASE: postgres
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -679,7 +679,7 @@ jobs:
       NEO4J_PASSWORD: knecta-neo4j
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -752,7 +752,7 @@ jobs:
       NEO4J_PASSWORD: knecta-neo4j
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1142,7 +1142,7 @@ jobs:
       AUTH_E2E_PG_PASSWORD: postgres
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1223,7 +1223,7 @@ jobs:
           --health-start-period 20s
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1284,7 +1284,7 @@ jobs:
           --health-retries 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1344,7 +1344,7 @@ jobs:
           --health-start-period 20s
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1408,7 +1408,7 @@ jobs:
           --health-start-period 20s
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1471,7 +1471,7 @@ jobs:
           --health-start-period 20s
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1535,7 +1535,7 @@ jobs:
           --health-start-period 20s
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1598,7 +1598,7 @@ jobs:
           --health-start-period 20s
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1650,7 +1650,7 @@ jobs:
           --health-retries 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1685,7 +1685,7 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1708,7 +1708,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
@@ -1748,7 +1748,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           sparse-checkout: ${{ env.CODE_ONLY }}
           sparse-checkout-cone-mode: false
