@@ -14,6 +14,7 @@ import {
   DatabricksProviderConfig,
 } from './types/provider-config.types';
 import {
+  azureBuiltInToolFields,
   azureResponsesFields,
   createOpenAiChatModel,
   MaxCompletionTokensCompletions,
@@ -725,6 +726,7 @@ export class LlmService {
           fields,
           // #848: without the Responses API a tool call starts on Chat Completions, as before
           ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
+          builtInToolFields: azureBuiltInToolFields(fields, { endpoint, deployment }),
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
@@ -939,6 +941,7 @@ export class LlmService {
           fields,
           // #848: without the Responses API a tool call starts on Chat Completions, as before
           ...(client?.toolCalling === 'no_reasoning' || responsesFields ? { toolCalling: client?.toolCalling, responsesFields } : {}),
+          builtInToolFields: azureBuiltInToolFields(fields, { endpoint, deployment }),
           capabilityModel: deployment,
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,

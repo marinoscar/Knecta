@@ -6,7 +6,9 @@ import { render, mockUser, type MockUser } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
 import DataAgentPage from '../../pages/DataAgentPage';
 import { CHAT_LIST_COLLAPSED_KEY } from '../../components/data-agent/chatListPreference';
-import type { Ref } from 'react';
+import { useState, type Ref } from 'react';
+import type { ChosenModel } from '../../hooks/useDataChat';
+import { OPUS } from '../helpers/models';
 import type { DataChat, HomeSummary } from '../../types';
 
 vi.mock('../../hooks/useDataAgent');
@@ -371,6 +373,105 @@ describe('DataAgentPage, the web search switch (#1450)', () => {
     withFeature(true);
     await openOptions(PEOPLE[1][1], null);
     expect(api.get).not.toHaveBeenCalledWith('/system-settings');
+  });
+});
+
+describe('DataAgentPage, web search and the model of the next question (#1554)', () => {
+  const YES = { ...SONNET, webSearch: true };
+  const NO = { ...OPUS, webSearch: false };
+  const REASON = 'Not available for this model';
+  const row = () => screen.getByRole('menuitemcheckbox', { name: 'Web search' });
+  const toggleWebSearch = vi.fn();
+
+  function list(over: Partial<ReturnType<typeof useLlmModels>>) {
+    vi.mocked(useLlmModels).mockReturnValue({ models: [YES, NO], isLoading: false, error: null, noProvider: false, refresh: vi.fn(), ...over });
+  }
+
+  async function open({ modelId = null as string | null, enabled = true } = {}) {
+    vi.mocked(getDataAgentFeatures).mockResolvedValue({ webSearch: { enabled }, suggestions: { enabled: true } } as Awaited<
+      ReturnType<typeof getDataAgentFeatures>
+    >);
+    const state = vi.mocked(useDataChat)('chat-1');
+    const chat = { ...chats[0], webSearchEnabled: true, model: modelId ? { id: modelId, name: modelId } : null };
+    // The choice of a model is state of the hook: kept here so that picking one renders the page again
+    vi.mocked(useDataChat).mockImplementation(() => {
+      const [chosenModel, chooseModel] = useState<ChosenModel | null>(null);
+      return { ...state, chat, chosenModel, chooseModel, toggleWebSearch };
+    });
+    renderAt('/agent/chat-1');
+    await act(async () => {
+      await vi.mocked(getDataAgentFeatures).mock.results[0].value;
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Answer options' }));
+  }
+
+  async function pick(name: RegExp) {
+    await userEvent.click(screen.getByRole('menuitem', { name: /^Model/ }));
+    await userEvent.click(within(screen.getByRole('menu', { name: 'Model' })).getByRole('menuitemradio', { name }));
+    await userEvent.click(screen.getByRole('button', { name: 'Answer options' }));
+  }
+
+  function expectUsable() {
+    expect(row()).toHaveAttribute('aria-checked', 'true');
+    expect(row()).not.toHaveAttribute('aria-disabled');
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+  }
+
+  function expectUnavailable() {
+    expect(row()).toHaveAttribute('aria-checked', 'false');
+    expect(row()).toHaveAttribute('aria-disabled', 'true');
+    expect(row()).toHaveAccessibleDescription(REASON);
+  }
+
+  it('is as usual for a model that can search', async () => {
+    list({});
+    await open({ modelId: YES.id });
+    expectUsable();
+  });
+
+  it('is off and says why for a model that cannot', async () => {
+    list({});
+    await open({ modelId: NO.id });
+    expectUnavailable();
+  });
+
+  it('follows the chosen model, and keeps the choice of the chat', async () => {
+    list({});
+    await open({ modelId: YES.id });
+    await pick(/Claude Opus/);
+    expectUnavailable();
+    await pick(/Claude Sonnet/);
+    expectUsable();
+    expect(toggleWebSearch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['still loading', { models: [], isLoading: true }],
+    ['unreadable', { models: [], error: 'offline' }],
+    ['from a server that does not say', { models: [SONNET] }],
+  ])('claims nothing while the list is %s', async (_name, over) => {
+    list(over);
+    await open({ modelId: NO.id });
+    expectUsable();
+  });
+
+  it('takes the answer for no model when the list has none for the question', async () => {
+    list({ models: [], defaultWebSearch: false });
+    await open();
+    expectUnavailable();
+  });
+
+  it('takes the answer for no model when the list has no default and none was chosen', async () => {
+    list({ models: [NO], defaultWebSearch: true });
+    await open();
+    expectUsable();
+  });
+
+  it('shows no row while the feature is off, whatever the model', async () => {
+    list({});
+    await open({ modelId: NO.id, enabled: false });
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Web search' })).not.toBeInTheDocument();
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument();
   });
 });
 

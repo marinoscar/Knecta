@@ -101,9 +101,13 @@ export const AvailableLlmModelsSchema = component(
         description: z.string().nullable(),
         provider: z.object({ id: z.string(), name: z.string() }),
         isDefault: z.boolean(),
+        webSearch: z.boolean().describe('The provider of this model can search the web.'),
       }),
     ),
     available: z.boolean().describe('A question of yours finds something to answer with, also when `models` is empty.'),
+    defaultWebSearch: z
+      .boolean()
+      .describe('Whether what answers a question of yours without a model from the list can search the web: a provider without a registered model, or the environment variables. False when nothing answers.'),
   }),
 );
 

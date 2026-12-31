@@ -8,6 +8,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { bindWebSearch, offersWebSearch } from '../tools';
 import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, outputLimitCaveats, sourceChangesCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
 import { answeringPlan, answeringSteps, databaseTypeOfStep } from '../utils/step-engine';
 import { isSourceRefusal } from '../utils/source-routing';
@@ -59,7 +60,7 @@ export function createExplainerNode(
   guardOptions: ExplainerGuardOptions = {},
 ) {
   // Bind web search (server-side) once at node creation time.
-  const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
+  const invoker = bindWebSearch(llm, webSearchTool);
 
   // Write the narrative token by token: each text delta is sent as a
   // `message_chunk` event. If the model has no stream interface, or the stream
@@ -364,7 +365,7 @@ export function createExplainerNode(
           state.conversationContext,
           state.relevantDatasetDetails,
           state.userPreferences,
-          webSearchTool !== null,
+          offersWebSearch(webSearchTool),
         );
         const messages = [
           new SystemMessage(conversationalPrompt),
@@ -428,7 +429,7 @@ export function createExplainerNode(
         verificationReport,
         state.conversationContext,
         state.userPreferences,
-        webSearchTool !== null,
+        offersWebSearch(webSearchTool),
         resultCaveats,
         definitionsUsed,
         noDataText ?? undefined,

@@ -156,7 +156,7 @@ describeAccessPg('Who can use an LLM model, on PostgreSQL (#1392)', () => {
 
   it('shows a person nothing but name, description, provider name and default', async () => {
     const { body } = await call('ana', 'get', '/llm/models');
-    expect(body.data.models).toEqual([{ id: model.standard, name: 'standard', description: null, provider: { id: provider.on, name: 'On' }, isDefault: true }]);
+    expect(body.data.models).toEqual([{ id: model.standard, name: 'standard', description: null, provider: { id: provider.on, name: 'On' }, isDefault: true, webSearch: expect.any(Boolean) }]);
   });
 
   it('a grant on the default model is stored, and the answer says that it is the default', async () => {

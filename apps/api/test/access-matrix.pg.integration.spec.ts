@@ -633,7 +633,7 @@ describeAccessPg('The leak test: every route, by every person, through every doo
           const res = await m.send(token, 'get', '/llm/models');
           const shown = (MAY[who as Who] ?? ['byDefault']).map((name) => {
             const { id, name: shownName, description, provider } = models[name];
-            return { id, name: shownName, description, provider, isDefault: name === 'byDefault' };
+            return { id, name: shownName, description, provider, isDefault: name === 'byDefault', webSearch: false };
           });
           expect({ who, status: res.status, available: res.body?.data.available }).toEqual({ who, status: 200, available: true });
           expect(res.body.data.models).toHaveLength(shown.length);

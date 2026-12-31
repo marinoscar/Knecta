@@ -79,21 +79,21 @@ describe('LLM models (integration)', () => {
           .map(({ on: _on, ...row }) => ({ ...row, description: null, model: 'secret-name', prices: {}, steps: {}, lastTestMessage: 'x', provider: { id: 'p1', name: 'Main', encryptedConfig: 'SECRET' } })),
       );
     });
-    const shown = (id: string, name: string, isDefault: boolean) => ({ id, name, description: null, provider: { id: 'p1', name: 'Main' }, isDefault });
+    const shown = (id: string, name: string, isDefault: boolean) => ({ id, name, description: null, provider: { id: 'p1', name: 'Main' }, isDefault, webSearch: false });
 
     it('needs a sign-in', () => call('get', '/api/llm/models').expect(401));
 
     it('shows every model that is on to an administrator, with nothing of the provider but its name', async () => {
       const admin = await createMockAdminUser(context);
       const { body } = await call('get', '/api/llm/models', admin.accessToken).expect(200);
-      expect(body).toEqual({ data: { models: [shown('m1', 'Standard', true), shown('m2', 'Large', false)], available: true } });
+      expect(body).toEqual({ data: { models: [shown('m1', 'Standard', true), shown('m2', 'Large', false)], available: true, defaultWebSearch: false } });
       expect((context.prismaMock.llmModel.findMany as jest.Mock).mock.calls[0][0].where).toEqual({ AND: [everyModel, {}] });
     });
 
     it('asks AccessService for anyone else: the default model, and those shared with them', async () => {
       for (const user of [await createMockContributorUser(context), await createMockViewerUser(context)]) {
         const { body } = await call('get', '/api/llm/models', user.accessToken).expect(200);
-        expect(body).toEqual({ data: { models: [shown('m1', 'Standard', true)], available: true } });
+        expect(body).toEqual({ data: { models: [shown('m1', 'Standard', true)], available: true, defaultWebSearch: false } });
         const userId = user.id;
         const reached = { some: { OR: [{ subject: 'everyone' }, { userId }, { group: { members: { some: { userId } } } }] } };
         expect((context.prismaMock.llmModel.findMany as jest.Mock).mock.lastCall[0].where).toEqual({ AND: [everyModel, { AND: [{ OR: [{ isDefault: true }, { grants: reached }] }] }] });
@@ -118,11 +118,11 @@ describe('LLM models (integration)', () => {
 
     it('says whether the environment answers, and nothing of it', async () => {
       environment({ 'llm.openai.apiKey': 'sk-secret', 'llm.openai.model': 'secret-model' });
-      expect(await answer()).toEqual({ models: [], available: true });
+      expect(await answer()).toEqual({ models: [], available: true, defaultWebSearch: true });
       environment({ 'llm.anthropic.apiKey': 'sk-secret' });
-      expect(await answer()).toEqual({ models: [], available: false });
+      expect(await answer()).toEqual({ models: [], available: false, defaultWebSearch: false });
       environment({});
-      expect(await answer()).toEqual({ models: [], available: false });
+      expect(await answer()).toEqual({ models: [], available: false, defaultWebSearch: false });
     });
   });
 

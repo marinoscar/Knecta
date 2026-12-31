@@ -129,6 +129,8 @@ describe('LlmService', () => {
           },
           temperature: 0,
           zdrEnabled: true,
+          // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
+          responses: expect.anything(),
         });
       });
     });
@@ -231,6 +233,8 @@ describe('LlmService', () => {
           },
           temperature: 0,
           zdrEnabled: true,
+          // #1554: the client of a call with a built-in tool (`llm.service.web-search.spec.ts`)
+          responses: expect.anything(),
         });
       });
     });

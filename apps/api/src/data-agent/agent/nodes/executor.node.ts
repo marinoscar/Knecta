@@ -16,6 +16,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { bindWebSearch, offersWebSearch } from '../tools';
 import { runValidatedQuery } from '../utils/validated-query';
 import { datasetsIn, sqlDialectOf, tableRef } from '../../../common/sql/sql-analysis';
 import { fillStepRefs, findStepRefs, StepValueUse } from '../sql/step-values';
@@ -193,8 +194,8 @@ export function createExecutorNode(
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
-  const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
-  const repairInvoker = repairLlm === llm ? invoker : (webSearchTool ? repairLlm.bindTools([webSearchTool]) : repairLlm);
+  const invoker = bindWebSearch(llm, webSearchTool);
+  const repairInvoker = repairLlm === llm ? invoker : bindWebSearch(repairLlm, webSearchTool);
   // DA4.20: one id counter per answer, so a revision's statements get new ids
   const queryIds = sharedQueryIds ?? { next: 1 };
 
@@ -899,7 +900,7 @@ export function createExecutorNode(
               stepResult.sqlResult?.data || null,
               priorContext,
               datasetSchemas,
-              webSearchTool !== null,
+              offersWebSearch(webSearchTool),
             );
 
             const codeMessages = [

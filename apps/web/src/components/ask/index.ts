@@ -14,4 +14,5 @@ export {
   platformDefault,
   readLastModelId,
   storeLastModelId,
+  webSearchSupported,
 } from './models';

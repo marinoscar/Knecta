@@ -338,7 +338,7 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
 
       expect(await a.models.setDefault(upgraded.id, userId)).toMatchObject({ isDefault: true, needsTest: true });
       expect(await a.models.update(id, upgraded.id, { name: 'Kept', enabled: true }, userId)).toMatchObject({ enabled: true, isDefault: true });
-      expect(await a.access.usableModels({ id: userId, roles: ['viewer'] })).toEqual([{ id: upgraded.id, name: 'Kept', description: null, provider: { id, name: 'One' }, isDefault: true }]);
+      expect(await a.access.usableModels({ id: userId, roles: ['viewer'] })).toEqual([{ id: upgraded.id, name: 'Kept', description: null, provider: { id, name: 'One' }, isDefault: true, webSearch: true }]);
       expect((await b.models.create(id, { model: 'gpt-4.1', name: 'Second', test: true } as any, userId)).enabled).toBe(false);
       expect(await broken(db)).toBeNull();
     });

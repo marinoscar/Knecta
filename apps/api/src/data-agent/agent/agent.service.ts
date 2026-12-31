@@ -18,10 +18,10 @@ import { packState } from './utils/pack-state';
 import type { CoverageRetry } from './utils/coverage-retry';
 import type { MeasureCatalogReader } from './utils/competing-measures';
 import { routingMetadata } from './utils/routing-metadata';
-import { createWebSearchTool } from './tools';
+import { createWebSearchTool, webSearchRefused } from './tools';
 import { ConversationUse, DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact } from './types';
 import { SOURCE_CHANGED, SourceChangeGuard } from './utils/source-changes';
-import { conversationCaveats, datasetsOnlyCaveats, sourceChangesCaveats } from './utils/result-caveats';
+import { conversationCaveats, datasetsOnlyCaveats, sourceChangesCaveats, webSearchCaveats, webSearchNotUsed } from './utils/result-caveats';
 import { datasetsOnlyRecorder } from './utils/datasets-only';
 import { DoctorReadService } from '../../ontologies/doctor/doctor-read.service';
 import { DataAgentTracer } from './utils/data-agent-tracer';
@@ -607,6 +607,7 @@ export class DataAgentAgentService {
           ),
         },
         phaseInfo,
+        webSearchEnabled,
         webSearchTool,
         discoveryService,
         ontologyId: ontology.id,
@@ -813,12 +814,14 @@ export class DataAgentAgentService {
       const periodCoverage = coverageOfSteps(finalState.stepResults);
       const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
       const datasetsOnlyOutcome = datasetsOnly.outcome();
+      const webSearchCode = webSearchNotUsed(webSearchEnabled, webSearchTool, webSearchRefused(webSearchTool));
       const caveats = [
         ...new Set([
           ...(explainerOutput?.caveats ?? []),
           ...sourceChangesCaveats(sourceChangesOutcome),
           ...datasetsOnlyCaveats(datasetsOnlyOutcome),
           ...conversationCaveats(conversationNotUsed),
+          ...webSearchCaveats(webSearchCode),
         ]),
       ];
       const metadata: DataAgentMessageMetadata = {
@@ -838,6 +841,7 @@ export class DataAgentAgentService {
             }
           : undefined,
         caveats: caveats.length ? caveats : undefined,
+        ...(webSearchCode ? { webSearch: { code: webSearchCode } } : {}),
         dataLineage: explainerOutput?.dataLineage || undefined,
         cannotAnswer: finalState.cannotAnswer || undefined,
         ...(finalState.partialAnswer && !finalState.cannotAnswer ? { partialGaps: finalState.partialAnswer.gaps } : {}),
@@ -1040,6 +1044,8 @@ export class DataAgentAgentService {
     /** Clients of the phases that bind function tools (#848). */
     toolModels: ToolModelMap;
     phaseInfo: any;
+    /** Web search is on for this answer; without a tool its provider has none. */
+    webSearchEnabled: boolean;
     webSearchTool: Record<string, unknown> | null;
     ontologyId: string;
     connectionId: string;
@@ -1258,12 +1264,14 @@ export class DataAgentAgentService {
       const content = report?.report.answer ?? result.answer ?? '';
       const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
       const datasetsOnlyOutcome = ctx.datasetsOnly.outcome();
+      const webSearchCode = webSearchNotUsed(ctx.webSearchEnabled, ctx.webSearchTool, webSearchRefused(ctx.webSearchTool));
       const caveats = [
         ...new Set([
           ...(report?.caveats.length ? report.caveats : result.scope.caveats),
           ...sourceChangesCaveats(sourceChangesOutcome),
           ...datasetsOnlyCaveats(datasetsOnlyOutcome),
           ...conversationCaveats(ctx.conversationNotUsed),
+          ...webSearchCaveats(webSearchCode),
         ]),
       ];
       const metadata: DataAgentMessageMetadata = {
@@ -1273,6 +1281,7 @@ export class DataAgentAgentService {
         ...(result.periodCoverage ? { periodCoverage: result.periodCoverage } : {}),
         ...(report?.evidence ? { evidence: report.evidence } : {}),
         ...(caveats.length ? { caveats } : {}),
+        ...(webSearchCode ? { webSearch: { code: webSearchCode } } : {}),
         ...(result.cannotAnswer
           ? {
               cannotAnswer:

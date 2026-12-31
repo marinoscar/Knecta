@@ -1,1 +1,1 @@
-export { createWebSearchTool } from './web-search.tool';
+export { createWebSearchTool, bindWebSearch, webSearchRefused, offersWebSearch } from './web-search.tool';

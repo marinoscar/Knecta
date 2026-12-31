@@ -5,6 +5,7 @@ import { AccessService } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MODEL_ORDER } from './provider-models';
 import { isProviderId } from './provider-ref';
+import { supportsWebSearch } from './web-search-support';
 
 /** A model as a person sees it who may choose it: never its name at the provider, a step, a price or a test. */
 export interface UsableModel {
@@ -13,6 +14,8 @@ export interface UsableModel {
   description: string | null;
   provider: { id: string; name: string };
   isDefault: boolean;
+  /** Its provider can search the web. */
+  webSearch: boolean;
 }
 
 /**
@@ -38,7 +41,7 @@ export class ModelAccessService {
     const models = await this.prisma.llmModel.findMany({
       where: this.usableBy(person),
       orderBy: [{ provider: { createdAt: 'asc' } }, { providerId: 'asc' }, ...MODEL_ORDER],
-      select: { id: true, name: true, description: true, isDefault: true, provider: { select: { id: true, name: true } } },
+      select: { id: true, name: true, description: true, isDefault: true, provider: { select: { id: true, name: true, type: true } } },
     });
     return models.map(({ id, name, description, provider, isDefault }) => ({
       id,
@@ -46,6 +49,7 @@ export class ModelAccessService {
       description,
       provider: { id: provider.id, name: provider.name },
       isDefault,
+      webSearch: supportsWebSearch(provider.type),
     }));
   }
 

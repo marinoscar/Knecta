@@ -8,6 +8,7 @@ import { buildRowFallbackAnswer, extractNumbers, isSupported, supportedValues } 
 import { executedSqlByStep } from '../sql/sql-lineage';
 import { sqlDialectOf } from '../../../common/sql/sql-analysis';
 import { extractTextContent } from '../utils/content-extractor';
+import { bindWebSearch, offersWebSearch, webSearchRefused } from '../tools';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT, outputLimitCaveats } from '../utils/result-caveats';
 import { extractTokenUsage } from '../utils/token-tracker';
@@ -834,13 +835,14 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
 
     // ─── Outside context: a separate call, only with web search on ───
     let outsideContext: string | null = null;
-    if (deps.webSearchTool) {
+    if (offersWebSearch(deps.webSearchTool)) {
       try {
         const messages = [
           new SystemMessage(buildOutsideContextPrompt(input.question, input.brief.interpretation)),
           new HumanMessage('Give the outside context.'),
         ];
-        const model = deps.llm.bindTools ? deps.llm.bindTools([deps.webSearchTool]) : deps.llm;
+        // Without search there is no outside context, so a refusal is not tried again
+        const model = bindWebSearch(deps.llm, deps.webSearchTool, { retryWithoutTool: false });
         const { response, trace } = await deps.tracer.trace<any>(
           { phase: 'research_outside_context', purpose: 'research_outside_context', structuredOutput: false },
           messages,
@@ -855,7 +857,8 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
         if (outsideContext) cutCaveats = [...cutCaveats, ...outputLimitCaveats(trace)];
       } catch {
         recordCall(failed);
-        reportCaveats.push('Outside context could not be fetched.');
+        // A refusal has its own caveat on the answer (`webSearchCaveats`)
+        if (!webSearchRefused(deps.webSearchTool)) reportCaveats.push('Outside context could not be fetched.');
       }
     }
     const outside = outsideContext

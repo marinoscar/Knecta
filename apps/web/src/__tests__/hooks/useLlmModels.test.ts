@@ -32,6 +32,11 @@ describe('useLlmModels', () => {
     expect((await loaded()).current).toMatchObject({ models: [], error: null, noProvider });
   });
 
+  it('gives whether a question with no model from the list can search the web', async () => {
+    vi.mocked(getLlmModels).mockResolvedValue({ models: MODELS, available: true, defaultWebSearch: false });
+    expect((await loaded()).current.defaultWebSearch).toBe(false);
+  });
+
   it('is not said while the list is read, nor when it cannot be read', async () => {
     let fail!: (e: Error) => void;
     vi.mocked(getLlmModels).mockReturnValue(new Promise((_, reject) => (fail = reject)));

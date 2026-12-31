@@ -23,6 +23,8 @@ interface ChatInputProps {
   webSearchEnabled?: boolean;
   onToggleWebSearch?: () => void;
   globalWebSearchEnabled?: boolean;
+  /** The model of the next question cannot search the web. */
+  webSearchUnavailable?: boolean;
   /** While streaming, the send button becomes Stop and calls this. */
   onStop?: () => void;
   /** The chat's ontology, shown as the fixed scope and in the placeholder. */
@@ -42,6 +44,7 @@ export function ChatInput({
   webSearchEnabled = false,
   onToggleWebSearch,
   globalWebSearchEnabled = false,
+  webSearchUnavailable = false,
   onStop,
   ontologyId,
   ontologyName,
@@ -99,7 +102,7 @@ export function ChatInput({
           models={models}
           webSearch={
             globalWebSearchEnabled
-              ? { checked: webSearchEnabled, onToggle: () => onToggleWebSearch?.(), disabled: isStreaming }
+              ? { checked: webSearchEnabled, onToggle: () => onToggleWebSearch?.(), disabled: isStreaming, unavailable: webSearchUnavailable }
               : undefined
           }
         />

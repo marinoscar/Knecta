@@ -53,6 +53,8 @@ export interface AskWebSearch {
   checked: boolean;
   onToggle: () => void;
   disabled?: boolean;
+  /** The model of the next question cannot search: the row shows off and says why. `checked` is left as it is. */
+  unavailable?: boolean;
 }
 
 /** The model to name in the box, or null when there is nothing to choose (fewer than two models). */
@@ -165,6 +167,7 @@ export function useAnswerOptions({ mode, onModeChange, models: choice, webSearch
   const flyoutId = `${baseId}-flyout`;
   const listId = `${baseId}-list`;
   const sheetTitleId = `${baseId}-sheet`;
+  const webReasonId = `${baseId}-web-reason`;
   const plusRef = useRef<HTMLButtonElement | null>(null);
 
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -245,16 +248,37 @@ export function useAnswerOptions({ mode, onModeChange, models: choice, webSearch
   }
   if (webSearch) {
     if (mainRows.length > 0) mainRows.push(<Divider key="web-divider" component="li" />);
+    const unavailable = !!webSearch.unavailable;
+    const checked = !unavailable && webSearch.checked;
+    const off = unavailable || !!webSearch.disabled;
     mainRows.push(
-      <MenuItem key="web" role="menuitemcheckbox" aria-checked={webSearch.checked} disabled={webSearch.disabled} onClick={webSearch.onToggle} sx={rowSx}>
-        <ListItemText primary="Web search" />
+      <MenuItem
+        key="web"
+        role="menuitemcheckbox"
+        aria-checked={checked}
+        aria-label="Web search"
+        aria-describedby={unavailable ? webReasonId : undefined}
+        disabled={off}
+        onClick={webSearch.onToggle}
+        // The reason stays readable: only the name of a row that cannot be used is greyed.
+        sx={{ ...rowSx, ...(unavailable ? { whiteSpace: 'normal', '&.Mui-disabled': { opacity: 1 } } : {}) }}
+      >
+        <ListItemText
+          primary="Web search"
+          secondary={unavailable ? 'Not available for this model' : null}
+          primaryTypographyProps={unavailable ? { color: 'text.disabled' } : undefined}
+          secondaryTypographyProps={{ id: webReasonId }}
+        />
         {/* The row is the control; the switch only shows its state, so nothing can reach it. */}
         <Box component="span" {...{ inert: '' }} sx={{ display: 'inline-flex', pointerEvents: 'none' }}>
-          <Switch edge="end" checked={webSearch.checked} disabled={webSearch.disabled} inputProps={{ 'aria-hidden': true, tabIndex: -1 }} readOnly />
+          <Switch edge="end" checked={checked} disabled={off} inputProps={{ 'aria-hidden': true, tabIndex: -1 }} readOnly />
         </Box>
       </MenuItem>,
     );
   }
+
+  // A row that says why it cannot be used is reached with the arrow keys too.
+  const disabledItemsFocusable = !!webSearch?.unavailable;
 
   const anchorSide = openUp ? 'top' : 'bottom';
   const paperSide = openUp ? 'bottom' : 'top';
@@ -325,7 +349,7 @@ export function useAnswerOptions({ mode, onModeChange, models: choice, webSearch
           disableScrollLock
           anchorOrigin={{ vertical: anchorSide, horizontal: 'left' }}
           transformOrigin={{ vertical: paperSide, horizontal: 'left' }}
-          MenuListProps={{ 'aria-label': modelsInMenu ? 'Model' : 'Answer options', dense: true }}
+          MenuListProps={{ 'aria-label': modelsInMenu ? 'Model' : 'Answer options', dense: true, disabledItemsFocusable }}
           slotProps={{
             paper: {
               sx: { width: modelsInMenu ? MODEL_LIST_WIDTH : MENU_WIDTH, maxWidth: 'calc(100vw - 32px)', ...(modelsInMenu ? { maxHeight: MODEL_LIST_MAX_HEIGHT } : {}) },
@@ -362,6 +386,7 @@ export function useAnswerOptions({ mode, onModeChange, models: choice, webSearch
             key={sheetPage}
             aria-labelledby={sheetTitleId}
             autoFocusItem
+            disabledItemsFocusable={disabledItemsFocusable}
             sx={{ pt: 0, overflowY: 'auto', ...(sheetPage === 'model' ? { maxHeight: MODEL_LIST_MAX_HEIGHT } : {}) }}
           >
             {sheetPage === 'model' && choice && model ? modelRows(sheetTitleId, choice, model, close) : mainRows}

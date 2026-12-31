@@ -13,7 +13,7 @@ describe('ModelChoiceService', () => {
   const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
   const PROVIDER = '10000000-0000-4000-8000-000000000001';
   const usable = (n: number, name: string, over: Partial<UsableModel> = {}): UsableModel => ({
-    id: id(n), name, description: null, provider: { id: PROVIDER, name: 'Main' }, isDefault: false, ...over,
+    id: id(n), name, description: null, provider: { id: PROVIDER, name: 'Main' }, isDefault: false, webSearch: false, ...over,
   });
   const STANDARD = usable(1, 'Standard', { isDefault: true });
   const FAST = usable(2, 'Fast');
