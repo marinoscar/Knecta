@@ -27,7 +27,7 @@ import { LlmProviderService } from '../src/llm/llm-provider.service';
 import { LlmService } from '../src/llm/llm.service';
 import { ModelUpgradeService } from '../src/llm/model-upgrade.service';
 import { DATA_AGENT_PHASE_RULES, registeredModelConfig, resolvePhaseRequest, type ModelSteps } from '../src/llm/phase-request';
-import type { ProviderType } from '../src/llm/types/provider-config.types';
+import { DEFAULT_MODELS, type ProviderType } from '../src/llm/types/provider-config.types';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createFreshDatabase, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/auth-pg.helper';
 
@@ -696,6 +696,6 @@ describeIfDb('Upgrade to registered LLM models (PostgreSQL, #1387)', () => {
       expect((await d.providers.resolveProvider(ref))!.id).toBe(d.ids.First);
     }
     expect((await d.providers.resolveProvider(second.id))!.config.deployment).toBe('other');
-    expect((await d.state()).models.map((m) => m.model).sort()).toEqual(['gpt-4o', 'other', 'prod']);
+    expect((await d.state()).models.map((m) => m.model).sort()).toEqual([DEFAULT_MODELS.openai, 'other', 'prod']);
   });
 });
