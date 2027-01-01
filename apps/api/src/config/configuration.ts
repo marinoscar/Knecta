@@ -121,7 +121,7 @@ export default () => {
     maxRetries: parseInt(process.env.LLM_MAX_RETRIES || '3', 10),
     openai: {
       apiKey: process.env.OPENAI_API_KEY,
-      model: process.env.OPENAI_MODEL || 'gpt-4o',
+      model: process.env.OPENAI_MODEL || 'gpt-6.1-terra',
     },
     anthropic: {
       apiKey: process.env.ANTHROPIC_API_KEY,

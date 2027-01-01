@@ -1,6 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
 import type { LLMProviderInfo } from './llm.service';
-import { TYPE_ALIASES } from './types/provider-config.types';
+import { DEFAULT_MODELS, TYPE_ALIASES } from './types/provider-config.types';
 
 /** The providers the environment variables set up, used when the database has none of their type. */
 export function environmentProviders(config: Pick<ConfigService, 'get'>): LLMProviderInfo[] {
@@ -11,7 +11,7 @@ export function environmentProviders(config: Pick<ConfigService, 'get'>): LLMPro
     providers.push({
       name: 'openai',
       enabled: true,
-      model: config.get<string>('llm.openai.model') || 'gpt-4o',
+      model: config.get<string>('llm.openai.model') || DEFAULT_MODELS.openai,
       isDefault: defaultProvider === 'openai',
     });
   }

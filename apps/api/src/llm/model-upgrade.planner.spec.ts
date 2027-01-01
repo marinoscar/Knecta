@@ -25,7 +25,7 @@ function expectSameRequests(type: ProviderType, config: Record<string, unknown>,
 describe('planProviderModel (#1387)', () => {
   it.each<[ProviderType, Record<string, unknown>, string, string]>([
     ['openai', { model: 'gpt-5.2' }, 'gpt-5.2', 'OpenAI gpt-5.2'],
-    ['openai', {}, 'gpt-4o', 'OpenAI gpt-4o'],
+    ['openai', {}, 'gpt-6.1-terra', 'OpenAI gpt-6.1-terra'],
     ['anthropic', {}, 'claude-sonnet-5-6', 'Anthropic claude-sonnet-5-6'],
     ['azure_openai', { ...AZURE, deployment: 'prod', model: 'gpt-5.5' }, 'prod', 'Azure OpenAI prod'],
     ['snowflake_cortex', { model: '' }, 'claude-3-7-sonnet', 'Snowflake Cortex claude-3-7-sonnet'],

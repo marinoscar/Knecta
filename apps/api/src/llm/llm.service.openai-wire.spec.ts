@@ -12,6 +12,7 @@ import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/
 import { z } from 'zod';
 import { json, responseObject, sse, textDelta } from '../../test/helpers/openai-wire';
 import { LlmService, type LlmModelConfig } from './llm.service';
+import { DEFAULT_MODELS } from './types/provider-config.types';
 
 type Sent = { url: string; body: any };
 
@@ -282,6 +283,32 @@ describe('calls that stay on Chat Completions with the switch on', () => {
       process.env.OPENAI_BASE_URL = 'https://gw.example/v1';
       expect((await send(service(OPENAI, 'openai', true), 'openai', 'plain')).url).toBe(RESPONSES);
     });
+  });
+});
+
+// #1573: the default model takes function tools on the Responses API only
+describe.each([true, false])('the default model, with the switch %s', (enabled) => {
+  const name = DEFAULT_MODELS.openai;
+  const environment = { 'llm.openai.apiKey': 'k' };
+
+  it.each([
+    ['saved without a model', { apiKey: 'k' }],
+    ['of the environment without a model', null],
+  ])('%s: function tools and the provider test use the Responses API', async (_kind, saved) => {
+    const llm = service(saved, 'openai', enabled, enabled, environment);
+    const { model } = await llm.getToolCallingModel('openai', undefined, 'research_scope', CLIENT);
+    const tools = await request(CALLS.tools(model));
+    expect(tools.url).toBe(RESPONSES);
+    expect(tools.body).toMatchObject({ model: name, reasoning: { effort: 'medium' }, tools: [{ type: 'function', name: 'look' }] });
+    expect(tools.body).not.toHaveProperty('temperature');
+  });
+
+  it('a structured reply is asked for with a JSON schema, not with a tool', async () => {
+    const { url, body } = await send(service({ apiKey: 'k' }, 'openai', enabled), 'openai', 'structured', {});
+    expect(url).toBe(enabled ? RESPONSES : CHAT);
+    expect((enabled ? body.text.format : body.response_format).type).toBe('json_schema');
+    expect(body).not.toHaveProperty('tools');
+    expect(body).not.toHaveProperty('temperature');
   });
 });
 
