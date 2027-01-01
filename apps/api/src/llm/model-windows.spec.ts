@@ -1,4 +1,5 @@
 import { modelWindowTokens } from './model-windows';
+import { DEFAULT_MODELS } from './types/provider-config.types';
 
 describe('modelWindowTokens (SMC.7)', () => {
   it('knows exact names of the providers own APIs', () => {
@@ -29,6 +30,10 @@ describe('modelWindowTokens (SMC.7)', () => {
   it.each(['azure', 'azure_openai', 'snowflake_cortex', 'databricks', 'unheard_of'])('is null for %s deployments', (provider) => {
     expect(modelWindowTokens(provider, 'gpt-4o')).toBeNull();
     expect(modelWindowTokens(provider, 'claude-sonnet-4-5')).toBeNull();
+  });
+
+  it('knows the default OpenAI model', () => {
+    expect(modelWindowTokens('openai', DEFAULT_MODELS.openai)).toBe(1_050_000);
   });
 
   it('is null without a provider or a model', () => {

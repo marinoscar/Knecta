@@ -12,7 +12,7 @@
  * - A name matches exactly or with the date suffix the provider gives a
  *   snapshot (`-20250929`, `-2024-08-06`); never by a longer family name.
  *
- * Checked on 2026-12-23 against:
+ * Checked on 2026-12-23 (`gpt-6.1-terra` on 2027-01-01) against:
  * - Anthropic: https://platform.claude.com/docs/en/models/overview
  * - OpenAI: the model pages under https://developers.openai.com/api/docs/models
  */
@@ -37,7 +37,7 @@ const MODEL_WINDOWS: Partial<Record<ProviderType, ReadonlyArray<{ tokens: number
     },
   ],
   openai: [
-    { tokens: 1_050_000, models: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-5.5', 'gpt-5.5-pro', 'gpt-5.4', 'gpt-5.4-pro'] },
+    { tokens: 1_050_000, models: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-5.5', 'gpt-5.5-pro', 'gpt-5.4', 'gpt-5.4-pro'] },
     { tokens: 1_047_576, models: ['gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano'] },
     { tokens: 400_000, models: ['gpt-5.4-mini', 'gpt-5.2', 'gpt-5.2-pro'] },
     { tokens: 128_000, models: ['gpt-5.2-chat-latest', 'gpt-4o'] },

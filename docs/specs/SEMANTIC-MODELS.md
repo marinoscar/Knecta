@@ -1956,11 +1956,12 @@ The feature uses a pluggable multi-provider architecture for LLM access. Provide
 **Environment Variables:**
 ```bash
 OPENAI_API_KEY=sk-proj-...
-OPENAI_MODEL=gpt-4o  # Optional, defaults to gpt-4o
+OPENAI_MODEL=gpt-6.1-terra  # Optional, defaults to gpt-6.1-terra
 ```
 
 **Supported Models:**
-- `gpt-4o` (default, recommended)
+- `gpt-6.1-terra` (default, recommended)
+- `gpt-4o`
 - `gpt-4-turbo`
 - `gpt-3.5-turbo`
 
@@ -4651,7 +4652,7 @@ LLM_MAX_RETRIES=3  # Retry attempts for transient failures (default: 3, 0 to dis
 
 # OpenAI
 OPENAI_API_KEY=sk-proj-...
-OPENAI_MODEL=gpt-4o  # Optional, defaults to gpt-4o
+OPENAI_MODEL=gpt-6.1-terra  # Optional, defaults to gpt-6.1-terra
 
 # Anthropic
 ANTHROPIC_API_KEY=sk-ant-...

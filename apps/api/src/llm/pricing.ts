@@ -202,7 +202,7 @@ export const PRICE_TABLE: readonly PriceEntry[] = [
   openai('gpt-6.2-astra', 8, 0.4, 40, { input: 16, cached: 0.8, output: 60 }),
   openai('gpt-6.2-sol', 2, 0.1, 10, { input: 4, cached: 0.2, output: 15 }),
   openai('gpt-6.1-sol', 2, 0.1, 10, { input: 4, cached: 0.2, output: 15 }),
-  openai('gpt-6.1-terra', 1, 0.05, 5, { input: 2, cached: 0.1, output: 7.5 }),
+  openai('gpt-6.1-terra', 1, 0.05, 5, { input: 2, cached: 0.1, output: 7.5 }), // DEFAULT_MODELS.openai
   openai('gpt-6-astra', 10, 1, 50, { input: 20, cached: 2, output: 75 }),
   openai('gpt-6-sol', 2, 0.2, 10, { input: 4, cached: 0.4, output: 15 }),
   openai('gpt-6-luna', 0.1, 0.01, 0.5, { input: 0.2, cached: 0.02, output: 0.75 }),
@@ -221,7 +221,7 @@ export const PRICE_TABLE: readonly PriceEntry[] = [
   openai('gpt-5.1', 1.25, 0.125, 10),
   openai('gpt-4.1', 2, 0.5, 8),
   openai('gpt-4.1-mini', 0.4, 0.1, 1.6),
-  openai('gpt-4o', 2.5, 1.25, 10), // DEFAULT_MODELS.openai
+  openai('gpt-4o', 2.5, 1.25, 10),
   openai('gpt-4o-mini', 0.15, 0.075, 0.6),
 ];
 

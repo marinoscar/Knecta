@@ -84,7 +84,7 @@ export const SENSITIVE_FIELDS: Record<ProviderType, string[]> = {
 
 /** Default model per provider type (used when no model is configured) */
 export const DEFAULT_MODELS: Record<ProviderType, string> = {
-  openai: 'gpt-4o',
+  openai: 'gpt-6.1-terra',
   anthropic: 'claude-sonnet-5-6',
   azure_openai: '', // Uses deployment name
   snowflake_cortex: 'claude-3-7-sonnet',

@@ -922,7 +922,7 @@ export class LlmService {
         const model =
           config?.model ||
           this.configService.get<string>('llm.openai.model') ||
-          'gpt-4o';
+          DEFAULT_MODELS.openai;
         return this.recordingUsage('openai', model, createOpenAiChatModel({
           fields: { apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}), ...maxTokensField(limitOf(model)) },
           capabilityModel: model,
