@@ -7081,7 +7081,7 @@ Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
   "categories": ["join_2"],
   "arms": [
     { "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "label": "GPT" },
-    { "providerId": "<llm_providers id>", "model": "claude-sonnet-4-5", "mode": "schema_only" },
+    { "providerId": "<llm_providers id>", "model": "claude-sonnet-5-6", "mode": "schema_only" },
     { "modelId": "<registered model id>", "mode": "ontology" }
   ],
   "trialsPerQuestion": 3,
@@ -7518,7 +7518,7 @@ The usage of everyone, or of one person with `userId`. **Permission:** `ai_usage
       { "feature": "data_agent", "calls": 2, "totalTokens": 42740, "countsTowardCap": true }
     ],
     "byModel": [
-      { "provider": "anthropic", "model": "claude-sonnet-4-5", "displayName": "Careful", "providerName": "Anthropic", "kind": "chat", "calls": 1, "totalTokens": 52500 },
+      { "provider": "anthropic", "model": "claude-sonnet-5-6", "displayName": "Careful", "providerName": "Anthropic", "kind": "chat", "calls": 1, "totalTokens": 52500 },
       { "provider": "openai", "model": "gpt-5-mini", "displayName": null, "providerName": null, "kind": "chat", "calls": 1, "totalTokens": 42700 },
       { "provider": "openai", "model": "text-embedding-3-small", "displayName": null, "providerName": null, "kind": "embedding", "calls": 1, "totalTokens": 40 }
     ],

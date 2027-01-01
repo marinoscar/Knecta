@@ -203,7 +203,7 @@ A period the question states, a relative one included, is not touched: it is cou
 
 **Tracing and events.** Every call is traced with phase `research_scope`. The loop's traces store each tool call with its name and, in place of the arguments, the record (`outcome`, `concepts`, `truncated`, `used`, `max`, `durationMs`): search text never reaches a trace. Events: `phase_start research_scope`, per tool call `tool_start` (`args: {}`) and `tool_end` (`outcome`, `result: "<n> concepts"`), `research_brief` (for `brief`, `clarification` and `cannot_answer`), `token_update`, `phase_complete`. The log line holds the ontology id, outcome, counts and timing only.
 
-**Phase key.** `research_scope` is a phase of `DATA_AGENT_PHASES` (settings `agentConfigs.dataAgent.<provider>.phases.research_scope`), default effort the planner's (`provider`), a structured-output phase (thinking off on Anthropic). The Agent configuration page lists it, marked "Deep research only", with `research_reflect`.
+**Phase key.** `research_scope` is a phase of `DATA_AGENT_PHASES` (settings `agentConfigs.dataAgent.<provider>.phases.research_scope`), default effort the planner's (`provider`), a structured-output phase (on Anthropic models without structured outputs, no thinking; [LLM-PROVIDERS.md](LLM-PROVIDERS.md#anthropic)). The Agent configuration page lists it, marked "Deep research only", with `research_reflect`.
 
 ### Locate as built (#343)
 

@@ -309,11 +309,11 @@ The `reasoningLevel` field maps to provider-specific parameters:
 - Higher values = slower, more thorough reasoning
 
 **Anthropic**:
-- Uses `thinking` parameter (extended thinking feature)
 - Values:
-  - `'adaptive'`: Let model decide thinking budget dynamically
+  - `'adaptive'`: the model decides how much to think
   - A custom token budget (the web form's **Custom Budget**, 1024 to 128000 tokens)
-- Adaptive mode recommended for most use cases
+- What is sent depends on the model: a model without fixed budgets gets an effort instead (under 4096 `low`, under 16000 `medium`, else `high`; Knecta's own mapping), and a model whose thinking cannot be switched off thinks even with no level. No saved level makes a call fail. Temperature is sent only to models that accept it, with thinking off. The table by model is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#anthropic); it follows Anthropic's documentation and was not tried against the real API
+- Default model `claude-sonnet-5-6`
 
 **Example Configuration**:
 ```json
@@ -321,7 +321,7 @@ The `reasoningLevel` field maps to provider-specific parameters:
   "agentConfigs": {
     "dataAgent": {
       "openai": { "model": "gpt-5.2", "temperature": 0.3, "reasoningLevel": "medium" },
-      "anthropic": { "model": "claude-sonnet-4-5", "reasoningLevel": "adaptive" }
+      "anthropic": { "model": "claude-sonnet-5-6", "reasoningLevel": "adaptive" }
     }
   }
 }
@@ -339,7 +339,7 @@ phases?: Partial<Record<
 ```
 
 - The `model` of a phase is not read when a registered model answers (#1388, above).
-- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql`, `research_scope` and `research_investigate`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). `research_investigate` is its investigation loop, called only with `dataAgent.research.investigation.mode` `tools` (#859); it uses tools and may think. See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app the three research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
+- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql`, `research_scope` and `research_investigate`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (on Anthropic models without structured outputs, no thinking). `research_investigate` is its investigation loop, called only with `dataAgent.research.investigation.mode` `tools` (#859); it uses tools and may think. See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app the three research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
 - The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with an effort list per phase and a **Reset to defaults** button. It has no model fields for the Data Agent (#1391): its models are registered under Administration → LLM providers, and the step settings of a model win over the effort and temperature here (`docs/specs/LLM-PROVIDERS.md`, "LlmModelDialog"). A phase model stored before stays as stored. The semantic model agent keeps its model fields.
@@ -378,10 +378,10 @@ phases?: Partial<Record<
 - A phase override wins over the provider-level `model`, `reasoningLevel` and `temperature`; a field left out falls back to the provider-level value. There is no default effort: with none set, the provider default is inherited.
 - The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
 - Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`, and `domains` by `suggest_domains` (SMQ.19, #482).
-- On Anthropic, extended thinking is off for `relationships`, `domains`, `suggest` and `queryDraft` (structured output).
+- On Anthropic models without structured outputs (Sonnet 4.5 and older), no reasoning level is taken for `relationships`, `domains`, `suggest` and `queryDraft`; newer models keep it ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#anthropic)).
 - `queryDraft` (QDS.5, #671) is not a graph node: it is the model of `POST /api/semantic-models/:id/dataset-queries/draft`, on the default provider. No default effort. The agent configuration page lists it with the other phases as **Query draft**. See `docs/specs/SEMANTIC-MODELS.md`, "Drafting a dataset query with AI".
 - `POST /api/semantic-models/:id/elements/draft` (SMA.4, #622) uses `describe`, `relationships` or `metrics` by the kind drafted; its creative mode raises the temperature by 0.4, capped at 1 (see `docs/specs/SEMANTIC-MODELS.md`, "AI drafts (SMA.4)").
-- `suggest` (SMS.2, #461) is not a graph node: it is the model of `POST /api/semantic-models/:id/elements/:elementId/suggestions` (synonym and description suggestions, on the default provider) and of the bulk synonym suggestions of SMS.4. Same rules as the other phases (no default effort; the provider-level values when the entry is absent). **Creative** suggestions raise its temperature by 0.4 (the phase or provider temperature, else 0, plus 0.4, capped at 1; `SUGGEST_CREATIVE_TEMPERATURE_BOOST` in `apps/api/src/llm/phase-defaults.ts`); grounded ones use it unchanged. A model that accepts no temperature (OpenAI reasoning models above effort `none`, Anthropic with thinking) is sent none in either mode. See `docs/specs/SEMANTIC-MODELS.md`, "Suggestions (SMS.2)".
+- `suggest` (SMS.2, #461) is not a graph node: it is the model of `POST /api/semantic-models/:id/elements/:elementId/suggestions` (synonym and description suggestions, on the default provider) and of the bulk synonym suggestions of SMS.4. Same rules as the other phases (no default effort; the provider-level values when the entry is absent). **Creative** suggestions raise its temperature by 0.4 (the phase or provider temperature, else 0, plus 0.4, capped at 1; `SUGGEST_CREATIVE_TEMPERATURE_BOOST` in `apps/api/src/llm/phase-defaults.ts`); grounded ones use it unchanged. A model that accepts no temperature (OpenAI reasoning models above effort `none`, newer Claude models, Claude with thinking) is sent none in either mode. See `docs/specs/SEMANTIC-MODELS.md`, "Suggestions (SMS.2)".
 - PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
 
 ```json
