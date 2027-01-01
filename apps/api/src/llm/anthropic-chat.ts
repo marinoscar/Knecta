@@ -52,6 +52,48 @@ function replyText(content: unknown): string {
   return texts.map((block: any) => block.text).join('');
 }
 
+/** Where a `message_delta` carries what it adds to the usage, from the stream to its chunk. */
+const USAGE_ADDED = 'knecta_usage_added';
+
+/**
+ * In a stream, `message_delta.usage` is the total of the call so far, and the
+ * client adds it to what it counted before, without the input. This puts on
+ * each delta only what it adds. A count the delta leaves out is unchanged.
+ */
+function countingUsageOnce(stream: any): any {
+  async function* events(): AsyncGenerator<any> {
+    const counted = { input: 0, cacheCreation: 0, cacheRead: 0, output: 0 };
+    const add = (usage: any): typeof counted => {
+      const added = { input: 0, cacheCreation: 0, cacheRead: 0, output: 0 };
+      const fields = { input: 'input_tokens', cacheCreation: 'cache_creation_input_tokens', cacheRead: 'cache_read_input_tokens', output: 'output_tokens' };
+      for (const [key, field] of Object.entries(fields) as [keyof typeof counted, string][]) {
+        const total = usage?.[field];
+        if (typeof total !== 'number' || total <= counted[key]) continue;
+        added[key] = total - counted[key];
+        counted[key] = total;
+      }
+      return added;
+    };
+    for await (const event of stream) {
+      if (event?.type === 'message_start') add(event.message?.usage);
+      if (event?.type !== 'message_delta') {
+        yield event;
+        continue;
+      }
+      const added = add(event.usage);
+      const input = added.input + added.cacheCreation + added.cacheRead;
+      const usage = {
+        input_tokens: input,
+        output_tokens: added.output,
+        total_tokens: input + added.output,
+        input_token_details: { cache_creation: added.cacheCreation, cache_read: added.cacheRead },
+      };
+      yield { ...event, delta: { ...event.delta, [USAGE_ADDED]: usage } };
+    }
+  }
+  return { controller: stream.controller, [Symbol.asyncIterator]: events };
+}
+
 export class KnectaChatAnthropic extends ChatAnthropic {
   /**
    * Structured replies through `output_config.format` where the model has it:
@@ -86,9 +128,26 @@ export class KnectaChatAnthropic extends ChatAnthropic {
 
   protected override async createStreamWithRetry(...args: any[]): Promise<any> {
     try {
-      return await (ChatAnthropic.prototype as any).createStreamWithRetry.apply(this, args);
+      return countingUsageOnce(await (ChatAnthropic.prototype as any).createStreamWithRetry.apply(this, args));
     } catch (error) {
       throw inPlainWords(error, this.model);
+    }
+  }
+
+  override async *_streamResponseChunks(...args: Parameters<ChatAnthropic['_streamResponseChunks']>): ReturnType<ChatAnthropic['_streamResponseChunks']> {
+    for await (const chunk of super._streamResponseChunks(...args)) {
+      const message = chunk.message as any;
+      const added = message.additional_kwargs?.[USAGE_ADDED];
+      if (added) {
+        delete message.additional_kwargs[USAGE_ADDED];
+        if (message.usage_metadata) {
+          message.usage_metadata = added;
+          // The usage ledger reads the cache reads here first, and LangChain adds these numbers up too
+          const cacheRead = added.input_token_details.cache_read;
+          if (cacheRead) message.response_metadata = { ...message.response_metadata, usage: { cache_read_input_tokens: cacheRead } };
+        }
+      }
+      yield chunk;
     }
   }
 }
