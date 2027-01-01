@@ -5,6 +5,11 @@
  * and given the start-up step (`ModelUpgradeService`). The request of every
  * Data Agent phase must be the same before and after.
  *
+ * Two differences since #1569, both meant, stated apart from `BEFORE`
+ * (`SINCE_1569`): a provider saved without a model takes the new default,
+ * because the old one (`claude-sonnet-4-5-20250929`) is retired; and Claude 4.5
+ * refuses `adaptive` thinking, so that level is a fixed budget of 4096.
+ *
  * Opt-in: runs with MIGRATION_IT=1, or with SEMANTIC_AUTHORING_IT=1. The
  * connection comes from the AUTH_E2E_PG_* variables; the user needs CREATEDB.
  * LLM_UPGRADE_TABLE=1 prints the before-and-after table of requests per phase.
@@ -229,12 +234,43 @@ const BEFORE: Record<string, Record<string, string[]>> = {
   },
 };
 
+const DEFAULT_CLAUDE = 'claude-sonnet-5-6';
+
+/** What #1569 changes in `BEFORE` (see the top of the file), by case and provider type. */
+const SINCE_1569: Record<string, string[]> = {
+  // Saved without a model: the new default, which takes an effort and no temperature
+  'five anthropic': [
+    `router ${DEFAULT_CLAUDE} low -`,
+    `planner ${DEFAULT_CLAUDE} adaptive -`,
+    `sql ${DEFAULT_CLAUDE} adaptive -`,
+    `repair ${DEFAULT_CLAUDE} low -`,
+    `verifier ${DEFAULT_CLAUDE} low -`,
+    `explainer ${DEFAULT_CLAUDE} low -`,
+    `chart ${DEFAULT_CLAUDE} low -`,
+    `research_scope ${DEFAULT_CLAUDE} adaptive -`,
+    `research_reflect ${DEFAULT_CLAUDE} low -`,
+    `research_investigate ${DEFAULT_CLAUDE} adaptive -`,
+  ],
+  'steps anthropic': [
+    'router claude-sonnet-4-5-20250929 - 0.5',
+    'planner claude-sonnet-4-5-20250929 - 0.5',
+    'sql claude-sonnet-4-5-20250929 - 0.5',
+    'repair claude-sonnet-4-5-20250929 - 0.5',
+    'verifier claude-sonnet-4-5-20250929 - 0.5',
+    'explainer claude-haiku-4-5 - 0.2',
+    'chart claude-sonnet-4-5-20250929 - 0.5',
+    'research_scope claude-sonnet-4-5-20250929 - 0.5',
+    'research_reflect claude-sonnet-4-5-20250929 - 0.5',
+    'research_investigate claude-sonnet-4-5-20250929 4096 -',
+  ],
+};
+
 /** The model at the provider: the deployment for Azure OpenAI, the endpoint for Databricks. */
 const AT_PROVIDER: Record<string, Record<string, string>> = {
   one: { openai: 'gpt-5.2' },
   five: {
     openai: 'gpt-5.2',
-    anthropic: 'claude-sonnet-4-5-20250929',
+    anthropic: DEFAULT_CLAUDE,
     azure_openai: 'prod',
     snowflake_cortex: 'claude-3-7-sonnet',
     databricks: 'llama-endpoint',
@@ -400,7 +436,7 @@ describeIfDb('Upgrade to registered LLM models (PostgreSQL, #1387)', () => {
     expect(providers.some((p) => p.modelsUpgradePending)).toBe(false);
     for (const provider of deployment.providers) {
       const typeConfig = deployment.dataAgent?.[provider.type];
-      const before = BEFORE[name][provider.type];
+      const before = SINCE_1569[`${name} ${provider.type}`] ?? BEFORE[name][provider.type];
       const { model, steps, lines } = await after(d, provider, typeConfig);
 
       expect(model.model).toBe(AT_PROVIDER[name][provider.type]);
@@ -480,7 +516,7 @@ describeIfDb('Upgrade to registered LLM models (PostgreSQL, #1387)', () => {
 
     const { models } = await d.state();
     expect(models.map((m) => [m.model, m.enabled, m.isDefault])).toEqual([
-      ['claude-sonnet-4-5-20250929', true, false],
+      [DEFAULT_CLAUDE, true, false],
       ['e', false, false],
     ]);
     expect(await d.providers.getDefaultProviderType()).toBeNull();

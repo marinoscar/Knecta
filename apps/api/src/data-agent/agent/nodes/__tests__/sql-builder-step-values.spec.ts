@@ -194,3 +194,27 @@ describe('SQL Builder node: references and placeholders', () => {
     expect(out.cannotAnswer).toBeFalsy();
   });
 });
+
+describe('SQL Builder node: a model Anthropic does not serve (#1569)', () => {
+  it('keeps the whole sentence, the model name included, as the detail of the failure', async () => {
+    const sentence =
+      'Anthropic does not offer the model "claude-sonnet-4-5-20250929": it is retired or its name is not known. ' +
+      'An administrator can choose another model under Administration, LLM providers.';
+    const invoke = jest.fn().mockRejectedValue(new Error(sentence));
+    const tracer = { trace: jest.fn(async (_meta: unknown, _m: unknown, fn: () => Promise<unknown>) => ({ response: await fn() })) };
+    const node = createSqlBuilderNode(
+      { withStructuredOutput: jest.fn().mockReturnValue({ invoke }) },
+      { getDatasetsByNames: jest.fn().mockResolvedValue([]) } as any,
+      'ont-1',
+      'postgresql',
+      jest.fn(),
+      tracer as any,
+      null,
+    );
+
+    const result = await node({ userQuestion: 'q', plan: plan([planStep(1, [])]), joinPlan: joinPlan([1]), revisionDiagnosis: null } as any);
+
+    expect(result.querySpecs).toEqual([]);
+    expect(result.cannotAnswer).toEqual({ reason: 'sql_generation_failed', detail: sentence });
+  });
+});

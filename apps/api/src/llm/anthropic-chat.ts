@@ -26,7 +26,13 @@ function unavailableSentence(model: string): string {
 }
 
 export function isModelUnavailableMessage(message: unknown): boolean {
-  return typeof message === 'string' && message.includes(UNAVAILABLE);
+  return modelUnavailableSentence(message) !== null;
+}
+
+/** That sentence alone, out of a text that carries it (a node's "Planning failed: ..."); null without one. */
+export function modelUnavailableSentence(text: unknown): string | null {
+  const at = typeof text === 'string' ? text.indexOf(UNAVAILABLE) : -1;
+  return at < 0 ? null : (text as string).slice(at);
 }
 
 /** The provider's "not found" of a model becomes a plain sentence; its status stays. Any other error is returned as it is. */
@@ -134,5 +140,9 @@ export function createAnthropicChatModel(input: AnthropicChatModelInput): ChatAn
   const limit = anthropicLimitFields(input.limit ?? fallback, thinking, input.timeoutMs);
   Object.assign(options, limit, { clientOptions: { ...options.clientOptions, ...limit.clientOptions } });
 
-  return new KnectaChatAnthropic(options);
+  const client = new KnectaChatAnthropic(options);
+  // `max_tokens` must be above a fixed budget, and with no limit the client's default for the model may not be
+  if (thinking?.type !== 'enabled' || !(client.maxTokens! <= thinking.budget_tokens)) return client;
+  const raised = anthropicLimitFields(thinking.budget_tokens, thinking, input.timeoutMs);
+  return new KnectaChatAnthropic({ ...options, ...raised, clientOptions: { ...options.clientOptions, ...raised.clientOptions } });
 }
