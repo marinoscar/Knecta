@@ -69,7 +69,7 @@ Then add, test and switch on models: see [AI models](AI-MODELS.md#add-and-test-a
 
 | Provider | Variables |
 |---|---|
-| OpenAI | `OPENAI_API_KEY`, `OPENAI_MODEL` (default `gpt-4o`) |
+| OpenAI | `OPENAI_API_KEY`, `OPENAI_MODEL` (default `gpt-6.1-terra`) |
 | Anthropic | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (default `claude-sonnet-5-6`) |
 | Azure OpenAI | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` (all three), `AZURE_OPENAI_API_VERSION` (default `2024-02-01`) |
 
@@ -89,7 +89,7 @@ Rules for the environment route:
 | Field | What to enter |
 |---|---|
 | API key | Your key. It is never shown again |
-| Model for semantic models (optional) | A model name. Knecta generates semantic models with it. Empty means `gpt-4o`. A new provider also starts with this model in its list |
+| Model for semantic models (optional) | A model name. Knecta generates semantic models with it. Empty means `gpt-6.1-terra`, or `OPENAI_MODEL` when it is set. A new provider also starts with this model in its list |
 
 ![The Add provider dialog filled for OpenAI](../ux/screenshots/web-admin-llm-provider-openai-desktop-dark.png)
 
@@ -97,6 +97,8 @@ Rules for the environment route:
 
 Things to know:
 
+- The default model is `gpt-6.1-terra`. An existing `.env` with `OPENAI_MODEL=gpt-4o` still wins over the default: change it (or remove the line) and restart the API container.
+- `gpt-6.1-terra` is a reasoning model. Knecta sends it no temperature, and it uses more tokens than `gpt-4o`.
 - A saved OpenAI provider always calls `api.openai.com`. For another address, use [your own server](#your-own-server).
 - A saved OpenAI provider does **not** give search by meaning. See [below](#search-by-meaning-needs-an-openai-key).
 

@@ -283,7 +283,7 @@ When no `model` is specified in the stored config or at runtime, these defaults 
 
 | Provider Type | Default Model |
 |---|---|
-| `openai` | `gpt-4o` |
+| `openai` | `gpt-6.1-terra` |
 | `anthropic` | `claude-sonnet-5-6` |
 | `azure_openai` | (uses deployment name) |
 | `snowflake_cortex` | `claude-3-7-sonnet` |
@@ -869,7 +869,7 @@ Rules:
 - **API**: the Responses API by default, with a switch back to Chat Completions ([below](#the-api-openai-is-called-through-1562))
 - **Reasoning**: Built by `createOpenAiChatModel` from the capability table above: an explicit `reasoning: { effort }` on every request to a reasoning model, and `temperature` only where the model accepts it.
 - **No Responses API reply is stored at the provider** (OpenAI and Azure OpenAI). The Responses API stores responses unless told otherwise, so every client sets `zdrEnabled` and each request there carries `store: false`, whatever sent the call there. Chat Completions requests carry no `store`; at OpenAI the project's API call logging setting (Data controls) then decides whether they are stored. `store: false` does not switch off the provider's own abuse monitoring logs, which [OpenAI documents](https://developers.openai.com/api/docs/guides/your-data) as kept for up to 30 days by default.
-- **Default model**: `gpt-4o`
+- **Default model**: `gpt-6.1-terra`
 
 ### The API OpenAI is called through (#1562)
 
@@ -1598,7 +1598,7 @@ LLM_MAX_RETRIES=3
 
 # OpenAI (env var fallback — used only if no enabled openai provider exists)
 OPENAI_API_KEY=
-OPENAI_MODEL=gpt-4o
+OPENAI_MODEL=gpt-6.1-terra
 
 # Anthropic (env var fallback — used only if no enabled anthropic provider exists)
 ANTHROPIC_API_KEY=
