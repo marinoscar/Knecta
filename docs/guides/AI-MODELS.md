@@ -7,7 +7,7 @@ Choose which AI models answer questions, and who may use each one.
 
 Semantic model generation and AI suggestions run on a provider, not on the model a person picks. They use the model named in the provider's settings; for a server of your own, its default model, else its first model that is on. The provider of the default model is the default provider.
 
-For developers: [the specification](../specs/LLM-PROVIDERS.md) and [the API](../API.md#llm-models). For a model server that you run yourself: [Models in your own network](PRIVATE-MODELS.md).
+For what each provider needs and how to set it up: [AI providers](AI-PROVIDERS.md). For developers: [the specification](../specs/LLM-PROVIDERS.md) and [the API](../API.md#llm-models). For a model server that you run yourself: [Models in your own network](PRIVATE-MODELS.md).
 
 ---
 

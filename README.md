@@ -339,6 +339,17 @@ An administrator decides which AI models answer questions and who may use each o
 - Models inside the company's network can be used through an OpenAI-compatible server.
 - Benchmarks compare registered models, those that are off too.
 
+| Provider | Web search | Set with |
+|---|---|---|
+| OpenAI | Yes | Screen or environment variables |
+| Anthropic (Claude) | Yes | Screen or environment variables |
+| Azure OpenAI | Yes | Screen or environment variables |
+| Snowflake Cortex | No | Screen |
+| Databricks | No | Screen |
+| Your own server (OpenAI-compatible) | No | Screen |
+
+Search by meaning needs `OPENAI_API_KEY` in the server environment, whichever provider answers. How to set each one up: [the AI providers guide](docs/guides/AI-PROVIDERS.md).
+
 <p align="center">
   <a href="docs/guides/AI-MODELS.md"><img src="docs/ux/screenshots/web-admin-llm-providers-desktop-dark.png" alt="LLM providers, each with its models, who can use them and the default" width="49%"></a>
   <a href="docs/guides/AI-MODELS.md"><img src="docs/ux/screenshots/web-ask-models-desktop-dark.png" alt="The list of models opened from the plus menu of the question box, grouped by provider" width="49%"></a>
@@ -346,7 +357,7 @@ An administrator decides which AI models answer questions and who may use each o
   <sub>Models per provider, and picking one for a question (sample data).</sub>
 </p>
 
-Details: [the AI models guide](docs/guides/AI-MODELS.md) and [docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md).
+Details: [the AI providers guide](docs/guides/AI-PROVIDERS.md), [the AI models guide](docs/guides/AI-MODELS.md) and [docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md).
 
 ## Use Knecta from AI apps (MCP)
 
@@ -426,7 +437,7 @@ The web app works on phone and desktop. The CLI is in [tools/app](tools/app/READ
 - Docker and Docker Compose
 - An external PostgreSQL server (the compose files do not include one)
 - A sign-in method: Google or Microsoft OAuth credentials, or email and password (on automatically without a provider; otherwise switched on in Administration → Authentication; see [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md))
-- An LLM provider: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks, or [a model server in your own network](docs/guides/PRIVATE-MODELS.md) ([docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md))
+- An LLM provider: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks, or [a model server in your own network](docs/guides/PRIVATE-MODELS.md) ([setup guide](docs/guides/AI-PROVIDERS.md))
 
 ### Quick Start
 
@@ -521,7 +532,7 @@ cd apps/web && npm test
 - **[How Knecta fits together](docs/guides/HOW-KNECTA-FITS-TOGETHER.md)**: start here
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Access control](docs/guides/ACCESS-CONTROL.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
-- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md), [Excel workbooks](docs/guides/EXCEL-WORKBOOKS.md), [AI models](docs/guides/AI-MODELS.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md), [Excel workbooks](docs/guides/EXCEL-WORKBOOKS.md), [AI providers](docs/guides/AI-PROVIDERS.md), [AI models](docs/guides/AI-MODELS.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md), [Models in your own network](docs/guides/PRIVATE-MODELS.md)
 
 **Research** (records of why, not of current behaviour)
