@@ -284,7 +284,7 @@ When no `model` is specified in the stored config or at runtime, these defaults 
 | Provider Type | Default Model |
 |---|---|
 | `openai` | `gpt-4o` |
-| `anthropic` | `claude-sonnet-4-5-20250929` |
+| `anthropic` | `claude-sonnet-5-6` |
 | `azure_openai` | (uses deployment name) |
 | `snowflake_cortex` | `claude-3-7-sonnet` |
 | `databricks` | (uses endpoint name) |
@@ -415,7 +415,7 @@ List all enabled providers. Used by the agent configuration UI. The question box
         "name": "Anthropic",
         "enabled": true,
         "isDefault": false,
-        "model": "claude-sonnet-4-5-20250929"
+        "model": "claude-sonnet-5-6"
       }
     ]
   }
@@ -907,12 +907,42 @@ A gateway, and OpenAI or Azure OpenAI with its switch off, choose the API as bef
 
 - **LangChain class**: `ChatAnthropic` (`@langchain/anthropic`)
 - **Authentication**: the provider's `apiKey`, sent as `x-api-key`
-- **Reasoning**: Enabled via `thinking` constructor parameter. Two modes:
-  - `'adaptive'` → `{ type: 'adaptive' }`
-  - numeric string `>= 1024` → `{ type: 'enabled', budget_tokens: N }`
-- Temperature is omitted when thinking is enabled (Anthropic rejects temperature + thinking together).
-- **Important**: `withStructuredOutput()` is a forced tool call, and forced tool calls are not allowed with thinking enabled (checked in `@langchain/anthropic` 1.3.15, whose `withStructuredOutput` warns and falls back to an unforced call that throws when no tool call comes back). The Data Agent keeps thinking off for its structured-output phases (`router`, `planner`, `sql`, `chart`) on Anthropic and applies the phase setting to the others.
-- **Default model**: `claude-sonnet-4-5-20250929`
+- **Default model**: `claude-sonnet-5-6`. A saved model is never changed for you; `claude-sonnet-4-5-20250929`, the former default, is retired at Anthropic.
+- **One builder** (`apps/api/src/llm/anthropic-chat.ts`) for saved providers and the environment. What a request carries comes from the capability table in `anthropic-capabilities.ts` (#1569).
+
+The table follows Anthropic's documentation as read on 2026-12-31 ([thinking](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration), [effort](https://platform.claude.com/docs/en/build-with-claude/effort), [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)). **None of it was tried against the real API.**
+
+| Models | `temperature` | With no reasoning level | Fixed budget | `effort` values | Forced tool | Structured replies |
+|---|---|---|---|---|---|---|
+| Fable and Mythos 5, 5.1, 5.2; Opus 5.5, 5.6; Sonnet 5.5, 5.6 | no | `adaptive` (cannot be off) | no | `low` to `max` | no | `output_config.format` |
+| Mythos Preview | no | `adaptive` (cannot be off) | yes | `low` to `max` | no | `output_config.format` |
+| Opus 5, Sonnet 5, Haiku 5.5 | no | `disabled` | no | `low` to `max` | yes | `output_config.format` |
+| Opus 4.7, 4.8 | no | `disabled` | no | `low` to `max` | yes | `output_config.format` |
+| Opus 4.6, Sonnet 4.6 | yes | `disabled` | yes | `low`, `medium`, `high`, `max` | yes | `output_config.format` |
+| Opus 4.5 | yes | `disabled` | yes | `low`, `medium`, `high` | yes | `output_config.format` |
+| Haiku 4.5 | yes | `disabled` | yes | none | yes | `output_config.format` |
+| Sonnet 4.5 and older | yes | `disabled` | yes | none | yes | forced tool call |
+| Any other name (unknown) | no | no `thinking` field | no | none | no | `output_config.format` |
+
+A snapshot date, a version suffix or a host's prefix is ignored when the name is looked up. Forced tool calls are not used where the model has `output_config.format`.
+
+**Temperature** is sent only where the table says yes and thinking is off (default `0`).
+
+**Reasoning level** (never fails a call; a level the model does not take becomes the nearest one it takes):
+
+| Level | Sent |
+|---|---|
+| `adaptive` | `thinking: {type: "adaptive"}`; on a model with fixed budgets only (Opus 4.5, Haiku 4.5, Sonnet 4.5 and older), a budget of 4,096 |
+| a number of 1024 or more | a fixed budget where the model has one; else `adaptive` with an `effort`: under 4,096 `low`, under 16,000 `medium`, else `high` |
+| an effort word | only on a model that thinks by default: `adaptive` with that effort |
+
+The mapping from a token budget to an effort is Knecta's own: Anthropic states no equivalent.
+
+- **Quick steps.** On a model whose thinking cannot be switched off, `router`, `repair`, `explainer`, `chart`, `verifier` and `research_reflect` ask for effort `low` when the step has none of its own.
+- **Structured replies** are read from the reply's text blocks. A refused reply (`stop_reason` `refusal` or `schema_enforcement_failed`) or a cut one is never used. Structured steps keep their reasoning level, except on models without `output_config.format`, where the forced tool call takes no thinking.
+- **`max_tokens`** when no output-token limit is set: 16,000 for a model that accepts no temperature (the client's own default for a model it does not know is 2,048, which thinking can use up), and 8,192 where `adaptive` became a budget of 4,096. With a fixed budget, `max_tokens` is always above it.
+- **Retired or unknown model.** Anthropic's "not found" for a model is replaced with: `Anthropic does not offer the model "<model>": it is retired or its name is not known. An administrator can choose another model under Administration, LLM providers.` The provider test shows it, and so does a failed Data Agent answer: a plan or a query that could not be written, or research that cannot start.
+- **Data retention.** Anthropic requires 30-day data retention for Opus 5.6 for most organizations ([migration guide](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide#data-retention)). Prompts can hold warehouse values, so decide this before choosing it. Knecta does not check it.
 
 ### Azure OpenAI
 
@@ -1003,7 +1033,7 @@ The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `Ch
 | Provider | Request | Notes |
 |---|---|---|
 | OpenAI | `reasoning: { effort, summary: 'auto' }` (Responses API), only when an effort is sent | Summaries stream as reasoning content; the organisation may need to be verified to receive them |
-| Anthropic | `thinking.display: 'summarized'`, only where thinking is already on | Structured-output phases keep thinking off as before (a forced tool call does not take thinking). Summarized thinking is billed as the full thinking tokens, as without it |
+| Anthropic | `thinking.display: 'summarized'`, whenever the request has `adaptive` or a fixed budget ([which models](#anthropic)), structured steps included | Summarized thinking is billed as the full thinking tokens, as without it |
 | Azure OpenAI | not requested | Also on the Responses API, with the switch on or off |
 | Snowflake Cortex, Databricks, OpenAI-compatible server | not requested | No reasoning summary parameter |
 
@@ -1017,7 +1047,7 @@ The summary is shown as `llm_thinking` activity (throttled, latest 280 character
 |---|---|
 | OpenAI | `max_completion_tokens` (Chat Completions), `max_output_tokens` (Responses API) |
 | Azure OpenAI | With its [switch](#azure-openai) off (default), Chat Completions calls send `max_completion_tokens`, or `max_tokens` for a model not known to reason on an API version before `2024-09-01`, which does not know the new name. Responses API calls, all with the switch on: `max_output_tokens` |
-| Anthropic | `max_tokens`. With a fixed thinking budget: at least the budget plus 4,000. Without a limit the client sends its own default, which is lower for several models. A call without a time limit of its own states the client's default of 10 minutes, because the client refuses a large non-streamed `max_tokens` otherwise |
+| Anthropic | `max_tokens`. With a fixed thinking budget: at least the budget plus 4,000. Without a limit the client sends its own default, which is lower for several models. Without a setting, some models get a stated default ([Anthropic](#anthropic)). A call without a time limit of its own states the client's default of 10 minutes, because the client refuses a large non-streamed `max_tokens` otherwise |
 | Snowflake Cortex | `max_completion_tokens` (its Chat Completions API refuses `max_tokens`) |
 | Databricks | `max_tokens` |
 | OpenAI-compatible server | `maxTokensField`: `max_tokens` (default) or `max_completion_tokens` |
@@ -1199,9 +1229,9 @@ Resolution per phase, without a registered model: the phase's own entry, then th
 
 | Phase | Default effort when the phase has no `reasoningLevel` |
 |---|---|
-| `router`, `repair`, `explainer`, `chart` | the provider's lowest supported effort (OpenAI: the model's lowest accepted value; Anthropic and others: thinking off) |
+| `router`, `repair`, `explainer`, `chart` | the provider's lowest supported effort (OpenAI: the model's lowest accepted value; Anthropic: thinking off where the model allows it, else `low`, see [Anthropic](#anthropic); others: none) |
 | `planner`, `sql`, `research_scope`, `research_investigate` | the provider-level `reasoningLevel`, else `medium` on OpenAI |
-| `verifier`, `research_reflect` | `low` (mapped to the nearest accepted value) |
+| `verifier`, `research_reflect` | `low` (mapped to the nearest accepted value; Anthropic: as `router`) |
 
 On a model the capability table does not know, an effort that came from these defaults is not sent; an explicit admin value is.
 
@@ -1480,7 +1510,7 @@ Unit tests should cover:
 
 - `LlmService`:
   - `getChatModel()`: DB provider path constructs correct `ChatOpenAI`/`ChatAnthropic`, env fallback path activated when DB returns `null`
-  - `getChatModel()` with `reasoningLevel`: OpenAI includes `reasoning` param and omits `temperature`; Anthropic includes `thinking` param; no reasoning when not set
+  - `getChatModel()` with `reasoningLevel`: OpenAI includes `reasoning` param and omits `temperature`; Anthropic sends what the model's capability allows (`llm.service.anthropic-wire.spec.ts` reads the request bodies)
   - The Responses API (#1562, #1563): request addresses and bodies of every provider with the switches on and off in `llm.service.openai-wire.spec.ts`, the v1 address and the test's advice in `azure-v1.spec.ts`, the settings in `llm.service.openai-setting.spec.ts`, how replies end and what they count in `openai-responses-client.spec.ts`
   - `getToolCallingModel()`: Responses API with an effort (OpenAI; Azure OpenAI, by API version with its switch off), the fallback without reasoning, other providers unchanged; the real request bodies are checked in `openai-chat-factory.spec.ts`
   - `getProviderTestModels()`: the phase models of the test, built from the given config; the requests it sends (`llm.service.provider-test.spec.ts`)
@@ -1572,7 +1602,7 @@ OPENAI_MODEL=gpt-4o
 
 # Anthropic (env var fallback — used only if no enabled anthropic provider exists)
 ANTHROPIC_API_KEY=
-ANTHROPIC_MODEL=claude-sonnet-4-5-20250929
+ANTHROPIC_MODEL=claude-sonnet-5-6
 
 # Azure OpenAI (env var fallback — used only if no enabled azure_openai provider exists)
 AZURE_OPENAI_API_KEY=

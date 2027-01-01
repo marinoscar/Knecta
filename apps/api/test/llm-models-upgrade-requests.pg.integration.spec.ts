@@ -20,6 +20,10 @@
  * sends `BEFORE`, unchanged. Azure OpenAI sends `BEFORE` until an administrator
  * switches `llm.azureOpenaiResponsesApi.enabled` on (#1563, `AZURE_SWITCHED_ON`).
  *
+ * Another, since #1569: Claude 4.5 has no `adaptive` thinking and Anthropic
+ * refuses it, so a saved `adaptive` level on such a model is sent as a fixed
+ * budget of 4096 (`ANTHROPIC_SINCE_1569`). `BEFORE` stays as it was.
+ *
  * The settings that the upgrade stores are the subject of
  * `llm-models-upgrade.pg`. The providers are stubs at `fetch`, because their
  * addresses are fixed (`https://api.openai.com`); any other host fails the test.
@@ -164,6 +168,13 @@ const RESPONSES = 'https://api.openai.com/v1/responses';
 /** One address for all deployments (#1563): the deployment is the `model` of the body. */
 const AZURE_V1 = 'https://acme.openai.azure.com/openai/v1/responses';
 
+/** The two steps whose saved level is `adaptive`, on a 4.5 model (#1569). Every other step as before. */
+const ANTHROPIC_SINCE_1569: Requests = {
+  ...BEFORE.anthropic,
+  research_investigate: `${ANTHROPIC} claude-sonnet-4-5-20250929 thinking=enabled:4096 max_tokens=16000`,
+  tools: `${ANTHROPIC} claude-sonnet-4-5-20250929 thinking=enabled:4096 max_tokens=16000`,
+};
+
 /**
  * What the deployment sends today with nothing changed (#1562): for `openai` the
  * same model names, efforts, temperatures and limit, on the Responses API, which
@@ -171,6 +182,7 @@ const AZURE_V1 = 'https://acme.openai.azure.com/openai/v1/responses';
  */
 const RESPONSES_DEFAULT: Record<string, Requests> = {
   ...BEFORE,
+  anthropic: ANTHROPIC_SINCE_1569,
   openai: {
     router: `${RESPONSES} gpt-5.5 reasoning.effort=low max_output_tokens=16000 store=false`,
     planner: `${RESPONSES} gpt-5.5 reasoning.effort=high max_output_tokens=16000 store=false`,

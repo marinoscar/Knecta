@@ -612,6 +612,20 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(writing.size).toBe(0);
   });
 
+  it('says that the model is retired when the research plan failed for it (#1569)', async () => {
+    const sentence =
+      'Anthropic does not offer the model "claude-sonnet-4-5-20250929": it is retired or its name is not known. ' +
+      'An administrator can choose another model under Administration, LLM providers.';
+    invoke.mockResolvedValueOnce(runResult({ outcome: 'failed', report: null, error: `Research scope failed: ${sentence}` }));
+    const events: any[] = [];
+
+    await run('deep_research', events);
+
+    const message = `The research could not start. ${sentence} No data was queried.`;
+    expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'research_failed', message });
+    expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![1]).toBe(message);
+  });
+
   it('a scope model call past its time limit fails the message with llm_timeout (DA5.1)', async () => {
     const real = (service as any).activityOptions.bind(service);
     jest.spyOn(service as any, 'activityOptions').mockImplementation((...args: unknown[]) => ({ ...real(...args), callTimeoutMs: 30, maxRetries: 0 }));

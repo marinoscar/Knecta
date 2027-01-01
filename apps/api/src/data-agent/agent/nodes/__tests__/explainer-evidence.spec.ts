@@ -172,6 +172,26 @@ describe('Explainer — evidence receipt (DA4.4)', () => {
   });
 });
 
+describe('Explainer — SQL generation failed for a model Anthropic does not serve (#1569)', () => {
+  const sentence =
+    'Anthropic does not offer the model "claude-sonnet-4-5-20250929": it is retired or its name is not known. ' +
+    'An administrator can choose another model under Administration, LLM providers.';
+  const narrativeOf = async (detail: string) =>
+    (await explainer().node(state({ cannotAnswer: { reason: SQL_GENERATION_FAILED, detail } }))).explainerOutput!.narrative;
+
+  it.each([sentence, `SQL Builder error: ${sentence}`])('says the sentence instead of the advice to try again: %s', async (detail) => {
+    expect(await narrativeOf(detail)).toBe(
+      `I could not generate a query for this question, so no data was queried and I have no answer to give.\n\n${sentence}`,
+    );
+  });
+
+  it('keeps the advice, and shows none of the error, for any other failure', async () => {
+    const narrative = await narrativeOf('the key k-secret was refused');
+    expect(narrative).toContain('**Suggestion**: Try asking again');
+    expect(narrative).not.toContain('k-secret');
+  });
+});
+
 describe('Explainer — metric conformance guard (DA4.4)', () => {
   it('an adapted metric adds the caveat and records the outcome', async () => {
     const out = (await explainer().node(state({ querySpecs: [spec(ADAPTED_SQL)] }))).explainerOutput!;

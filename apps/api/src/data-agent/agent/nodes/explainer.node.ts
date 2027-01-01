@@ -20,6 +20,7 @@ import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-che
 import type { MetricConformanceOutcome } from '../evidence/types';
 import { detectVerifiedQueryUsed } from '../utils/verified-query-label';
 import { answerHasNoData, coverageOfSteps, noDataSentences, noDataStatement, periodCoverageCaveats } from '../utils/period-coverage';
+import { modelUnavailableSentence } from '../../../llm/anthropic-chat';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
 import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import {
@@ -197,9 +198,11 @@ export function createExplainerNode(
       // Handle "cannot answer" — Navigator determined ontology can't support the query
       if (state.cannotAnswer?.reason === SQL_GENERATION_FAILED) {
         // SQL Builder could not produce a query (after its retry). No query was run.
+        const unavailable = modelUnavailableSentence(state.cannotAnswer.detail);
         const narrative =
           'I could not generate a query for this question, so no data was queried and I have no answer to give.\n\n' +
-          '**Suggestion**: Try asking again, or rephrase the question with the specific measures, filters and time range you need.';
+          (unavailable ??
+            '**Suggestion**: Try asking again, or rephrase the question with the specific measures, filters and time range you need.');
         const output: ExplainerOutput = {
           narrative,
           dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },

@@ -119,6 +119,7 @@ const SCHEMA_ARGUMENT: Record<string, number> = { withStructuredOutput: 0, invok
 
 /** Calls that only hand on a schema of their caller, which is scanned itself. */
 const HANDS_ON: Record<string, string[]> = {
+  'llm/anthropic-chat.ts': ['schema'],
   'llm/openai-chat-factory.ts': ['schema'],
   'semantic-models/agent/nodes/verify-model.ts': ['schema'],
   'semantic-models/utils/traced-structured-call.ts': ['schema', '...args'],

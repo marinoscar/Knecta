@@ -1222,7 +1222,7 @@ Each phase calls its own model with its own reasoning effort. They come from the
 | `research_investigate` | the investigation loop of Deep research, only with `dataAgent.research.investigation.mode` `tools` (#859; the default since #970) | the provider's, else `medium` on OpenAI |
 
 - A phase with no entry, or a field left out, uses the provider-level value; with none, the code default above applies. "Lowest" and "low" are mapped to the provider's own values through the capability table `llm/model-capabilities.ts`, checked against OpenAI's documentation on 2026-12-13. The effort is always sent explicitly to OpenAI; the default of a model is never relied on.
-- On Anthropic, thinking is off for the structured-output phases (router, planner, sql, chart) and no effort default is applied elsewhere.
+- On Anthropic, what is sent depends on the model ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#anthropic)): thinking is off where the model allows it and no level is set, and a model that cannot switch it off gets effort `low` for the quick steps. Structured steps lose a configured level only on models without structured outputs.
 - Each trace records the model, temperature and effort actually sent (`phaseForTrace` maps a trace's phase and purpose to a phase key: `sql_repair*` and the `validate` phase to `repair`, the `router` phase to `router`, other Executor calls to `sql`), so the Insights panel and the benchmark show what ran.
 
 ---

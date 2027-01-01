@@ -1,3 +1,4 @@
+import { isModelUnavailableMessage } from '../../../llm/anthropic-chat';
 import { Logger } from '@nestjs/common';
 import { emitInvalidOutputRetry, traceStructured } from '../utils/data-agent-tracer';
 import { endsNodeRetries, isLlmTimeoutError } from '../utils/activity';
@@ -904,7 +905,9 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         llmCalls += 1;
         // A model call past its time limit fails the run (DA5.1)
         if (isLlmTimeoutError(error)) throw error;
-        lastFailure = error instanceof Error ? error.constructor.name : 'error';
+        // The sentence of a retired or unknown model is ours, and says what to do
+        const message = (error as { message?: unknown } | null)?.message;
+        lastFailure = isModelUnavailableMessage(message) ? (message as string) : error instanceof Error ? error.constructor.name : 'error';
         stopped = error instanceof ResearchBudgetStopError;
         if (endsNodeRetries(error)) break;
       }

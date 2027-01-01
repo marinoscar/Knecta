@@ -1,3 +1,4 @@
+import { modelUnavailableSentence } from '../../llm/anthropic-chat';
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ANSWER_INTERRUPTED, AnswerEndedError, CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
 import { type AnswerEndStatus, AnswerStoppedError, refuseWhenStopped, throwIfStopped, untilStopped } from '../answer-end';
@@ -766,9 +767,11 @@ export class DataAgentAgentService {
 
       // ── Planner failed (after its retry): end the run with a clear error, no invented plan ──
       if (!finalState.plan && finalState.error) {
-        const planningError =
-          'I could not work out how to answer this question: the language model did not return a usable plan, even after a retry. ' +
-          'No data was queried. Please try again, or rephrase the question.';
+        const unavailable = modelUnavailableSentence(finalState.error);
+        const planningError = unavailable
+          ? `I could not work out how to answer this question. ${unavailable} No data was queried.`
+          : 'I could not work out how to answer this question: the language model did not return a usable plan, even after a retry. ' +
+            'No data was queried. Please try again, or rephrase the question.';
         this.logger.warn(`Data Agent planning failed for message ${messageId}: ${finalState.error}`);
 
         const failedTraces = tracer.getTraces();
@@ -1226,7 +1229,9 @@ export class DataAgentAgentService {
         const message =
           result.error === 'business_layer_unavailable'
             ? 'The research could not start: the business model of this ontology could not be read. No data was queried.'
-            : 'The research could not start: no usable research plan was written, even after a retry. No data was queried.';
+            : modelUnavailableSentence(result.error)
+              ? `The research could not start. ${modelUnavailableSentence(result.error)} No data was queried.`
+              : 'The research could not start: no usable research plan was written, even after a retry. No data was queried.';
         this.logger.warn(`Research run failed at scope for message ${messageId}: ${result.error ?? 'unknown'}`);
         await this.dataAgentService.updateAssistantMessage(
           messageId,

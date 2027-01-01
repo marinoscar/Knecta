@@ -667,6 +667,22 @@ describe('research scope node (DA4.9)', () => {
     expect(model.briefInvoke).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the sentence of a retired model as the reason of the failure (#1569)', async () => {
+    const sentence = 'Anthropic does not offer the model "claude-sonnet-4-5-20250929": it is retired or its name is not known.';
+    const { node, model } = setup({ starting: ['Store'], brief: brief() });
+    model.briefInvoke.mockRejectedValue(new Error(sentence));
+    const result = await node({ question: 'Stores?' });
+    expect(result.outcome).toBe('failed');
+    expect(result.error).toBe(`Research scope failed: ${sentence}`);
+  });
+
+  it('keeps any other provider error to its kind (#1569)', async () => {
+    const { node, model } = setup({ starting: ['Store'], brief: brief() });
+    model.briefInvoke.mockRejectedValue(new Error('the key k-secret was refused'));
+    const result = await node({ question: 'Stores?' });
+    expect(result.error).toBe('Research scope failed: Error');
+  });
+
   it('shows the second try of the brief as llm_retry invalid_output (DA6.2, #846)', async () => {
     const { node, model, events } = setup({
       starting: ['Order'],

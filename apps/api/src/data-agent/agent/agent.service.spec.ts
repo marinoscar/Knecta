@@ -1300,6 +1300,32 @@ describe('DataAgentAgentService', () => {
       expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message_complete' }));
     });
 
+    it('says that the model is retired when planning failed for it (#1569)', async () => {
+      const sentence =
+        'Anthropic does not offer the model "claude-sonnet-4-5-20250929": it is retired or its name is not known. ' +
+        'An administrator can choose another model under Administration, LLM providers.';
+      mockGraph.invoke.mockResolvedValue({
+        plan: null,
+        error: `Planning failed: ${sentence}`,
+        explainerOutput: null,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent, testAnswerModel());
+
+      // The sentence without the node's "Planning failed: " prefix, and no advice to try again
+      const message = `I could not work out how to answer this question. ${sentence} No data was queried.`;
+      expect(onEvent).toHaveBeenCalledWith({ type: 'message_error', message, code: 'planning_failed' });
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+        mockMessageId,
+        message,
+        expect.objectContaining({ error: 'planning_failed' }),
+        'failed',
+      );
+    });
+
     it('should store verification status and caveats in the message metadata', async () => {
       mockGraph.invoke.mockResolvedValue({
         plan: { complexity: 'simple', steps: [] },

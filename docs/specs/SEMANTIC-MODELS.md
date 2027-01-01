@@ -1683,7 +1683,7 @@ GET /api/llm/providers
         "name": "Anthropic",
         "enabled": true,
         "isDefault": true,
-        "model": "claude-sonnet-4-5-20250929"
+        "model": "claude-sonnet-5-6"
       }
     ]
   }
@@ -1854,7 +1854,7 @@ Every run records the tokens it spent on its `semantic_model_runs` row, so its c
 
 ### Per-phase models and LLM traces (SMQ.3, #311)
 
-- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`, `domains`, and `suggest` for the suggestion endpoint, SMS.2; [AI drafts](#ai-drafts-sma4) use `describe`, `relationships` and `metrics` too; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9), `suggest_domains` to `domains` (SMQ.19). A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`, `domains` and `suggest` (structured output).
+- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`, `domains`, and `suggest` for the suggestion endpoint, SMS.2; [AI drafts](#ai-drafts-sma4) use `describe`, `relationships` and `metrics` too; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9), `suggest_domains` to `domains` (SMQ.19). A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic models without structured outputs, `relationships`, `domains` and `suggest` get no reasoning level ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#anthropic)).
 - **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners (since SMS.2 one of three: suggestion and draft calls outside a run set `semantic_model_id`, see [Suggestions](#suggestions-sms2)). `error` keeps the provider's message with its status, and anything that is or may be a credential reads `[hidden]` (`llm/credential-redaction.ts`, #1370; Data Agent traces too).
 - **Read them** with `GET /api/semantic-models/runs/:runId/traces` (`semantic_models:read`; `{ "data": [...] }` in call order; 404 for an unknown run). Prompts hold dataset samples and column values from the warehouse: the response is sensitive and traces are never logged or audited.
 
@@ -1971,12 +1971,13 @@ OPENAI_MODEL=gpt-4o  # Optional, defaults to gpt-4o
 **Environment Variables:**
 ```bash
 ANTHROPIC_API_KEY=sk-ant-...
-ANTHROPIC_MODEL=claude-sonnet-4-5-20250929  # Optional
+ANTHROPIC_MODEL=claude-sonnet-5-6  # Optional
 ```
 
 **Supported Models:**
-- `claude-sonnet-4-5-20250929` (default)
-- `claude-opus-4-6`
+- `claude-sonnet-5-6` (default)
+- `claude-opus-5-6` (requires 30-day data retention at Anthropic for most organizations)
+- Other Claude models: see [LLM-PROVIDERS.md](LLM-PROVIDERS.md#anthropic)
 
 ---
 
@@ -3295,7 +3296,7 @@ A reviewer can ask the AI for **synonyms** or **description** alternatives for o
 - **Modes.** `grounded` keeps the describe phase's rule: a suggestion must be supported by the name, a comment or description, the profile, the values or the context, and the reason says which. `creative` adds plausible business terms (`kind: creative`, the reason says they are not shown by the evidence) to the grounded ones, never instead of them: grounded come first and creative ones get the free places, at least half of `count` when the model offers them (`splitCount`).
 - **Code, not the model, decides what is kept** (`suggestions/suggestion-output.ts`): texts are trimmed and cut (100 characters for a synonym, 2,000 for a description); a synonym equal to the raw name, an existing synonym or another suggestion (`synonymKey`: case, spaces, underscores and hyphens ignored) is dropped; a description equal to the current one or another suggestion is dropped; creative items are dropped in grounded mode. The label stays a valid synonym (SMS.5).
 - **Conflicts.** A suggested synonym that another field of the model (same or another dataset) already uses as its name, label or synonym carries `conflict` (for a dataset: another dataset; for a metric: another metric). The web shows it disabled with the reason. The element's own name, label and synonyms are not conflicts.
-- **Model call.** One structured call per request on the phase `suggest` of `agentConfigs.semanticModel[provider]` (default provider; `docs/specs/SETTINGS.md`). Creative mode raises the phase temperature by 0.4, capped at 1 (`SUGGEST_CREATIVE_TEMPERATURE_BOOST`); a model that accepts no temperature (reasoning models, Anthropic thinking) gets none. On Anthropic thinking is off for `suggest` (structured output). A failed call is 502 `SUGGESTIONS_FAILED`, an answer outside the schema 502 `SUGGESTIONS_INVALID_RESPONSE`.
+- **Model call.** One structured call per request on the phase `suggest` of `agentConfigs.semanticModel[provider]` (default provider; `docs/specs/SETTINGS.md`). Creative mode raises the phase temperature by 0.4, capped at 1 (`SUGGEST_CREATIVE_TEMPERATURE_BOOST`); a model that accepts no temperature (reasoning models, newer Claude models, Claude thinking) gets none. On Anthropic models without structured outputs, `suggest` gets no reasoning level. A failed call is 502 `SUGGESTIONS_FAILED`, an answer outside the schema 502 `SUGGESTIONS_INVALID_RESPONSE`.
 - **Trace.** Each call writes one `llm_traces` row with `semantic_model_id` set (no message, no run; the check constraint allows exactly one of `message_id`, `semantic_model_run_id`, `semantic_model_id`; cascade with the model), phase `suggest`, purpose `suggest_synonyms`, `suggest_description` or `suggest_synonyms_bulk`. `traceId` names it. The prompt holds the context and sample values: sensitive, never logged. They are deleted after `semanticModel.traces.retentionDays` days ([SETTINGS.md](SETTINGS.md#traces-of-ai-suggestions-and-drafts-semanticmodeltraces-741)).
 - **Rate limit.** 30 requests per user per minute, then 429 with `details.retryAfterSeconds` (counted over all API processes).
 - **Audit and logs.** Audited `semantic_model.suggestions_requested` with `{ semanticModelId, elementId, elementKind, target, mode, contextUsed, traceId, outcome (ok, llm_error, invalid_response), count, conflicts }`. Never the prompt, the context, a suggestion or a sample value; logs hold ids and counts.
@@ -4654,7 +4655,7 @@ OPENAI_MODEL=gpt-4o  # Optional, defaults to gpt-4o
 
 # Anthropic
 ANTHROPIC_API_KEY=sk-ant-...
-ANTHROPIC_MODEL=claude-sonnet-4-5-20250929  # Optional
+ANTHROPIC_MODEL=claude-sonnet-5-6  # Optional
 
 # Azure OpenAI
 AZURE_OPENAI_API_KEY=...

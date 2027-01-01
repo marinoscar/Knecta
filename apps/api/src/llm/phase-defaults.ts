@@ -4,7 +4,8 @@ import { DataAgentModelPhase, SemanticModelPhase } from '../common/types/agent-p
  * Effort used for a Data Agent phase when the admin set none for it (DA2.9).
  *
  * - `lowest`:   the provider's lowest supported effort (OpenAI: the model's
- *               lowest accepted value; Anthropic and others: thinking off)
+ *               lowest accepted value; Anthropic: thinking off where the model
+ *               allows it, else effort `low`; others: none)
  * - `provider`: the provider-level reasoning level, else `medium` on OpenAI
  * - `low`:      `low`, mapped to the nearest value the model accepts
  *
@@ -33,11 +34,10 @@ export const PHASE_EFFORT_DEFAULTS: Record<DataAgentModelPhase, PhaseEffortDefau
 export const DEFAULT_PROVIDER_EFFORT = 'medium';
 
 /**
- * Phases whose calls use `withStructuredOutput`. On Anthropic, structured
- * output is a forced tool call, and forced tool calls are not allowed with
- * thinking enabled (stated in @langchain/anthropic 1.3.15
- * `withStructuredOutput`, which falls back to an unforced call and throws when
- * no tool call comes back). Thinking stays off for these phases on Anthropic.
+ * Phases whose calls use `withStructuredOutput`. On a Claude model without
+ * structured outputs (`anthropic-capabilities.ts`: Sonnet 4.5 and older) that
+ * is a forced tool call, which is not allowed with thinking, so no reasoning
+ * level is taken for these phases there.
  */
 export const STRUCTURED_OUTPUT_PHASES: ReadonlySet<DataAgentModelPhase> = new Set<DataAgentModelPhase>([
   'router',
@@ -68,8 +68,8 @@ export const SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS: Record<SemanticModelPhase, Se
 
 /**
  * Semantic model phases whose calls use `withStructuredOutput` (the
- * relationships call, the domains call of SMQ.19, the suggestion call of SMS.2 and the query draft of QDS.5). Thinking stays off
- * for them on Anthropic, as for the Data Agent's structured phases.
+ * relationships call, the domains call of SMQ.19, the suggestion call of SMS.2 and the query draft of QDS.5), treated on
+ * Anthropic as the Data Agent's structured phases.
  */
 export const SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES: ReadonlySet<SemanticModelPhase> = new Set<SemanticModelPhase>([
   'relationships',
@@ -81,6 +81,6 @@ export const SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES: ReadonlySet<SemanticModelP
 /**
  * How much creative suggestions (SMS.2, #461) raise the `suggest` phase's
  * temperature, capped at 1. Left out of the request, like any temperature,
- * when the model accepts none (reasoning models, Anthropic thinking).
+ * when the model accepts none (reasoning models, newer Claude models, Claude thinking).
  */
 export const SUGGEST_CREATIVE_TEMPERATURE_BOOST = 0.4;

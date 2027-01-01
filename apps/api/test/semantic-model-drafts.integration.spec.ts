@@ -559,12 +559,21 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
       ['creative', 0.2, 0.6],
       ['creative', 0.8, 1],
     ])('%s on a configured %s runs at %s', async (mode, configured, expected) => {
-      agentConfig = { temperature: configured };
+      // A model that takes a temperature: the default Claude model takes none (#1569)
+      agentConfig = { temperature: configured, model: 'claude-sonnet-4-6' };
       for (const [, body] of BODIES) {
         await post({ ...body(), mode }).then((r) => expect(r.status).toBe(200));
       }
       expect(getChatModel.mock.calls.map((c) => c[1].temperature)).toEqual([expected, expected, expected]);
       expect(traces.map((t) => t.temperature)).toEqual([expected, expected, expected]);
+    });
+
+    it('records no temperature for a model that takes none, such as the default Claude model (#1569)', async () => {
+      agentConfig = { temperature: 0.2 };
+      for (const [, body] of BODIES) {
+        await post({ ...body(), mode: 'creative' }).then((r) => expect(r.status).toBe(200));
+      }
+      expect(traces.map((t) => t.temperature)).toEqual([null, null, null]);
     });
   });
 

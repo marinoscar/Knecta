@@ -113,7 +113,8 @@ describe('the output limit of a model with a stated window (#1455)', () => {
   });
 
   it('an Anthropic thinking budget still lifts the limit above it', async () => {
-    const service = serviceOf('anthropic', [stated('model-a', 32_768)]);
+    // A model that takes a fixed budget
+    const service = serviceOf('anthropic', [stated('claude-sonnet-4-6', 32_768)], { apiKey: 'k', model: 'claude-sonnet-4-6' });
     const model = async (reasoningLevel?: string) => (await service.getChatModel('anthropic', { reasoningLevel } as LlmModelConfig, LIMIT)).invoke('q');
     expect(await limitSent(() => model())).toBe(8_192);
     expect(await limitSent(() => model('2048'))).toBe(8_192);
