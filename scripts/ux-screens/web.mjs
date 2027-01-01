@@ -2309,6 +2309,17 @@ const fillOwnServer = async (p) => {
   await p.getByLabel(/^Name/).first().fill('In-house models, test');
   await p.getByLabel(/^Server address/).fill('https://models-test.example.internal/v1');
 };
+// The "Add provider" dialog filled for the hosted providers (docs/guides/AI-PROVIDERS.md, #1571). Every key is made up.
+const addProvider = async (p, type, fields) => {
+  await p.getByRole('button', { name: 'Add provider' }).click();
+  await p.getByRole('combobox', { name: /Provider type/ }).click();
+  await p.getByRole('option', { name: type, exact: true }).click();
+  for (const [label, value] of fields) await p.getByLabel(label).first().fill(value);
+  await p.evaluate(() => document.activeElement?.blur());
+  await p.mouse.move(2, 2);
+  await p.waitForTimeout(500);
+};
+const providerTestPassed = (method, path) => (method === 'POST' && /\/llm\/providers\/test$/.test(path) ? { success: true, message: 'Connection successful', checks: allChecksPassed } : undefined);
 // Users with their sign-in methods and status (epic #381, issue #391; mock 07).
 const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
   id, email, displayName, providerDisplayName: displayName, profileImageUrl: null, isActive: true, roles: [role],
@@ -5556,6 +5567,10 @@ const SHOTS = [
   // Who can use a model (#1392): the Share dialog of the access screens. Mock 05-model-access.png.
   { name: 'admin-llm-model-access', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], dialog: true, respond: modelAccess, action: async (p) => { await p.getByRole('button', { name: 'Who can use Claude Opus', exact: true }).click(); await p.getByText('Everyone else').waitFor(); await p.mouse.move(2, 2); await p.waitForTimeout(500); } },
   { name: 'admin-llm-model-refused', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], mock: (m, p) => (m === 'PATCH' && /\/models\/lm-6$/.test(p) ? { status: 409, json: { statusCode: 409, code: 'MODEL_NOT_TESTED', message: 'Not tested' } } : undefined), action: async (p) => { await p.getByLabel('House small enabled').click(); await p.getByText(/must pass its test first/).waitFor(); await p.getByText(/must pass its test first/).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); } },
+  // One picture of the dialog per hosted provider (#1571, docs/guides/AI-PROVIDERS.md).
+  { name: 'admin-llm-provider-openai', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['dark'], sizes: { desktop: { width: 1280, height: 900 } }, action: async (p) => { await addProvider(p, 'OpenAI', [[/^API key/, 'sk-sample-not-a-real-key'], [/^Model for semantic models/, 'gpt-4o']]); } },
+  { name: 'admin-llm-provider-anthropic', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['dark'], sizes: { desktop: { width: 1280, height: 900 } }, respond: providerTestPassed, action: async (p) => { await addProvider(p, 'Anthropic', [[/^Name/, 'Claude'], [/^API key/, 'sk-ant-sample-not-a-real-key'], [/^Model for semantic models/, 'claude-sonnet-5-6']]); await p.getByRole('button', { name: 'Test', exact: true }).click(); await p.getByText(/^Test passed/).waitFor(); await p.mouse.move(2, 2); await p.waitForTimeout(500); } },
+  { name: 'admin-llm-provider-azure', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['dark'], sizes: { desktop: { width: 1280, height: 1000 } }, action: async (p) => { await addProvider(p, 'Azure OpenAI', [[/^API key/, 'sample-azure-key-not-real'], [/^Endpoint URL/, 'https://sample.openai.azure.com'], [/^Deployment name/, 'gpt-main'], [/^API version/, '2024-02-01'], [/^Model behind the deployment/, 'gpt-4o']]); } },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   {

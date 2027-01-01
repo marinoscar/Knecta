@@ -2,7 +2,7 @@
 
 Connect Knecta to a model server that you run yourself, so that questions, schema names and query results are sent to no outside AI service. The server must follow the OpenAI API format.
 
-For developers: [the specification](../specs/LLM-PROVIDERS.md#openai-compatible-server) and [the API](../API.md#llm-providers). Testing models, sharing them and the default model: [AI models](AI-MODELS.md).
+For developers: [the specification](../specs/LLM-PROVIDERS.md#openai-compatible-server) and [the API](../API.md#llm-providers). Testing models, sharing them and the default model: [AI models](AI-MODELS.md). The other providers: [AI providers](AI-PROVIDERS.md).
 
 Only questions that run on a model of this server stay with it. A person who may use a model of another provider can choose it. To keep everything inside, offer no other model, and give no other provider to semantic model generation.
 
